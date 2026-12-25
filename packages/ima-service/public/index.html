@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>共享知识库问答</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23167c80'/%3E%3Cpath d='M9 8h14v16H9zM12 13h8M12 17h6' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/chat-presentation.css">
+  <link rel="stylesheet" href="/chat-controls.css" />
+  <link rel="stylesheet" href="/model-picker.css" />
+  <script src="/model-picker.js"></script>
+</head>
+  <body data-mode="main">
+    <main class="shell">
+      <section class="workspace" aria-label="共享知识库问答">
+        <aside class="conversation-sidebar" id="conversationSidebar" aria-label="会话列表">
+          <div class="sidebar-header">
+            <span>会话</span>
+            <button class="sidebar-new-button" id="newConversationButton" type="button" title="新建会话" aria-label="新建会话">
+              <svg viewBox="0 0 24 24" role="img" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+          </div>
+          <nav class="conversation-list" id="conversationList" aria-label="最近会话"></nav>
+        </aside>
+        <button class="sidebar-backdrop" id="sidebarBackdrop" type="button" aria-label="关闭会话列表"></button>
+        <section class="chat-panel">
+          <header class="topbar">
+            <button class="sidebar-toggle" id="sidebarToggle" type="button" title="会话列表" aria-label="会话列表" aria-expanded="false">
+              <svg viewBox="0 0 24 24" role="img" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+            <div class="mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" role="img">
+                <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H20v14.5H7.5A2.5 2.5 0 0 0 5 20V5.5Z" />
+                <path d="M5 5.5A2.5 2.5 0 0 1 7.5 8H20" />
+                <path d="M9 12h7M9 15h5" />
+              </svg>
+            </div>
+            <div class="title-group">
+              <h1>共享知识库问答</h1>
+              <p id="providerLabel">IMA Shared KB</p>
+            </div>
+            <div class="status-pill" id="statusPill" role="status" aria-atomic="true">ready</div>
+          </header>
+
+          <div class="chat" id="chatLog" aria-live="polite" tabindex="0" aria-label="问答记录"></div>
+
+          <div class="composer-wrap">
+          <div class="reading-actions" id="readingActions"></div>
+          <p class="composer-notice" id="composerNotice" role="status"></p>
+          <form class="composer" id="askForm">
+            <textarea
+              id="questionInput"
+              name="question"
+              rows="1"
+              maxlength="2000"
+              autocomplete="off"
+              placeholder="输入问题"
+              aria-label="输入问题"
+            ></textarea>
+            <div class="composer-tools">
+            <button class="icon-button" id="sendButton" type="submit" title="发送" aria-label="发送">
+              <svg class="send-icon" viewBox="0 0 24 24" role="img" aria-hidden="true">
+                <path d="M5 12h13" />
+                <path d="m13 6 6 6-6 6" />
+              </svg>
+              <svg class="stop-icon" viewBox="0 0 24 24" role="img" aria-hidden="true">
+                <rect x="7" y="7" width="10" height="10" rx="1" />
+              </svg>
+            </button>
+            </div>
+          </form>
+          </div>
+        </section>
+      </section>
+    </main>
+    <script src="/vendor/marked.umd.js" defer></script>
+    <script src="/vendor/purify.min.js" defer></script>
+    <script src="/chat-presentation.js"></script>
+  <script src="/answer-renderer.js" defer></script>
+    <script src="/qa-experience.js" defer></script>
+    <script src="/qa-tasks.js" defer></script>
+    <script src="/chat-controls.js" defer></script>
+  <script src="/client.js" defer></script>
+  </body>
+</html>

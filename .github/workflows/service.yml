@@ -1,0 +1,33 @@
+name: IMApy service offline checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: packages/ima-service
+jobs:
+  service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Install the service's own locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Full offline test suite
+        run: npm test
+        env:
+          PROVIDER_ADMIN_CONTRACT_ROOT: ${{ github.workspace }}/packages/ima-service
+      - name: Audit production dependencies
+        run: npm audit --omit=dev
+      - name: Verify package contents
+        run: npm pack --dry-run
+      - name: Native touch targets and mobile composer (Chromium)
+        run: npm run test:mobile-ui

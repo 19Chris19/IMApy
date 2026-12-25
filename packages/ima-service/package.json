@@ -1,0 +1,81 @@
+{
+  "name": "ima-qa-web",
+  "version": "0.8.2",
+  "description": "IMA shared knowledge base QA gateway with streaming Web Agent answers, isolated conversations, and encrypted account-pool enrollment.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/19Chris19/IMApy.git",
+    "directory": "packages/ima-service"
+  },
+  "bugs": {
+    "url": "https://github.com/19Chris19/IMApy/issues"
+  },
+  "homepage": "https://github.com/19Chris19/IMApy#readme",
+  "main": "provider-a-server.js",
+  "files": [
+    "assets",
+    "docs",
+    "eval",
+    "examples",
+    "public",
+    "scripts",
+    "src",
+    "vendor",
+    "test",
+    "test-support",
+    ".dockerignore",
+    ".env.example",
+    ".env.provider-a.example",
+    "CHANGELOG.md",
+    "compose.yaml",
+    "compose.images.yaml",
+    "Dockerfile",
+    "onboard.sh",
+    "onboard.ps1",
+    "LICENSE",
+    "provider-a-server.js",
+    "README.md",
+    "source-provenance.json"
+  ],
+  "scripts": {
+    "test:concurrency": "node scripts/test-concurrency.mjs",
+    "setup:provider-a": "node scripts/setup-provider-a.mjs",
+    "onboard": "node scripts/onboard.mjs",
+    "admin:enroll": "node scripts/enroll-web-agent-account.mjs",
+    "admin:seal-runtime": "node scripts/seal-legacy-runtime-exports.mjs",
+    "start": "node provider-a-server.js",
+    "dev": "node --watch provider-a-server.js",
+    "build:web-vendor": "node scripts/build-web-renderer-vendor.mjs",
+    "test:mobile-ui": "node scripts/check-mobile-ui.mjs",
+    "soak:synthetic": "node scripts/soak-provider-a.mjs",
+    "test": "node --test --test-concurrency=2",
+    "init:state": "node scripts/init-state.mjs"
+  },
+  "keywords": [
+    "ima",
+    "knowledge-base",
+    "qa",
+    "streaming"
+  ],
+  "license": "MIT",
+  "overrides": {
+    "qs": "~6.16.1"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.22.3",
+    "parse5": "^8.1.1",
+    "playwright-core": "^1.62.1",
+    "proper-lockfile": "^4.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "dompurify": "3.4.16",
+    "jsdom": "26.1.0",
+    "marked": "15.0.12"
+  },
+  "private": true
+}

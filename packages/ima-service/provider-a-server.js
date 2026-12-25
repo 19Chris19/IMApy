@@ -1,0 +1,217 @@
+const { createApp } = require('./src/app');
+const { registerAdminRoutes } = require('./src/admin-routes');
+const { getConfig } = require('./src/config');
+const { IMAWebAgentPool } = require('./src/ima-web-agent-pool');
+const { WebAgentEnrollmentManager } = require('./src/web-agent-enrollment');
+const { AsyncAccountDirectory } = require('./src/async-account-directory');
+const { AccountPoolExerciseManager, AccountPoolExerciseReportStore } = require('./src/account-pool-exercise');
+const { ConversationStore } = require('./src/conversation-store');
+const { synchronizeProviderAQueueCapacity } = require('./src/provider-a-capacity');
+const { loadRuntimeEnv } = require('./src/runtime-env');
+const { assertStartupState, completeNewInstall } = require('./src/startup-state-guard');
+const { WebReadiness } = require('./src/web-readiness');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createAirRuntime } = require('./src/air/startup');
+const { createAirEnrollmentHooks } = require('./src/air/enrollment-hooks');
+const { AirWebReadiness } = require('./src/air/web-readiness');
+
+async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad } = {}) {
+  const envLoad = suppliedEnvLoad || loadRuntimeEnv();
+  const config = suppliedConfig || getConfig(process.env);
+  assertProviderA(config);
+  assertStartupState({ env: process.env, envLoad });
+
+  fs.mkdirSync(path.dirname(config.webAgent.accountStorePath), { recursive: true, mode: 0o700 });
+  // AsyncAccountDirectory holds the store fence for the service lifetime.
+
+  const directoryOptions = {
+    storePath: config.webAgent.accountStorePath,
+    keyPath: config.webAgent.accountStoreKeyPath,
+  };
+  const accountDirectory = await new AsyncAccountDirectory({ ...directoryOptions, air: Boolean(config.airBot?.enabled),
+    onDiagnostic: state => console.warn(JSON.stringify({ event: 'account_persistence', ...state })),
+  }).initialize();
+  completeNewInstall(config.webAgent.accountStorePath);
+  const airRuntime = createAirRuntime({ config });
+  const conversationStore = new ConversationStore(config.conversations);
+  await seedAccountDirectory(accountDirectory, config.webAgent.accounts);
+  await accountDirectory.initializeWebMode(config.webAgent.webMode);
+  validateDirectoryKnowledgeBase(accountDirectory, config.webAgent.sharedKnowledgeBaseId);
+  let synchronizeQueueCapacity = () => {};
+  accountDirectory.onPersistenceStateChange = () => {
+    synchronizeQueueCapacity();
+  };
+
+  const imaWebAgentClient = new IMAWebAgentPool(
+    {
+      ...config.webAgent,
+      accounts: accountDirectory.getPoolAccounts(),
+    },
+    {
+      ...airRuntime?.poolOptions,
+      managedPersistence: true,
+      persistenceReady: () => accountDirectory.persistenceReady,
+      onAccountStateChange(snapshot) {
+        return accountDirectory.recordRuntimeState(snapshot).finally(() => synchronizeQueueCapacity());
+      },
+      onAccountCredentialsChange(accountId, snapshot) {
+        return accountDirectory.updateCredentialsFromClient(accountId, snapshot);
+      },
+    },
+  );
+  const airPolicies = airRuntime?.attachPool(imaWebAgentClient, accountDirectory);
+  const Readiness = airRuntime ? AirWebReadiness : WebReadiness;
+  const webReadiness = new Readiness({ directory: accountDirectory, pool: imaWebAgentClient,
+    mode: config.webAgent.webMode, policies: airPolicies });
+  const app = createApp({
+    ...airRuntime?.appOptions,
+    config,
+    imaWebAgentClient,
+    accountDirectory,
+    conversationStore,
+    webReadiness,
+  });
+  if (airRuntime && app.locals.airBotExtensionsMounted !== true) {
+    throw new Error('air_bot_app_glue_required');
+  }
+  try {
+    const refreshed = await imaWebAgentClient.ensureFreshAuth();
+    imaWebAgentClient.persistRuntimeEnv();
+    if (refreshed) console.log('IMA Web Agent auth refreshed on startup');
+  } catch (error) {
+    console.warn(`IMA Web Agent startup auth check failed: ${error.message}`);
+  }
+  imaWebAgentClient.startAutoRefresh();
+  synchronizeQueueCapacity = () =>
+    synchronizeProviderAQueueCapacity({
+      askQueue: app.locals.imaQaAskQueue,
+      config,
+      pool: imaWebAgentClient,
+      webReadiness,
+      airPolicyCapacity: airPolicies,
+    });
+  const unsubscribeScheduling = imaWebAgentClient.onAvailability(() => synchronizeQueueCapacity());
+  synchronizeQueueCapacity();
+  const accountPoolExerciseManager = new AccountPoolExerciseManager({
+    askQueue: app.locals.imaQaAskQueue,
+    accountDirectory,
+    pool: imaWebAgentClient,
+    requestTimeoutMs: config.concurrency.requestTimeoutMs,
+    reportStore: new AccountPoolExerciseReportStore({
+      storePath: config.exercises.reportStorePath,
+      ttlMs: config.exercises.reportTtlMs,
+      maxCount: config.exercises.reportMaxCount,
+    }),
+  });
+  app.locals.accountPoolExerciseManager = accountPoolExerciseManager;
+  const airQualification = airRuntime?.attachApp({ app, accountDirectory, pool: imaWebAgentClient,
+    accountPoolExerciseManager, synchronizeQueueCapacity });
+  const enrollmentManager = new WebAgentEnrollmentManager({
+    config,
+    accountDirectory,
+    pool: imaWebAgentClient,
+    onAccountsSynced: synchronizeQueueCapacity,
+    ...(airQualification ? createAirEnrollmentHooks(airQualification.adminOptions.knowledgeAgentQualificationManager) : {
+      onEnrolled: (id, question) => webReadiness.verify(id, question),
+      onCancelVerification: id => webReadiness.cancel(id),
+    }),
+  });
+  registerAdminRoutes(app, {
+    config,
+    airPolicyCapacity: airPolicies,
+    accountDirectory,
+    imaWebAgentClient,
+    askQueue: app.locals.imaQaAskQueue,
+    onAccountsSynced: synchronizeQueueCapacity,
+    enrollmentManager,
+    accountPoolExerciseManager,
+    webReadiness,
+  });
+  airRuntime?.start();
+
+  const server = app.listen(config.port, () => {
+    console.log('IMA Provider A QA web app is running');
+    console.log(`Main page: http://localhost:${config.port}`);
+    console.log(`Embed page: http://localhost:${config.port}/embed.html`);
+    console.log(`Provider: ${config.qaProvider}`);
+    if (envLoad.loadedRuntimeEnv) {
+      console.log(`Runtime env: ${envLoad.runtimeEnvPath}`);
+    }
+    console.log(`Model: ${config.webAgent.modelId}`);
+  });
+  let closing = false;
+  const shutdown = async () => {
+    if (closing) return; closing = true;
+    unsubscribeScheduling();
+    imaWebAgentClient.closeScheduling();
+    imaWebAgentClient.stopAutoRefresh();
+    try {
+      await new Promise(resolve => server.close(resolve));
+      await airRuntime?.close();
+      await accountDirectory.close();
+      process.exitCode = 0;
+    } catch { process.exitCode = 1; await accountDirectory.close().catch(() => {}); }
+  };
+  process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
+}
+
+function assertProviderA(config) {
+  if (config.qaProvider !== 'ima-web-agent') {
+    throw new Error('此发布包只支持 Provider A（IMA Web Agent 账号池）');
+  }
+}
+
+function validateDirectoryKnowledgeBase(accountDirectory, sharedKnowledgeBaseId) {
+  const expected = String(sharedKnowledgeBaseId || '').trim();
+  if (!expected) {
+    return;
+  }
+  const mismatched = accountDirectory
+    .listAccounts()
+    .find((account) => account.knowledgeBaseId && account.knowledgeBaseId !== expected);
+  if (mismatched) {
+    throw new Error(`账号 ${mismatched.name} 不属于当前配置的 IMA 共享知识库，拒绝启动`);
+  }
+}
+
+async function seedAccountDirectory(accountDirectory, accounts = []) {
+  for (const account of accounts) {
+    if (!account?.headers || !account?.knowledgeBaseId) {
+      continue;
+    }
+    if (accountDirectory.getAccount(account.id || account.name)) {
+      if (account.maxConcurrent !== undefined) await accountDirectory.setMaxConcurrent(account.id || account.name, account.maxConcurrent);
+      continue;
+    }
+    await accountDirectory.upsertCapturedAccount({
+      id: account.id,
+      name: account.name,
+      knowledgeBaseId: account.knowledgeBaseId,
+      headers: account.headers,
+      runtimeEnvPath: account.runtimeEnvPath,
+      modelId: account.modelId,
+      modelType: account.modelType,
+      maxConcurrent: account.maxConcurrent,
+      tokenExpiresAt: account.tokenExpiresAt,
+      refreshTokenExpiresAt: account.refreshTokenExpiresAt,
+      refreshSkewMs: account.refreshSkewMs,
+      refreshIntervalMs: account.refreshIntervalMs,
+      source: 'env-seed',
+    });
+  }
+}
+
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  main,
+  assertProviderA,
+  seedAccountDirectory,
+  validateDirectoryKnowledgeBase,
+};

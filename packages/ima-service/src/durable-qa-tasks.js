@@ -1,0 +1,471 @@
+'use strict';
+
+const { DurableQATaskStore, TERMINAL, fault, isImplicitModelTask } = require('./durable-qa-store');
+const { safeTaskFailureReason } = require('./durable-qa-failure');
+const { DurableQAStreamBuffer } = require('./durable-qa-stream-buffer');
+
+class DurableQATasks {
+  constructor({ directory, conversations, queue, execute, accountPool = null, mode, operationsMetrics, routingOptions = () => ({}), storeOptions = {}, heartbeatMs = 15000, rotationMs = 240000 }) {
+    this.conversations = conversations;
+    this.queue = queue;
+    this.execute = execute;
+    this.accountPool = accountPool;
+    this.mode = mode;
+    this.operationsMetrics = operationsMetrics;
+    this.routingOptions = routingOptions;
+    this.unsubscribeAvailability = accountPool?.onAvailability?.(() => this.queue.wake?.());
+    this.controllers = new Map();
+    this.activeConversations = new Map();
+    this.pending = new Map();
+    this.preparedModels = new Set(); this.preparingModels = new Set();
+    this.subscribers = new Map();
+    this.streamBuffers = new Map();
+    this.closed = false;
+    this.heartbeatMs = heartbeatMs;
+    this.rotationMs = rotationMs;
+    this.store = new DurableQATaskStore({ ...storeOptions, directory, onUnavailable: () => this.stopExecution() });
+    try {
+      // Resolve the completion journal before admitting any new requests.
+      for (const task of this.store.tasks.values()) {
+        if (!TERMINAL.has(task.status) || task.completion) this.startTrace(task);
+        if (task.bindingPending) this.applyBinding(task.id);
+        if (task.completion) this.complete(task.id, task.completion);
+        else if (task.status === 'running') this.terminal(task.id, 'indeterminate', 'execution_interrupted');
+      }
+      this.restorePairs();
+      for (const task of [...this.store.tasks.values()].sort((a, b) => a.createdAt - b.createdAt)) {
+        if (task.status !== 'queued') continue;
+        this.schedule(task);
+      }
+    } catch {
+      this.close();
+      throw fault('task_store_unavailable');
+    }
+    this.sweeper = setInterval(() => {
+      try { this.store.prune(); } catch { this.stopExecution(); }
+    }, 60000);
+    this.sweeper.unref();
+    this.pumpTimer = setInterval(() => this.pump(), 250);
+    this.pumpTimer.unref();
+  }
+
+  get available() { return !this.closed && this.store.available; }
+  ensure() { if (!this.available) throw fault('task_store_unavailable'); }
+
+  restorePairs() {
+    if (!this.accountPool?.restoreParallelPairBinding) return;
+    const groups = new Map();
+    for (const task of this.store.tasks.values()) {
+      const routing = task.pairReceipt || this.routingOptions(task);
+      if (!routing.parallelPairKey) continue;
+      const group = groups.get(routing.parallelPairKey) || [];
+      group.push({ task, routing });
+      groups.set(routing.parallelPairKey, group);
+    }
+    // Decide expiry for whole groups before inserting anything into the bounded pool.
+    for (const group of groups.values()) {
+      const complete = new Set(group.map(({ routing }) => routing.parallelLeg)).size === 2 &&
+        group.every(({ task }) => TERMINAL.has(task.status) && Number.isFinite(task.trace.terminalAt));
+      const expiresAt = complete ? Math.max(...group.map(({ task }) => task.trace.terminalAt)) +
+        this.accountPool.parallelPairRetentionMs : Infinity;
+      if (expiresAt <= this.store.now()) continue;
+      for (const { task, routing } of group) {
+        if (!task.upstreamBinding && !routing.accountId && task.trace?.dispatchedAt == null) continue;
+        let accountId = routing.accountId || task.upstreamBinding?.accountId;
+        if (!accountId) {
+          try { accountId = this.conversations.getUpstream(task.input.conversationId, task.ownerKey).accountId; }
+          catch { /* Unknown dispatched affinity blocks the pair, never guess. */ }
+        }
+        if (accountId && task.pairReceipt && task.pairReceipt.accountId !== accountId) {
+          this.store.update(task.id, current => { current.pairReceipt.accountId = accountId; }, true);
+        }
+        this.accountPool.restoreParallelPairBinding({ ...routing, accountId, expiresAt });
+      }
+    }
+  }
+
+  hasUnfinishedConversation(conversationId, ownerKey, excludedScope) {
+    this.ensure();
+    // Conversations are shared across API scopes, including queued recovery work.
+    return [...this.store.tasks.values()].some(task => task.ownerKey === ownerKey && task.scope !== excludedScope &&
+      task.input.conversationId === conversationId &&
+      (!TERMINAL.has(task.status) || task.completion || task.bindingPending));
+  }
+
+  submit({ ownerKey, scope, applicationKey = scope, key, input, requestInput = input, validateInput = () => {}, validateNew = () => {} }) {
+    this.ensure();
+    const existing = this.store.find(ownerKey, scope, key, requestInput, applicationKey);
+    if (existing) return { task: this.store.publicTask(existing), isNew: false };
+    validateInput();
+    const conversation = this.conversations.require(input.conversationId, ownerKey);
+    const activeTask = this.activeConversations.get(input.conversationId);
+    if (this.hasUnfinishedConversation(input.conversationId, ownerKey, scope) ||
+        (conversation.activeRequest && (activeTask?.ownerKey !== ownerKey || activeTask?.scope !== scope))) {
+      throw fault('conversation_busy', 409);
+    }
+    if (this.pending.size || !this.canSchedule({ scope, applicationKey, ownerKey, input, ...(requestInput !== input ? { defaultModel: true } : {}) })) throw fault('queue_full', 429);
+    validateNew();
+    const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput });
+    this.startTrace(claim.task);
+    this.schedule(claim.task);
+    return { task: this.store.publicTask(claim.task), isNew: true };
+  }
+
+  hasUnfinishedKernelTask(conversationId, ownerKey) {
+    return [...this.store.tasks.values()].some(task => task.ownerKey === ownerKey &&
+      task.input.conversationId === conversationId && isImplicitModelTask(task) &&
+      (!TERMINAL.has(task.status) || task.completion || task.bindingPending));
+  }
+
+  kernelScopeRef(task) {
+    if (task.defaultModel || isImplicitModelTask(task)) return task.input.knowledge_scope_ref;
+    return undefined;
+  }
+
+  startTrace(task) {
+    const metrics = this.operationsMetrics;
+    if (!metrics) return;
+    const entrypoint = task.scope === 'internal' ? '/internal/provider-a/tasks' : '/api/tasks';
+    const trace = metrics.startAsk(task.id, entrypoint, task.input.modelSelection ? 'imapy' : 'legacy', task.trace.receivedAt);
+    metrics.mark(trace, 'admittedAt', task.trace.receivedAt);
+  }
+
+  traceTask(task) {
+    const metrics = this.operationsMetrics;
+    if (!metrics || !task) return;
+    const trace = metrics.findAskTrace(task.id);
+    if (task.trace.dispatchedAt != null) metrics.mark(trace, 'dispatchedAt', task.trace.dispatchedAt);
+    if (task.trace.firstUpstreamEventAt != null) metrics.mark(trace, 'firstUpstreamEventAt', task.trace.firstUpstreamEventAt);
+    return trace;
+  }
+
+  schedule(task) {
+    const askTrace = this.traceTask(task);
+    if (task.input.modelSelection && !this.preparedModels.has(task.id)) {
+      this.pending.set(task.id, task);
+      if (this.preparingModels.has(task.id)) return;
+      this.preparingModels.add(task.id);
+      const upstream = this.conversations.getUpstream(task.input.conversationId, task.ownerKey);
+      void Promise.resolve().then(async () => {
+        const kernel = this.accountPool?.imapyKernel;
+        if (!kernel) throw fault('model_kernel_unavailable');
+        const scopeRef = this.kernelScopeRef(task);
+        await kernel.prepare(upstream, undefined, scopeRef, task.input.botContract?.retrievalPolicy);
+        kernel.validateRequest(task.input.modelSelection, upstream, task.input.source_intent === 'web_requested', scopeRef, task.input.botContract?.retrievalPolicy);
+        this.preparedModels.add(task.id);
+        if (this.available && this.store.tasks.get(task.id)?.status === 'queued') this.schedule(task);
+      }).catch(error => { if (this.available && this.store.tasks.get(task.id)?.status === 'queued') this.terminal(task.id, 'failed', safeTaskFailureReason(error.code)); })
+        .finally(() => this.preparingModels.delete(task.id));
+      return;
+    }
+    if (!this.canSchedule(task)) { this.pending.set(task.id, task); return; }
+    this.pending.delete(task.id);
+    const controller = new AbortController();
+    this.controllers.set(task.id, controller);
+    let acquired = false;
+    if (this.closed) return;
+    void this.queue.run(async accountLease => {
+      this.ensure();
+      if (controller.signal.aborted) return;
+      this.conversations.beginRequest(task.input.conversationId, task.ownerKey);
+      acquired = true;
+      this.activeConversations.set(task.input.conversationId, { ownerKey: task.ownerKey, scope: task.scope });
+      this.store.update(task.id, current => { current.trace.executionStartedAt = this.store.now(); });
+      let upstream = this.conversations.getUpstream(task.input.conversationId, task.ownerKey);
+      let turn;
+      const bindUpstream = binding => {
+        this.ensure();
+        const next = { ...(upstream.kernelVersion ? { kernelVersion: upstream.kernelVersion, kernelCheckpoint: upstream.kernelCheckpoint } : {}),
+          ...(binding.kernelVersion ? { kernelVersion: binding.kernelVersion, kernelCheckpoint: binding.kernelCheckpoint } : {}), accountId: binding.accountId || upstream.accountId || '', sessionId: binding.sessionId || upstream.sessionId || '',
+          ...(binding.sessionAnswerProfile || upstream.sessionAnswerProfile
+            ? { sessionAnswerProfile: binding.sessionAnswerProfile || upstream.sessionAnswerProfile } : {}) };
+        if (upstream.kernelCheckpoint && next.kernelCheckpoint && JSON.stringify(upstream.kernelCheckpoint) !== JSON.stringify(next.kernelCheckpoint) &&
+            !require('../vendor/imapy-core').isScopedAgentCheckpointTransition(upstream.kernelCheckpoint, next.kernelCheckpoint)) throw fault('kernel_session_conflict');
+        if (next.sessionAnswerProfile && !['classic_knowledge', 'ima_agent', 'ima_agent_auto'].includes(next.sessionAnswerProfile)) {
+          throw fault('bot_evidence_invalid', 503);
+        }
+        if (upstream.sessionAnswerProfile && next.sessionAnswerProfile !== upstream.sessionAnswerProfile) {
+          throw fault('session_profile_conflict', 409);
+        }
+        if (next.accountId === upstream.accountId && next.sessionId === upstream.sessionId && next.sessionAnswerProfile === upstream.sessionAnswerProfile && JSON.stringify(next.kernelCheckpoint) === JSON.stringify(upstream.kernelCheckpoint) &&
+            (!task.pairReceipt || this.store.tasks.get(task.id).pairReceipt?.accountId === next.accountId)) return;
+        this.store.update(task.id, current => { current.upstreamBinding = next; current.bindingPending = true; }, true);
+        // Checkpoint-only changes are already durably journaled in this task.
+        // Publish identity changes immediately; fold later checkpoints into the
+        // normal completion write rather than rewriting every conversation.
+        const identityChanged = next.accountId !== upstream.accountId || next.sessionId !== upstream.sessionId || next.kernelVersion !== upstream.kernelVersion;
+        if (!next.kernelVersion || identityChanged) {
+          try { this.applyBinding(task.id); } catch { this.store.unavailable(); throw fault('task_store_unavailable'); }
+        }
+        upstream = next;
+      };
+      const check = () => {
+        this.ensure();
+        if (controller.signal.aborted || TERMINAL.has(this.store.tasks.get(task.id).status)) throw fault('task_terminal', 409);
+      };
+      const conversationStore = {
+        getUpstream: (...args) => this.conversations.getUpstream(...args),
+        setUpstream: (_id, value) => { check(); bindUpstream(value); },
+        appendTurn: (_id, question, answer, metadata) => { check(); turn = { question, answer, metadata, upstream }; },
+      };
+      const response = this.response(task, () => turn);
+      const streamBuffer = this.streamBuffers.get(task.id);
+      await this.execute({ task, askTrace, kernelScopeRef: this.kernelScopeRef(task), signal: controller.signal, res: response, conversationStore,
+        accountLease,
+        onUpstreamBinding: bindUpstream,
+        onDispatch: () => {
+          check();
+          this.publish(this.store.running(task.id));
+        },
+        onUpstreamActivity: ({ bytes } = {}) => {
+          check();
+          streamBuffer.activity(bytes);
+        },
+        onUpstreamEvent: event => {
+          check();
+          streamBuffer.upstream(event);
+        },
+      });
+      if (this.available && !TERMINAL.has(this.store.tasks.get(task.id).status)) this.terminal(task.id, 'failed', 'upstream_terminal_missing');
+    }, this.queueOptions(task, controller.signal)).catch(error => {
+      if (!this.available || TERMINAL.has(this.store.tasks.get(task.id)?.status)) return;
+      // A persisted completion cannot be overwritten with failure after a history fault.
+      if (this.store.tasks.get(task.id).completion) {
+        this.operationsMetrics?.failAsk(askTrace, 'save_failed');
+        this.operationsMetrics?.finishAsk(askTrace, 'indeterminate');
+        this.store.unavailable();
+        return;
+      }
+      try { this.terminal(task.id, 'failed', safeTaskFailureReason(error?.code, 'execution_failed')); }
+      catch { this.store.unavailable(); }
+    }).finally(() => {
+      this.streamBuffers.get(task.id)?.close();
+      this.streamBuffers.delete(task.id);
+      this.controllers.delete(task.id); this.preparedModels.delete(task.id);
+      if (acquired) {
+        this.conversations.endRequest(task.input.conversationId, task.ownerKey);
+        this.activeConversations.delete(task.input.conversationId);
+      }
+    });
+  }
+
+  canSchedule(task) {
+    const keys = this.queueOptions(task);
+    if (typeof this.queue.canAccept === 'function') return this.queue.canAccept(keys);
+    const stats = this.queue.stats();
+    return stats.activeRequests < stats.maxConcurrent || stats.queuedRequests < stats.queueLimit;
+  }
+
+  queueOptions(task, signal) {
+    const options = { signal, enqueuedAt: task.createdAt, applicationKey: task.applicationKey || task.scope,
+      visitorKey: task.ownerKey, laneKey: task.input.conversationId };
+    if (this.accountPool?.tryAcquireSlot) {
+      const accountOptions = () => ({ ...this.routingOptions(task), ...this.conversations.getUpstream(task.input.conversationId, task.ownerKey),
+        ...(task.input.modelSelection ? { modelSelection: task.input.modelSelection, sourceIntent: task.input.source_intent, kernelScopeRef: this.kernelScopeRef(task) } : {}),
+        mode: task.input.botContract ? this.conversations.require(task.input.conversationId, task.ownerKey).mode :
+          task.input.retrieval_policy || this.conversations.require(task.input.conversationId, task.ownerKey).mode || this.mode, signal });
+      options.isRunnable = () => this.accountPool.canAcquireSlot(accountOptions());
+      options.tryAcquire = () => this.accountPool.tryAcquireSlot(accountOptions());
+    }
+    return options;
+  }
+
+  pump() {
+    if (!this.available) return;
+    for (const task of this.pending.values()) this.schedule(task);
+  }
+
+  response(task, getTurn) {
+    let buffer = '';
+    const manager = this;
+    const streamBuffer = new DurableQAStreamBuffer({ store: this.store, id: task.id,
+      publish: current => this.publish(current), onError: error => {
+        if (this.available && !TERMINAL.has(this.store.tasks.get(task.id)?.status)) {
+          try { this.terminal(task.id, 'failed', safeTaskFailureReason(error?.code, 'execution_failed')); }
+          catch { this.store.unavailable(); }
+        }
+        // Match explicit cancellation: persist the outcome before synchronous
+        // abort handlers can attempt to write a competing terminal response.
+        this.controllers.get(task.id)?.abort();
+      } });
+    this.streamBuffers.set(task.id, streamBuffer);
+    return {
+      writableEnded: false,
+      status() { return this; },
+      setHeader() {},
+      flushHeaders() {},
+      end() { this.writableEnded = true; },
+      write(chunk) {
+        manager.ensure();
+        if (TERMINAL.has(manager.store.tasks.get(task.id).status)) return true;
+        buffer += String(chunk);
+        if (buffer.length > 2 * 1024 * 1024) throw manager.store.capacity(task.id, 'response_frame');
+        let end;
+        while ((end = buffer.indexOf('\n\n')) >= 0) {
+          const frame = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const event = /^event: (.+)$/m.exec(frame)?.[1];
+          const raw = /^data: (.+)$/m.exec(frame)?.[1];
+          if (!event || !raw) continue;
+          const data = JSON.parse(raw);
+          if (event === 'done') {
+            const turn = getTurn();
+            if (!turn) throw fault('task_completion_missing');
+            const completion = { ...turn, done: data };
+            streamBuffer.flush();
+            manager.store.journal(task.id, completion);
+            manager.complete(task.id, completion);
+          } else if (event === 'error') {
+            if (manager.store.tasks.get(task.id).completion) {
+              manager.store.unavailable();
+              throw fault('task_store_unavailable');
+            }
+            manager.terminal(task.id, data.outcomeUnknown ? 'indeterminate' : 'failed', safeTaskFailureReason(data.failureReason));
+          } else if (['conversation', 'process', 'sources', 'delta', 'suggestions', 'selection'].includes(event)) {
+            streamBuffer.append(event, data);
+          }
+        }
+        return true;
+      },
+    };
+  }
+
+  complete(id, completion) {
+    const task = this.store.tasks.get(id);
+    const trace = this.traceTask(task);
+    let finished;
+    try {
+      this.conversations.appendTaskTurn(task.input.conversationId, task.id, completion.question, completion.answer,
+        completion.metadata, task.ownerKey, completion.upstream);
+      this.operationsMetrics?.mark(trace, 'savedAt');
+      if (task.bindingPending) this.store.update(id, current => { delete current.bindingPending; delete current.upstreamBinding; }, true);
+      finished = this.store.finish(id, 'succeeded', completion.done);
+    } catch (error) {
+      this.operationsMetrics?.failAsk(trace, 'save_failed');
+      this.operationsMetrics?.finishAsk(trace, 'indeterminate');
+      throw error;
+    }
+    this.operationsMetrics?.countSources(trace, completion.metadata.sources?.length);
+    this.operationsMetrics?.finishAsk(trace, 'succeeded', finished.trace.terminalAt);
+    this.publish(finished);
+  }
+
+  applyBinding(id) {
+    const task = this.store.tasks.get(id);
+    this.conversations.bindTaskUpstream(task.input.conversationId, task.upstreamBinding, task.ownerKey);
+    this.store.update(id, current => { delete current.bindingPending; delete current.upstreamBinding; }, true);
+  }
+
+  terminal(id, status, reason) {
+    this.pending.delete(id); this.preparedModels.delete(id);
+    if (this.store.tasks.get(id)?.bindingPending) this.applyBinding(id);
+    this.streamBuffers.get(id)?.flush();
+    this.streamBuffers.get(id)?.close();
+    this.streamBuffers.delete(id);
+    const task = this.store.tasks.get(id);
+    const finished = this.store.finish(id, status, { error: reason, failureReason: reason,
+      conversationId: task.input.conversationId, requestId: id });
+    const trace = this.traceTask(finished);
+    this.operationsMetrics?.failAsk(trace, reason);
+    this.operationsMetrics?.finishAsk(trace, status, finished.trace.terminalAt);
+    this.publish(finished);
+  }
+
+  cancel(id, ownerKey, scope, applicationKey) {
+    const task = this.store.owned(id, ownerKey, scope, applicationKey);
+    if (!TERMINAL.has(task.status)) {
+      if (task.completion) throw fault('task_completion_pending', 409);
+      this.terminal(id, 'cancelled', 'task_cancelled');
+      this.pending.delete(id);
+      this.controllers.get(id)?.abort();
+    }
+    return this.store.publicTask(this.store.tasks.get(id));
+  }
+
+  publish(task) {
+    for (const subscriber of this.subscribers.get(task.id) || []) {
+      try { subscriber.send(task); } catch { subscriber.end('disconnect'); }
+    }
+  }
+
+  subscribe(task, after, res, project = (_name, data) => data) {
+    this.ensure();
+    const subscribers = this.subscribers.get(task.id) || new Set();
+    if (subscribers.size >= 8 || [...this.subscribers.values()].reduce((n, s) => n + s.size, 0) >= 256) throw fault('task_subscriber_capacity', 429);
+    task = this.store.update(task.id, current => { current.trace.subscriptions += 1; }, true);
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+    let cursor = after;
+    let ended = false;
+    let heartbeat;
+    let rotation;
+    const cleanup = (reason = 'disconnect') => {
+      if (ended) return;
+      ended = true;
+      clearInterval(heartbeat);
+      clearTimeout(rotation);
+      subscribers.delete(subscription);
+      if (!subscribers.size) this.subscribers.delete(task.id);
+      res.off('close', cleanup);
+      if (reason === 'disconnect') this.operationsMetrics?.mark(this.traceTask(task), 'disconnectedAt');
+      if (this.available && ['disconnect', 'rotation'].includes(reason)) {
+        try { this.store.update(task.id, current => { current.trace[reason === 'disconnect' ? 'disconnects' : 'rotations'] += 1; }, true); }
+        catch { this.store.unavailable(); }
+      }
+    };
+    const end = (reason = 'complete') => { cleanup(reason); res.end(); };
+    const subscription = { end, send: current => {
+      if (ended) return;
+      // Event IDs are contiguous and one-based; avoid rescanning the prefix on
+      // every tiny update for each subscriber.
+      for (let index = cursor; index < current.events.length; index++) {
+        const event = current.events[index];
+        if (res.writableLength > 256 * 1024) { cleanup(); res.destroy(); return; }
+        res.write(`id: ${event.id}\nevent: ${event.event}\ndata: ${JSON.stringify(project(event.event, event.data))}\n\n`);
+        cursor = event.id;
+      }
+      if (TERMINAL.has(current.status)) end();
+    } };
+    subscribers.add(subscription);
+    this.subscribers.set(task.id, subscribers);
+    res.on('close', cleanup);
+    heartbeat = setInterval(() => {
+      if (res.writableLength > 256 * 1024) { cleanup(); res.destroy(); return; }
+      res.write(': heartbeat\n\n');
+    }, this.heartbeatMs);
+    rotation = setTimeout(() => end('rotation'), this.rotationMs);
+    heartbeat.unref();
+    rotation.unref();
+    subscription.send(task);
+  }
+
+  stopExecution() {
+    if (this.operationsMetrics && this.store?.available === false) {
+      for (const id of new Set([...this.controllers.keys(), ...this.pending.keys()])) {
+        const trace = this.traceTask(this.store.tasks.get(id));
+        if (!trace || trace.terminalAt !== null) continue;
+        this.operationsMetrics.failAsk(trace, trace.failureReason || 'task_store_unavailable');
+        this.operationsMetrics.finishAsk(trace, trace.dispatchedAt === null ? 'failed' : 'indeterminate');
+      }
+    }
+    for (const buffer of this.streamBuffers.values()) buffer.close();
+    this.streamBuffers.clear();
+    for (const controller of this.controllers.values()) controller.abort();
+    for (const subscribers of this.subscribers.values()) for (const subscriber of subscribers) subscriber.end();
+  }
+
+  close() {
+    this.closed = true;
+    this.unsubscribeAvailability?.();
+    clearInterval(this.sweeper);
+    clearInterval(this.pumpTimer);
+    this.stopExecution();
+    this.store.close();
+  }
+}
+
+module.exports = { DurableQATasks };
