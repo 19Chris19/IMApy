@@ -40,7 +40,12 @@
   "health": {
     "portSetting": "PORT",
     "live": { "method": "GET", "path": "/healthz", "status": 200, "meaning": "进程活着，不代表能回答" },
-    "ready": { "method": "GET", "path": "/readyz", "status": 200, "notReadyStatus": 503, "reasons": ["draining", "storage_unavailable", "no_ready_account"], "unknownValue": "unknown" }
+    "ready": { "method": "GET", "path": "/readyz", "status": 200, "notReadyStatus": 503, "reasons": ["draining", "storage_unavailable", "setup_required", "no_ready_account"], "unknownValue": "unknown" }
+  },
+  "listen": {
+    "setting": "IMA_QA_LISTEN_ADDRESS", "installed": "127.0.0.1", "whenUnset": "all-interfaces",
+    "covers": ["/", "/admin.html", "/api/", "/internal/", "/healthz", "/readyz"],
+    "control": { "address": "127.0.0.1", "port": "random" }
   },
   "credentials": {
     "internalToken": { "setting": "LOCAL_MODULE_TOKEN", "from": "environment", "required": false, "secret": true, "scheme": "bearer", "paths": ["/internal/"] }
@@ -55,6 +60,7 @@
       { "role": "accountStore", "setting": "IMA_WEB_AGENT_ACCOUNT_STORE_PATH", "required": true, "secret": true },
       { "role": "accountKey", "setting": "IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH", "required": true, "secret": true },
       { "role": "refreshMarker", "besides": "accountStore", "suffix": ".pending-refresh.json", "secret": true },
+      { "role": "setupMarker", "besides": "accountStore", "suffix": ".setup-required" },
       { "role": "conversations", "setting": "IMA_QA_CONVERSATION_STORE_PATH", "required": true, "secret": true },
       { "role": "tasks", "besides": "conversations", "suffix": ".tasks", "directory": true, "secret": true },
       { "role": "requestReceipts", "besides": "conversations", "suffix": ".internal-idempotency.json" },

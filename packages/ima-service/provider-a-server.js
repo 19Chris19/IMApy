@@ -8,7 +8,7 @@ const { AccountPoolExerciseManager, AccountPoolExerciseReportStore } = require('
 const { ConversationStore } = require('./src/conversation-store');
 const { synchronizeProviderAQueueCapacity } = require('./src/provider-a-capacity');
 const { loadRuntimeEnv } = require('./src/runtime-env');
-const { assertStartupState, completeNewInstall } = require('./src/startup-state-guard');
+const { assertStartupState, completeNewInstall, setupMarkerPath, setupPending } = require('./src/startup-state-guard');
 const { WebReadiness } = require('./src/web-readiness');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -40,7 +40,9 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     onDiagnostic: state => console.warn(JSON.stringify({ event: 'account_persistence', ...state })),
   }).initialize();
   completeNewInstall(config.webAgent.accountStorePath);
-  const lifecycle = new ServiceLifecycle();
+  const setupRequired = !config.webAgent.sharedKnowledgeBaseId && setupPending(config.webAgent.accountStorePath);
+  if (!setupRequired) fs.rmSync(setupMarkerPath(config.webAgent.accountStorePath), { force: true });
+  const lifecycle = new ServiceLifecycle({ setupRequired });
   const airRuntime = createAirRuntime({ config });
   const conversationStore = new ConversationStore(config.conversations);
   await seedAccountDirectory(accountDirectory, config.webAgent.accounts);
@@ -151,10 +153,12 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   });
   airRuntime?.start();
 
-  const server = app.listen(config.port, () => {
+  if (setupRequired) log('No knowledge base ID yet: pages are available, questions are refused');
+  const host = config.listenAddress ? require('node:net').isIPv6(config.listenAddress) ? `[${config.listenAddress}]` : config.listenAddress : 'localhost';
+  const server = app.listen(...(config.listenAddress ? [config.port, config.listenAddress] : [config.port]), () => {
     log('IMA Provider A QA web app is running');
-    log(`Main page: http://localhost:${config.port}`);
-    log(`Embed page: http://localhost:${config.port}/embed.html`);
+    log(`Main page: http://${host}:${config.port}`);
+    log(`Embed page: http://${host}:${config.port}/embed.html`);
     log(`Provider: ${config.qaProvider}`);
     if (envLoad.loadedRuntimeEnv) {
       log(`Runtime env: ${envLoad.runtimeEnvPath}`);

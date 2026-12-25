@@ -4,7 +4,7 @@ const { safeTaskFailureReason } = require('./durable-qa-failure');
 const TRACE_LIMIT = 512;
 const TIMESTAMPS = ['admittedAt', 'accountAcquiredAt', 'dispatchedAt', 'firstUpstreamEventAt',
   'firstDeltaAt', 'upstreamTerminalAt', 'savedAt', 'disconnectedAt'];
-const TRACE_FAILURES = new Set(['service_draining', 'unknown', 'invalid_request', 'invalid_task_request', 'conflict', 'not_found',
+const TRACE_FAILURES = new Set(['service_draining', 'setup_required', 'unknown', 'invalid_request', 'invalid_task_request', 'conflict', 'not_found',
   'unavailable', 'rate_limited', 'queue_full', 'client_disconnected', 'maintenance_exercise',
   'idempotency_persist_failed', 'task_store_unavailable', 'task_cancelled', 'execution_failed',
   'execution_interrupted', 'conversation_busy', 'conversation_not_found', 'save_failed',

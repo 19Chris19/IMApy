@@ -44,6 +44,7 @@ function readiness({ lifecycle, webReadiness, accountDirectory, pool, now = Date
     };
   } catch { stored = false; }
   if (!stored) reasons.push('storage_unavailable');
+  else if (lifecycle.setupRequired) reasons.push('setup_required');
   else if (accounts.usable === UNKNOWN || accounts.usable < 1) reasons.push('no_ready_account');
   return { ready: reasons.length === 0, ...(reasons.length ? { reason: reasons[0], reasons } : {}), accounts,
     active: left.active, queued: left.queued };

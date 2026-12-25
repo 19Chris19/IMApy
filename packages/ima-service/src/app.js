@@ -42,6 +42,7 @@ const FORBIDDEN_KB_FIELDS = [
 ];
 const INTERNAL_ASK_FIELDS = BOT_FIELDS;
 const EXTENDED_BOT_FIELDS = BOT_FIELDS.filter(field => !['retrieval_policy', 'knowledge_scope_ref', 'source_intent'].includes(field));
+const SETUP_REQUIRED = '还没有填写知识库 ID。请在配置文件里填写 IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID，再重启服务';
 const WEB_REQUESTED_SUFFIX = '\n\n本轮请同时检索可验证的网页资料；若没有取得网页来源，请直接说明，不要把知识库资料称作网页来源。';
 
 function createApp({
@@ -215,6 +216,7 @@ function createApp({
   registerDurableQARoutes(app, { tasks: durableTasks, config, conversations, webReadiness,
     lifecycle, ordinaryAuth, internalAuth, getConversationOwnerKey, validateAskRequest, botCompatibility, assertBotPolicy, assertBotMode, observeAskRequest,
     checkMaintenance() {
+      if (lifecycle.setupRequired) throw taskFault('setup_required', 503);
       if (qualificationMaintenanceActive()) throw taskFault('maintenance_exercise', 503);
     },
     admit(req, res, scope) {
@@ -298,9 +300,11 @@ function createApp({
   });
 
   // Maintenance that would send a question or start a login. Cancelling and finishing stay possible.
+  // Without a configured knowledge base an added account could belong to any other one.
   app.use('/api/admin', (req, res, next) => {
-    if (!lifecycle.draining || !['POST', 'PUT'].includes(req.method)
+    if (!(lifecycle.draining || lifecycle.setupRequired) || !['POST', 'PUT'].includes(req.method)
         || /\/(?:cancel|continue|identity|focus-window|reconcile)$/u.test(req.path)) return next();
+    if (!lifecycle.draining) return res.status(503).json({ success: false, code: 'setup_required', error: SETUP_REQUIRED });
     res.status(503).json({ success: false, code: 'service_draining', error: '服务正在停止接单，请稍后再试' });
   });
 
@@ -552,6 +556,10 @@ function createApp({
       operationsMetrics.failAsk(req.askTrace, 'service_draining');
       return rejectAskRequest({ req, res, requestId: req.askRequestId, statusCode: 503,
         message: '服务正在停止接单，请稍后再试', failureReason: 'service_draining' });
+    }
+    if (lifecycle.setupRequired) {
+      operationsMetrics.failAsk(req.askTrace, 'setup_required');
+      return rejectAskRequest({ req, res, requestId: req.askRequestId, statusCode: 503, message: SETUP_REQUIRED, failureReason: 'setup_required' });
     }
     if (req.isInternalProviderADeepAsk && deepAskAsTask && !durableTasks?.available) {
       operationsMetrics.failAsk(req.askTrace, 'task_store_unavailable');

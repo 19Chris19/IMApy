@@ -20,8 +20,10 @@ const DEEP = '/internal/provider-a/deep-ask', deepKey = 'd'.repeat(64);
 const deepAsk = service => service.api(DEEP, { key: deepKey, body: { question: 'direct question' } });
 
 // ROUND_TRIP_SWITCHES=on: this version records direct questions and login renewals first, and the login is due for one.
-const switches = process.env.ROUND_TRIP_SWITCHES !== 'on' ? {} : {
-  settings: { IMA_QA_DEEP_ASK_AS_TASK: '1', IMA_WEB_AGENT_REFRESH_RECORD_FIRST: '1' },
+// The former service must not mind the setting it does not know.
+const listen = { IMA_QA_LISTEN_ADDRESS: '127.0.0.1' };
+const switches = process.env.ROUND_TRIP_SWITCHES !== 'on' ? { settings: listen } : {
+  settings: { ...listen, IMA_QA_DEEP_ASK_AS_TASK: '1', IMA_WEB_AGENT_REFRESH_RECORD_FIRST: '1' },
   accounts: [{ id: 'synthetic-account', tokenExpiresAt: Date.now() + 1000, refreshTokenExpiresAt: Date.now() + 86400000 }],
 };
 
@@ -211,7 +213,7 @@ async function rehearse(t, writer, reader, state) {
   await current.kill('SIGTERM');
   assert.equal(counts.tasks.queued + counts.tasks.running + counts.tasks.savingAnswer, 0);
 
-  if (switches.settings) {
+  if (switches.accounts) {
     assert.equal(fs.readFileSync(path.join(fixture.control, 'refreshes.jsonl'), 'utf8').trim().split('\n').length, 1, 'one renewal, kept by both programs');
     assert.ok(!fs.readdirSync(fixture.state).some(name => name.includes('pending-refresh')));
   }

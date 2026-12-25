@@ -8,6 +8,7 @@ const jsonl = require('../durable-qa-jsonl');
 const { WebAgentAccountDirectory } = require('../web-agent-account-directory');
 const { readMarkers, loginDigest, SUFFIX: REFRESH_MARKER } = require('../refresh-journal');
 const { readRetirement } = require('../source-retirement');
+const { setupMarkerPath } = require('../startup-state-guard');
 
 const DATA_FORMAT = Object.freeze({ version: 1, accountStore: 1, taskRecords: Object.freeze([1, 2]), taskRecordWritten: 'jsonl_v2' });
 const TASK_FILE = /^[a-f0-9-]{36}\.jsonl?$/u;
@@ -41,6 +42,7 @@ function stateFiles(env) {
     { role: 'accountRetirement', file: `${accounts}.retirement.json` },
     { role: 'accountStoreBeforeGenerations', file: `${accounts}.pre-generation-backup`, secret: true },
     { role: 'refreshMarker', file: accounts + REFRESH_MARKER, secret: true },
+    { role: 'setupMarker', file: setupMarkerPath(accounts) },
     { role: 'accountStatistics', file: `${accounts}.runtime-stats.json` },
     { role: 'qualificationReports', file: path.join(path.dirname(accounts), 'qualification-reports.json') },
     { role: 'conversations', env: 'IMA_QA_CONVERSATION_STORE_PATH', file: conversations, secret: true },
@@ -162,4 +164,4 @@ function inspectState(env, { now = Date.now() } = {}) {
     modelPolicy: roles.has('modelPolicy'), deviceContext: roles.has('deviceContext') };
 }
 
-module.exports = { DATA_FORMAT, stateFiles, presentFiles, unlisted, inspectState, fail, read, stat, regular };
+module.exports = { DATA_FORMAT, stateFiles, presentFiles, unlisted, inspectState, inspectAccounts, fail, read, stat, regular };

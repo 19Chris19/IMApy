@@ -5,7 +5,7 @@
 // line of JSON on stdout: exit code 0 with "ok":true, or 1 with a fixed "error" code.
 const fs = require('node:fs');
 const path = require('node:path');
-const { DATA_FORMAT, inspectState, unlisted, fail, read, stat } = require('../src/ops/state-files');
+const { DATA_FORMAT, inspectState, inspectAccounts, unlisted, fail, read, stat } = require('../src/ops/state-files');
 const { readConfigFile, applyConfig, owned, pathChanges, rewriteConfig, quote } = require('../src/ops/service-config');
 const { readControl, callControl } = require('../src/ops/control-channel');
 const { releaseMetadata } = require('../src/release-metadata');
@@ -23,6 +23,7 @@ const COMMANDS = {
   backup: { options: ['config', 'out'], required: ['out'], run: backup },
   restore: { options: ['from', 'state-dir'], required: ['from', 'state-dir'], run: restore },
 };
+const { LIBRARY_ID } = require('../src/ops/install');
 const DEFAULT_DRAIN_SECONDS = 900;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const note = text => process.stderr.write(text + '\n');
@@ -82,14 +83,30 @@ function adopt(options) {
     state = inspectState(next);
   } catch (error) { throw Object.assign(error, { details: { writes: 0, changes } }); }
   const running = require('../src/ops/fence').fenceFile(next.IMA_WEB_AGENT_ACCOUNT_STORE_PATH);
-  const result = { ...state, notIncluded: unlisted(next, file), serviceLockPresent: Boolean(stat(running)), changes };
+  const result = { ...state, listen: listening(next), notIncluded: unlisted(next, file), serviceLockPresent: Boolean(stat(running)), changes };
   if (!options.write || options.check || !changes.length) return { state: changes.length ? 'changes_needed' : 'ready', writes: 0, ...result };
   return { state: 'config_updated', writes: 1, originalConfig: rewriteConfig(file, changes), ...result };
 }
 
-function checkConfig(values) {
+// Only reported: narrowing it could cut off whoever uses the service from another machine.
+function listening(values) {
+  const address = read(values, 'IMA_QA_LISTEN_ADDRESS'), external = !/^(?:127\.|::1$)/u.test(address);
+  return { setting: 'IMA_QA_LISTEN_ADDRESS', address: address || null, external,
+    ...(external ? { message: '服务对本机以外开放端口。只给本机用时，在配置里写 IMA_QA_LISTEN_ADDRESS=127.0.0.1 后重启；容器里不要写' } : {}) };
+}
+
+// A new installation may start before its knowledge base ID is known. An ID that got lost is damage.
+function setupRequired(values) {
+  const store = read(values, 'IMA_WEB_AGENT_ACCOUNT_STORE_PATH'), library = read(values, 'IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID');
+  if (!store || !require('../src/startup-state-guard').setupPending(store)) return false;
+  if (library && !LIBRARY_ID.test(library)) throw fail('config_invalid', 'IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID 应是知识库网址里的那串数字');
+  if (library || ['IMA_WEB_KNOWLEDGE_BASE_ID', 'IMA_WEB_AGENT_ACCOUNTS_JSON', 'IMA_WEB_AGENT_HEADERS_JSON'].some(name => read(values, name))) return false;
+  return !stat(store) || inspectAccounts(values).total === 0;
+}
+
+function checkConfig(values, { mayLackLibrary = false } = {}) {
   if ((values.IMA_QA_PROVIDER || '') !== 'ima-web-agent') throw fail('config_invalid', 'IMA_QA_PROVIDER 必须是 ima-web-agent');
-  if (!String(values.IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID || '').trim()) throw fail('config_invalid', '未设置 IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID');
+  if (!mayLackLibrary && !read(values, 'IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID')) throw fail('config_invalid', '未设置 IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID');
   // The parser's own message can quote a configured value, so only its verdict is passed on.
   try { return require('../src/config').getConfig(values); }
   catch { throw fail('config_invalid', '配置有一项或多项不正确'); }
@@ -104,7 +121,7 @@ async function start(options) {
     const runtime = read(process.env, 'IMA_WEB_AGENT_RUNTIME_ENV_PATH');
     if (stat(runtime)) for (const [name, value] of Object.entries(readConfigFile(runtime))) if (!Object.hasOwn(process.env, name)) process.env[name] = value;
   }
-  const config = checkConfig({ ...process.env });
+  const incomplete = setupRequired(process.env), config = checkConfig({ ...process.env }, { mayLackLibrary: incomplete });
   // Whoever starts the service looks for it on the port it gave.
   if (givenPort && Number(givenPort) !== config.port) throw fail('port_conflict', '启动环境里的 PORT 与配置文件不一致，没有启动；请改成同一个端口');
   // Already part of the configuration object; browsers started later must not inherit it.
@@ -115,10 +132,11 @@ async function start(options) {
   try { await require('../provider-a-server').main({ config, envLoad, log: note, requireTasks: true }); }
   catch (error) {
     if (error.code === 'EADDRINUSE') throw fail('port_in_use', '端口已被占用');
+    if (error.code === 'EADDRNOTAVAIL') throw fail('listen_address_unavailable', '这台机器没有 IMA_QA_LISTEN_ADDRESS 写的地址');
     if (error.code === 'account_store_generation_conflict' || error.code === 'account_store_locked') throw fail('account_store_in_use');
     throw error;
   }
-  return { state: 'started', ...versionOf(), port: config.port, pid: process.pid, keepRunning: true };
+  return { state: 'started', ...versionOf(), port: config.port, pid: process.pid, ...(incomplete ? { needs: ['IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID'] } : {}), keepRunning: true };
 }
 
 async function running(store) {

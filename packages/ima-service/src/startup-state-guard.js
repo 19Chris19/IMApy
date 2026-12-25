@@ -32,6 +32,11 @@ function assertAbsoluteStatePaths(env, required = REQUIRED_PATHS, optional = OPT
 
 const markerPath = accountStorePath => `${path.resolve(accountStorePath)}.new-install`;
 
+// Left by an installation that was not given a knowledge base ID, until the first start with one.
+// It tells "not filled in yet" from "was there and got lost".
+const setupMarkerPath = accountStorePath => `${path.resolve(accountStorePath)}.setup-required`;
+const setupPending = accountStorePath => present(setupMarkerPath(accountStorePath));
+
 // Anything here proves the installation is not new.
 function existingState(env) {
   const account = path.resolve(read(env, 'IMA_WEB_AGENT_ACCOUNT_STORE_PATH'));
@@ -83,4 +88,4 @@ function completeNewInstall(accountStorePath) {
   if (present(accountStorePath)) fs.rmSync(markerPath(accountStorePath), { force: true });
 }
 
-module.exports = { assertAbsoluteStatePaths, assertExistingAccountStore, assertStartupState, authorizeNewInstall, completeNewInstall, markerPath };
+module.exports = { assertAbsoluteStatePaths, assertExistingAccountStore, assertStartupState, authorizeNewInstall, completeNewInstall, markerPath, setupMarkerPath, setupPending };

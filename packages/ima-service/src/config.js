@@ -342,6 +342,12 @@ function parseWebAgentAccounts(env) {
   ];
 }
 
+// Unset keeps the former behaviour: every network interface, as container port mapping needs.
+function parseListenAddress(value) {
+  if (value && !require('node:net').isIP(value)) throw new ConfigError('IMA_QA_LISTEN_ADDRESS must be an IP address');
+  return value;
+}
+
 function getWebAgentSharedKnowledgeBaseId(env) {
   return (
     readEnv(env, 'IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID') ||
@@ -412,6 +418,7 @@ function getConfig(env = process.env) {
     release: require('./release-metadata').releaseMetadata(env),
     qaProvider,
     port: parsePort(readEnv(env, 'PORT')),
+    listenAddress: parseListenAddress(readEnv(env, 'IMA_QA_LISTEN_ADDRESS')),
     limits: {
       maxQuestionLength: 2000,
       maxHistoryTurns: 6,

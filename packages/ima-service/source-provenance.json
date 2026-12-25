@@ -37,8 +37,8 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "9bfad59d636d50f11a033d7a375262ae59fb018edfc52b0fdd5dfe0663688018",
-   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名"
+   "sha256": "06d91894729f11fbc988a12d85ffae307e321714fe5c2c9a9f3b61ed057fcad6",
+   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动"
   },
   {
    "path": "Dockerfile",
@@ -200,8 +200,8 @@
    "path": "docs/DEPLOYMENT.md",
    "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
    "changed": true,
-   "sha256": "6a4929976d65fd95c9ef691a33d310a54d86e735b717805b8ff58b2e903465d6",
-   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌"
+   "sha256": "87d93680303be306fae0f41661af8b107f62307837dedefc32e08d07f53a513f",
+   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌；说明监听地址"
   },
   {
    "path": "docs/DOCKER_BROWSER_ENROLLMENT.md",
@@ -375,8 +375,8 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "052f7f6380db4a4083ebf4c65214797f7cc7ad44e8942c3c385927ba3a2b802c",
-   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记"
+   "sha256": "6d3ca15dffb70ece2867a6c853e9c8795a2adc13fb2262e572c6c9ec0af1a8bb",
+   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装"
   },
   {
    "path": "public/admin-legacy.css",
@@ -792,8 +792,8 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "8bf54cb13ac7e81959304bc5acf5a441d30770419031da711a65f925bbc854d4",
-   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出"
+   "sha256": "c0d6d0e85a9d4cb543f4f50ee5c9b58f73f44b4e3d323ab12c88d071d11ad904",
+   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号"
   },
   {
    "path": "src/application-identity.js",
@@ -842,8 +842,8 @@
    "path": "src/config.js",
    "sourceSha256": "8f821357be449629927cf98498dd31a7b053d690d675941b5710df1e00eebf5c",
    "changed": true,
-   "sha256": "bb118fc2fcc99ab1b02cb57fb203714032bd87ea8fa610eeea6561dd7f2c2b92",
-   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关；内部令牌可由启动环境给出"
+   "sha256": "2f3acc3fdb234298c97f43dc3075ee8398abb65f3485e11793bcc002e0414187",
+   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关；内部令牌可由启动环境给出；新增监听地址设置"
   },
   {
    "path": "src/conversation-store.js",
@@ -966,8 +966,8 @@
    "path": "src/operations-metrics.js",
    "sourceSha256": "bb04d396a7ee58bfc190a3a2e45a52f1c616dbdd611f7af87a4bf6722430ab48",
    "changed": true,
-   "sha256": "29933b4576e09b1fbcace0aa8dce71d09a1661ff4dd7dc86f8cb9a4a5526f145",
-   "reason": "补运维命令"
+   "sha256": "5a0193688ceadf452dd86439162768d60a45331b25eda21ac4d8f26df842d17f",
+   "reason": "补运维命令；新增未填知识库 ID 的拒绝原因"
   },
   {
    "path": "src/operations-overview.js",
@@ -1009,8 +1009,8 @@
    "path": "src/provider-a-release.js",
    "sourceSha256": "4cb73fe92956fb78ccd0b710625684b0de111b7718721e09aaec6859f4ad2f65",
    "changed": true,
-   "sha256": "5d105438c08ec52b0a8dd370cc22ee7c1eb0f77f3687d99bc0cba52769aa73f9",
-   "reason": "生成的数据路径改为绝对路径，并写出演练报告路径"
+   "sha256": "f0812fc1efbf667166d70666ab0fc5e376fc1082996fff0bbaee406b62d53a6c",
+   "reason": "生成的数据路径改为绝对路径，并写出演练报告路径；新装配置可写入监听地址"
   },
   {
    "path": "src/rate-limit.js",
@@ -1807,6 +1807,10 @@
   {
    "path": "test/local-module.test.mjs",
    "reason": "安装重跑、端口、令牌、安装包根目录说明和依赖链接"
+  },
+  {
+   "path": "test/first-run.test.mjs",
+   "reason": "新安装的监听范围，以及未填知识库 ID 时的启动和拒绝"
   }
  ],
  "leftBehind": [

@@ -37,15 +37,14 @@ test('init prepares an empty directory once and says what is still missing', asy
   assert.deepEqual(again.value, { ...first.value, alreadyInstalled: true });
   assert.deepEqual(tree(state), before);
   assert.equal((await command(['init', '--state-dir', 'relative'])).value.error, 'arguments_invalid');
-  assert.equal((await command(['start', '--config', first.value.config])).value.error, 'config_invalid');
   assert.equal((await command(['status', '--config', first.value.config])).value.state, 'stopped');
-  const second = await command(['init', '--state-dir', path.join(directory, 'other'), '--knowledge-base-id', 'synthetic', '--port', '4000']);
+  const second = await command(['init', '--state-dir', path.join(directory, 'other'), '--knowledge-base-id', '7000000000000001', '--port', '4000']);
   assert.equal(second.value.needs, undefined);
 });
 
 test('a prepared installation starts for the first time and creates its own key', async t => {
   const fixture = await createState(t), state = path.join(fixture.directory, 'fresh'), port = String(await freePort());
-  const { value } = await command(['init', '--state-dir', state, '--knowledge-base-id', 'synthetic', '--port', port]);
+  const { value } = await command(['init', '--state-dir', state, '--knowledge-base-id', '7000000000000001', '--port', port]);
   const service = await startService({ ...fixture, config: value.config, values: { PORT: port } });
   assert.equal(service.line.state, 'started');
   const ready = await service.api('/readyz');

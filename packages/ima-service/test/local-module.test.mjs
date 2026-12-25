@@ -10,7 +10,7 @@ import { command, createState, freePort, root, startService, until } from '../te
 
 const require = createRequire(import.meta.url);
 const fault = path.join(root, 'test-support/disk-fault.cjs');
-const NOTE = '.imapy-service-installing', PERMIT = 'ima-web-agent-accounts.json.new-install';
+const NOTE = '.imapy-service-installing', PERMIT = 'ima-web-agent-accounts.json.new-install', SETUP = 'ima-web-agent-accounts.json.setup-required';
 const files = directory => Object.fromEntries(fs.readdirSync(directory, { recursive: true, withFileTypes: true }).filter(entry => !entry.isDirectory())
   .map(entry => { const file = path.join(entry.parentPath, entry.name); return [path.relative(directory, file), fs.readFileSync(file, 'utf8')]; }).sort());
 const init = (directory, ...rest) => command(['init', '--state-dir', directory, ...rest]);
@@ -19,41 +19,46 @@ const settings = directory => require('dotenv').parse(fs.readFileSync(path.join(
 test('an installation cut off anywhere is finished by running it again', async t => {
   const { directory } = await createState(t), whole = path.join(directory, 'whole');
   assert.equal((await init(whole, '--port', '4100')).value.state, 'initialized');
-  assert.deepEqual(Object.keys(files(whole)), [PERMIT, 'service.env']);
+  assert.deepEqual(Object.keys(files(whole)), [PERMIT, SETUP, 'service.env']);
   const size = fs.statSync(path.join(whole, 'service.env')).size;
   await Promise.all(['kill', 'full'].map(async kind => {
-    for (const [index, bytes] of [0, 5, 25, 1000, 20 + size, 25 + size].entries()) {
+    for (const [index, bytes] of [0, 5, 25, 1000, 19 + size, 25 + size, 40 + size].entries()) {
       const target = path.join(directory, `${kind}-${index}`);
       const cut = await command(['init', '--state-dir', target, '--port', '4100'], { require: [fault],
         env: { DISK_FAULT_DIRECTORY: target, DISK_FAULT_AFTER_BYTES: String(bytes), DISK_FAULT_KIND: kind } });
       if (kind === 'kill') assert.equal(cut.signal, 'SIGKILL', `${bytes}`); else assert.equal(cut.value.error, 'disk_full', `${bytes}`);
       const again = await init(target, '--port', '4100');
       assert.equal(again.value.state, 'initialized', `${kind} ${bytes}: ${again.stdout}`);
-      assert.deepEqual(Object.keys(files(target)), [PERMIT, 'service.env'], 'nothing is left over'); assert.equal(settings(target).PORT, '4100');
+      assert.deepEqual(Object.keys(files(target)), [PERMIT, SETUP, 'service.env'], 'nothing is left over'); assert.equal(settings(target).PORT, '4100');
     }
   }));
   // Between two writes: the configuration is there, and it is kept.
-  const { [PERMIT]: permit, 'service.env': text } = files(whole);
-  for (const present of [[], [PERMIT]]) {
+  const { [PERMIT]: permit, [SETUP]: setup, 'service.env': text } = files(whole);
+  for (const present of [[], [SETUP], [SETUP, PERMIT]]) {
     const target = path.join(directory, `between-${present.length}`); fs.mkdirSync(target);
     fs.writeFileSync(path.join(target, NOTE), '{"schemaVersion":1}\n');
-    fs.writeFileSync(path.join(target, 'service.env'), text.replaceAll(whole, target)); if (present.length) fs.writeFileSync(path.join(target, PERMIT), permit);
+    fs.writeFileSync(path.join(target, 'service.env'), text.replaceAll(whole, target)); for (const name of present) fs.writeFileSync(path.join(target, name), permit);
     assert.equal((await init(target, '--port', '4100')).value.ok, true);
-    assert.deepEqual(files(target), { [PERMIT]: permit, 'service.env': text.replaceAll(whole, target) });
+    assert.deepEqual(files(target), { [PERMIT]: permit, [SETUP]: setup, 'service.env': text.replaceAll(whole, target) });
   }
+  // The ID is known by the second run: nothing is missing any more.
+  const target = path.join(directory, 'completed'); fs.mkdirSync(target);
+  for (const name of [NOTE, SETUP]) fs.writeFileSync(path.join(target, name), setup);
+  assert.equal((await init(target, '--knowledge-base-id', '7000000000000001')).value.needs, undefined);
+  assert.deepEqual(Object.keys(files(target)), [PERMIT, 'service.env']);
 });
 
 test('a finished installation is left alone, whether it was started or not', async t => {
   const { directory } = await createState(t), target = path.join(directory, 'installed');
-  await init(target, '--port', '4200', '--knowledge-base-id', 'synthetic');
+  await init(target, '--port', '4200', '--knowledge-base-id', '7000000000000001');
   const store = path.join(target, 'ima-web-agent-accounts.json');
   for (const started of [false, true]) {
     if (started) { fs.renameSync(path.join(target, PERMIT), store); fs.writeFileSync(path.join(target, 'anything'), 'kept'); }
     const before = files(target);
-    for (const args of [[], ['--port', '4200'], ['--port', '4200', '--knowledge-base-id', 'synthetic']]) {
+    for (const args of [[], ['--port', '4200'], ['--port', '4200', '--knowledge-base-id', '7000000000000001']]) {
       const { value } = await init(target, ...args); assert.deepEqual([value.ok, value.state, value.alreadyInstalled], [true, 'initialized', true], JSON.stringify([started, args, value]));
     }
-    for (const args of [['--port', '4201'], ['--port', '4200', '--knowledge-base-id', 'other']]) assert.equal((await init(target, ...args)).value.error, 'install_settings_conflict');
+    for (const args of [['--port', '4201'], ['--port', '4200', '--knowledge-base-id', '7000000000000002']]) assert.equal((await init(target, ...args)).value.error, 'install_settings_conflict');
     assert.deepEqual(files(target), before);
   }
   // The account store is gone: a damaged installation, never an unfinished one.
@@ -65,7 +70,7 @@ test('a finished installation is left alone, whether it was started or not', asy
 
 test('other files are never taken for an unfinished installation', async t => {
   const { directory, state } = await createState(t), note = { [NOTE]: '{"schemaVersion":1}\n' };
-  for (const [index, content] of [{ 'notes.txt': 'x' }, { 'service.env': 'PORT=1\n' }, { [PERMIT]: 'x' }, { ...note, 'notes.txt': 'x' },
+  for (const [index, content] of [{ 'notes.txt': 'x' }, { 'service.env': 'PORT=1\n' }, { [PERMIT]: 'x' }, { [SETUP]: 'x' }, { ...note, 'notes.txt': 'x' },
     { ...note, 'ima-qa-conversations.json': '{}' }, { 'service.env.00000000-0000-0000-0000-000000000000.tmp': 'x' }].entries()) {
     const target = path.join(directory, `foreign-${index}`); fs.mkdirSync(target);
     for (const [name, text] of Object.entries(content)) fs.writeFileSync(path.join(target, name), text);

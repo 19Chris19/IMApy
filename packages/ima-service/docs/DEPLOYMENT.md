@@ -92,6 +92,7 @@ docker compose logs -f ima-qa-web
 | `IMA_QA_INTERNAL_SERVICE_TOKEN` | 可选的 内部服务私有深查入口 | 单独随机生成；只写入 Provider A 服务端 `.env` |
 | `ALLOWED_ORIGINS` | 可嵌入 iframe 或跨域调用 API 的业务网页域名 | 可选；为空时只允许同源网页，多个精确 `https://` origin 用逗号分隔 |
 | `PORT` / `HOST_PORT` | 容器内端口和宿主机端口 | 默认 3000 / 3117 |
+| `IMA_QA_LISTEN_ADDRESS` | 服务进程自己的监听地址，不用 Docker 时才需要 | 不写就监听所有网卡；容器里不要写，见[运维命令](MANAGEMENT.md#监听地址) |
 | `HOST_BIND` | 宿主机监听地址 | 默认 `127.0.0.1`，由 Nginx 对外提供 HTTPS |
 
 共享库 ID 不等于 OpenAPI ID。所有接入账号都会由服务端强制校验为同一个 `IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID`；不匹配时返回 409，不能写入账号池。

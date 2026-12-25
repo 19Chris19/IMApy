@@ -27,6 +27,8 @@ function buildProviderAEnv(options = {}) {
     `PORT=${port}`,
     `HOST_PORT=${hostPort}`,
     'HOST_BIND=127.0.0.1',
+    // Not for containers: port mapping cannot reach a loopback listener.
+    ...(options.listenAddress ? ['# Remove this line to listen on every network interface.', `IMA_QA_LISTEN_ADDRESS=${cleanSingleLine(options.listenAddress)}`] : []),
     '',
     '# IMA Web shared knowledge base numeric ID. This is not the OpenAPI base64 ID.',
     `IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID=${escapeEnvValue(sharedKnowledgeBaseId)}`,

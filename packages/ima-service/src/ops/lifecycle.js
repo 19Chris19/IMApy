@@ -5,8 +5,10 @@
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 class ServiceLifecycle {
-  constructor({ pollMs = 100 } = {}) {
+  constructor({ pollMs = 100, setupRequired = false } = {}) {
     this.pollMs = pollMs;
+    // Installed, but no knowledge base yet: pages work, nothing may be asked.
+    this.setupRequired = setupRequired;
     this.draining = false;
     this.closing = false;
     this.direct = 0;

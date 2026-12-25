@@ -40,6 +40,34 @@
 
 端口以配置文件为准。启动环境里也有 `PORT` 时，两者必须一致，否则返回 `port_conflict`，不启动。要换端口，先停止服务，再改配置里的 `PORT`。
 
+### 还没填知识库 ID
+
+安装时没给 `--knowledge-base-id` 也能启动，只是不能答题。
+
+| 能用的 | 拒绝的，返回 503 `setup_required` |
+| --- | --- |
+| `/healthz` 返回 200，主页和管理页能打开，`status`、`stop`、`backup` 照常 | 所有提问入口，不发给 IMA，也不留下任务 |
+| `/readyz` 返回 503，原因是 `setup_required` | 添加账号、扫码登录、账号测试：账号必须属于指定的知识库，测试还会发出提问 |
+
+在 `service.env` 里填上 `IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID`，再重启。它是知识库网址里 `knowledgeBaseId` 那串数字；填了别的内容，返回 `config_invalid`，不启动。
+
+安装时会在账号库旁留下 `.setup-required` 标记，第一次带着 ID 启动后删除。没有这个标记，或者已经有账号，ID 为空就按配置损坏处理，拒绝启动。
+
+## 监听地址
+
+`IMA_QA_LISTEN_ADDRESS` 决定谁能连上服务，只接受 IP 地址。填错返回 `config_invalid`；本机没有这个地址，返回 `listen_address_unavailable`。
+
+| 情况 | 监听 |
+| --- | --- |
+| 用 `init` 新装 | `127.0.0.1`，只有本机能连 |
+| 没有这项设置：旧安装、Docker | 所有网卡，与从前一样 |
+| 换回原项目 `480d7d3` | **所有网卡**。旧程序不认识这项设置，其他不受影响 |
+
+- 主页、管理页、`/api/`、`/internal/`、健康检查共用这一个地址和端口。
+- 控制通道始终只在 `127.0.0.1`，端口随机，不受这项设置影响。
+- 重跑 `init` 不改它。`adopt` 也不改，只在 `listen` 里报出地址；`external: true` 表示本机以外也能连。
+- 容器里不要设成 `127.0.0.1`，否则端口映射连不上。
+
 ## 内部接口的令牌
 
 启动方可以用环境变量 `LOCAL_MODULE_TOKEN` 给出令牌，调用 `/internal/` 接口时放在 `Authorization: Bearer` 里。
@@ -81,7 +109,7 @@ node bin/imapy-service.js adopt --config /原安装/.env --check
 
 | 字段 | 含义 |
 | --- | --- |
-| `ready`、`reasons` | 不能答的原因：`draining`、`storage_unavailable`、`no_ready_account` |
+| `ready`、`reasons` | 不能答的原因：`draining`、`storage_unavailable`、`setup_required`、`no_ready_account` |
 | `accounts.usable` | 现在可用的账号数 |
 | `accounts.expired` | 需要重新登录的账号数。**有账号还没核对过时是 `"unknown"`**，不是 0 |
 | `accounts.confirmedExpired`、`unchecked` | 已确认过期的数量、还没核对的数量 |
@@ -156,6 +184,7 @@ ROUND_TRIP_SWITCHES=on IMA_FORMER_SERVICE_ROOT=<原项目目录> node --test tes
 
 - 单独安装包的根目录有一份 `module.json`，打包时由服务自己的那份生成，只有入口和装依赖的命令多了目录。解开、装好依赖后，把整个 `package` 目录交给管家。
 - 端口由管家定：安装时替换 `{port}`，启动时用 `health.portSetting` 写的变量名给同一个端口。
+- `listen` 写明监听设置的名字、新装时的值和没设置时的行为。
 - `credentials.internalToken` 写明令牌的变量名、用法和适用路径。
 - 装好的依赖里只有指向包内的相对链接，服务运行时不往程序目录写东西。
 - `actions` 正好是上面七件事；`{config}` 这类占位符在 `placeholders` 里说明。
@@ -172,6 +201,7 @@ ROUND_TRIP_SWITCHES=on IMA_FORMER_SERVICE_ROOT=<原项目目录> node --test tes
 | `config_edit_unsafe`、`config_not_representable`、`config_backup_failed` | 无法只改路径、有值写不进配置文件、原配置没留好；配置没有改动 |
 | `existing_installation_protected`、`target_not_empty`、`output_exists` | 目标已有内容，没有改动 |
 | `install_settings_conflict` | 已经装好，端口或知识库与这次给的不同，没有改动 |
+| `listen_address_unavailable` | 本机没有 `IMA_QA_LISTEN_ADDRESS` 写的地址 |
 | `port_conflict` | 启动环境里的 `PORT` 与配置不一致，没有启动 |
 | `account_store_missing`、`account_store_invalid`、`account_store_retired` | 账号库不在、损坏、已迁往别处 |
 | `account_key_missing`、`account_key_mismatch` | 密钥不在、与账号库不配对 |
