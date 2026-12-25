@@ -7,6 +7,7 @@ const { healthMessage } = require('./account-health');
 const fs = require('node:fs');
 const { acquireAccountStoreFence } = require('./account-store-fence');
 const errorFor = (code = 'account_store_unavailable', statusCode = 503) => Object.assign(new Error(code), { code, statusCode });
+const ADDING = new Set(['upsertFromRuntimeEnv', 'upsertCapturedAccount', 'addCapturedAccount', 'replaceCapturedAccount']);
 const freeze = value => {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freeze(child); Object.freeze(value);
@@ -148,6 +149,8 @@ class AsyncAccountDirectory extends WebAgentAccountDirectory {
     this.diskDigest = snapshot.diskDigest;
   }
   _call(method, args = [], recovery = false) {
+    // The knowledge base ID was corrected and this process still has the former one.
+    if (this.refuseNewAccounts && ADDING.has(method)) return Promise.reject(errorFor('restart_required', 409));
     if (this.closed || (!recovery && !this.persistenceReady)) return Promise.reject(errorFor());
     if (this.queue.length >= 64) return Promise.reject(errorFor('account_store_queue_full', 503));
     return new Promise((resolve, reject) => { this.queue.push({ method, args, resolve, reject, recovery }); this._drain(); });

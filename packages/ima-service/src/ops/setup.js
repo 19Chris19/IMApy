@@ -6,7 +6,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { fail, stat, read } = require('./state-files');
+const { fail, stat, read, presentFiles, inspectAccounts } = require('./state-files');
 const { readConfigFile, editConfig, writeDurably } = require('./service-config');
 const { LIBRARY_ID } = require('./install');
 const { accountLogins, readiness, UNKNOWN } = require('./readiness');
@@ -41,10 +41,38 @@ function failureReason(code, error) {
   return 'login_failed';
 }
 
+// What a mistyped ID may still be corrected with: nothing here belongs to a library yet.
+// Conversations carry their history into the next question, a waiting task is asked after the restart, and
+// request keys give back earlier results, all without saying which library they came from. So any of them refuses.
+function knowledgeInUse({ config, lifecycle, accountDirectory, conversationStore, now = Date.now() }) {
+  if (!lifecycle.storageReady()) throw Error();
+  const active = lifecycle.remaining(), { conversations } = conversationStore;
+  if (active.active || active.queued || lifecycle.tasks?.store?.tasks.size) return true;
+  // Opening a page creates an empty conversation; that alone says nothing. Expired ones are never read again.
+  for (const row of conversations.values()) if (row.activeRequest || (row.expiresAt > now && (row.turns.length || Object.keys(row.completedTasks || {}).length
+    || row.upstream?.accountId || row.upstream?.sessionId || row.upstream?.kernelVersion))) return true;
+  const files = presentFiles({ IMA_WEB_AGENT_ACCOUNT_STORE_PATH: accountDirectory.storePath, IMA_QA_CONVERSATION_STORE_PATH: config.conversations.storePath });
+  if (files.some(({ role }) => role === 'tasks')) return true;
+  const receipts = files.find(({ role }) => role === 'requestReceipts');
+  return Boolean(receipts) && Object.values(JSON.parse(fs.readFileSync(receipts.file, 'utf8')).entries).some(entry => !(entry?.expiresAt <= now));
+}
+// "None" counts only when memory and disk both say so, and nothing may be on its way to disk.
+function countedAccounts({ config, accountDirectory }) {
+  if (accountDirectory.persistenceReady === false || accountDirectory.inflight || accountDirectory.queue?.length) throw Error();
+  const rows = accountDirectory.listAccounts();
+  if (rows.length) return rows;
+  const { total } = inspectAccounts({ IMA_WEB_AGENT_ACCOUNT_STORE_PATH: accountDirectory.storePath, IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH: accountDirectory.keyPath,
+    IMA_QA_ACCOUNT_STORE_KEY: accountDirectory.keyMaterial });
+  if (total) throw Error();
+  // Accounts written into the configuration come back with every start.
+  return config.webAgent.accounts || [];
+}
+
 // The file decides: it is what the next start will use. The running process may still be without the ID.
 class SetupKnowledge {
-  constructor({ configFile, running, accounts }) {
-    Object.assign(this, { configFile, running: running || '', accounts });
+  // `accounts` throws when they cannot be counted; `inUse` says whether other data may belong to the library.
+  constructor({ configFile, running, accounts, signingIn = () => false, inUse = () => false, changed = () => {} }) {
+    Object.assign(this, { configFile, running: running || '', accounts, signingIn, inUse, changed });
     // A write that was cut off by a kill left a copy of the whole configuration behind.
     const directory = path.dirname(configFile), own = path.basename(configFile);
     for (const name of fs.readdirSync(directory)) if (name.startsWith(own) && /^\.[a-f0-9-]{36}\.tmp$/u.test(name.slice(own.length))) fs.rmSync(path.join(directory, name), { force: true });
@@ -57,8 +85,17 @@ class SetupKnowledge {
   }
   state() {
     let id;
-    try { id = this.id(); } catch { return { knowledge: UNKNOWN, scopeRef: null, restartRequired: false }; }
-    return { knowledge: id ? 'set' : 'missing', scopeRef: id ? scopeOf(id) : null, restartRequired: Boolean(id) && id !== this.running };
+    try { id = this.id(); } catch { return { knowledge: UNKNOWN, scopeRef: null, restartRequired: false, knowledgeChangeable: false }; }
+    return { knowledge: id ? 'set' : 'missing', scopeRef: id ? scopeOf(id) : null, restartRequired: Boolean(id) && id !== this.running, knowledgeChangeable: !this.refusal(id) };
+  }
+  // Why the ID may not become another one, or, without `next`, any other one.
+  refusal(current, next) {
+    const known = current || this.running;
+    let accounts;
+    try { accounts = this.accounts(); } catch { return ['storage_unavailable', 503]; }
+    if (accounts.length && (known || !next || accounts.some(account => account.knowledgeBaseId !== next))) return ['knowledge_already_set', 409];
+    if (this.signingIn()) return ['login_busy', 409];
+    try { return known && this.inUse() ? ['knowledge_in_use', 409] : null; } catch { return ['storage_unavailable', 503]; }
   }
   set(id) {
     if (typeof id !== 'string') throw refuse('invalid_request', 400);
@@ -66,11 +103,13 @@ class SetupKnowledge {
     let current;
     try { current = this.id(); } catch { throw refuse('config_unreadable', 503); }
     if (current === id) return;
-    if (current || this.running || this.accounts().some(account => account.knowledgeBaseId !== id)) throw refuse('knowledge_already_set', 409);
+    const refused = this.refusal(current, id);
+    if (refused) throw refuse(...refused);
     try {
       const text = fs.readFileSync(this.configFile, 'utf8');
       writeDurably(this.configFile, editConfig(text, [{ name: LIBRARY, to: id }]), stat(this.configFile).mode & 0o777);
     } catch (error) { throw refuse(['ENOSPC', 'EDQUOT'].includes(error.code) ? 'disk_full' : 'config_not_writable', 503); }
+    this.changed(id !== this.running);
   }
 }
 
@@ -188,7 +227,7 @@ class SetupLogin {
 }
 
 function setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool, now = Date.now() }) {
-  const base = knowledge.state(), result = (login, reason) => ({ knowledge: base.knowledge, login, scopeRef: base.scopeRef, restartRequired: base.restartRequired, reason });
+  const base = knowledge.state(), result = (login, reason) => ({ knowledge: base.knowledge, login, scopeRef: base.scopeRef, restartRequired: base.restartRequired, knowledgeChangeable: base.knowledgeChangeable, reason });
   let login = UNKNOWN, rows = [];
   try {
     if (accountDirectory.persistenceReady === false) throw Error();
@@ -206,9 +245,12 @@ function setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool
   return result(login, current.reason === 'no_ready_account' && rows.some(row => row.enrollmentQualificationRequired) ? 'qualification_required' : current.reason);
 }
 
-function registerSetupRoutes(app, { token, configFile, config, lifecycle, webReadiness, accountDirectory, pool, manager, onAccountsSynced }) {
+function registerSetupRoutes(app, { token, configFile, config, lifecycle, webReadiness, accountDirectory, pool, manager, onAccountsSynced, conversationStore }) {
   const accounts = () => accountDirectory.listAccounts();
-  const knowledge = new SetupKnowledge({ configFile, running: config.webAgent.sharedKnowledgeBaseId, accounts });
+  const knowledge = new SetupKnowledge({ configFile, running: config.webAgent.sharedKnowledgeBaseId, accounts: () => countedAccounts({ config, accountDirectory }),
+    signingIn: () => Boolean(login.active() || manager.getActive()), inUse: () => knowledgeInUse({ config, lifecycle, accountDirectory, conversationStore }),
+    // This process still works with the former ID. Until the restart it takes no question and no account for it.
+    changed(pending) { lifecycle.setupRequired = pending; accountDirectory.refuseNewAccounts = pending; } });
   const login = new SetupLogin({ file: `${path.resolve(config.webAgent.accountStorePath)}${SUFFIX}`, manager, accounts });
   const digest = value => crypto.createHash('sha256').update(value).digest(), expected = digest(token);
   const router = require('express').Router();
@@ -248,4 +290,4 @@ function registerSetupRoutes(app, { token, configFile, config, lifecycle, webRea
   return login;
 }
 
-module.exports = { registerSetupRoutes, SetupKnowledge, SetupLogin, setupState, SUFFIX, LOGIN_REASONS };
+module.exports = { registerSetupRoutes, knowledgeInUse, countedAccounts, SetupKnowledge, SetupLogin, setupState, SUFFIX, LOGIN_REASONS };

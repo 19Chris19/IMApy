@@ -55,6 +55,8 @@
   "setup": {
     "version": 1, "optional": true, "credential": "internalToken", "basePath": "/internal/setup", "requires": "listen.setting=127.0.0.1",
     "routes": ["GET /state", "PUT /knowledge", "POST /login", "GET /login/:attemptId", "GET /login/:attemptId/qr", "DELETE /login/:attemptId", "POST /test-question", "GET /test-question/:requestId"],
+    "stateFields": ["knowledge", "login", "scopeRef", "restartRequired", "knowledgeChangeable", "reason"],
+    "knowledgeRefusals": ["knowledge_id_invalid", "knowledge_already_set", "login_busy", "knowledge_in_use", "storage_unavailable", "config_unreadable", "config_not_writable", "disk_full"],
     "stateReasons": ["setup_required", "restart_required", "login_required", "login_expired", "login_unknown", "qualification_required", "no_ready_account", "draining", "storage_unavailable", "config_unreadable"],
     "loginStates": ["starting", "waiting_scan", "waiting_confirm", "checking", "done", "expired", "cancelled", "failed"],
     "loginReasons": ["account_conflict", "browser_closed", "browser_not_found", "browser_start_failed", "cancelled", "device_info_failed", "device_info_not_saved", "ima_unreachable", "knowledge_access_denied", "knowledge_check_failed", "login_already_saved", "login_failed", "qr_expired", "qr_unavailable", "quick_login_blocked", "restart_required", "service_restarted", "service_stopping", "storage_unavailable"],

@@ -261,8 +261,8 @@ restore --from <备份> --state-dir <临时目录> --target-dir <最终目录> -
 
 | 请求，前面加 `/internal/setup` | 作用 |
 | --- | --- |
-| `GET /state` | `knowledge`、`login`、`scopeRef`、`restartRequired`、`reason` |
-| `PUT /knowledge` | 正文 `{"knowledgeBaseId":"..."}`，写进配置文件，重启后生效。只能填一次；同值重发成功 |
+| `GET /state` | `knowledge`、`login`、`scopeRef`、`restartRequired`、`knowledgeChangeable`、`reason` |
+| `PUT /knowledge` | 正文 `{"knowledgeBaseId":"..."}`，写进配置文件，重启后生效。还没有账号时填错了可以改；同值重发成功 |
 | `POST /login` | 正文 `{"requestId":"<UUID>"}`，返回 `attemptId`、`state`、`expiresAt` |
 | `GET /login/:attemptId` | 进度：`state`、`reason`、`qrVersion`（二维码换一张加 1，还没有是 0） |
 | `GET /login/:attemptId/qr` | 二维码图片；没有时 404 `qr_not_ready` |
@@ -272,7 +272,19 @@ restore --from <备份> --state-dir <临时目录> --target-dir <最终目录> -
 
 **登录成功不等于能答题。** 登录不发起任何提问，而账号要通过一次测试提问才会启用。所以登录后 `login` 是 `ready`，`reason` 是 `qualification_required`，`/readyz` 仍是 503，直到有人点一次测试提问，或在管理页验证这个账号。
 
-- 同一个 `requestId` 只开一次，重启后也一样。已有进行中的，新的 `requestId` 归到那一次。
+- `knowledgeChangeable` 是 `true` 时才能换成别的知识库 ID。改回正在运行的那个，不用重启。
+- 改了 ID 还没重启时，本进程不接受提问，也不能添加账号，`/readyz` 是 `setup_required`。改回来就恢复。
+
+| `PUT /knowledge` 被拒绝，配置没有改动 | 含义 |
+| --- | --- |
+| 409 `knowledge_already_set` | 已有账号，停用的和写在配置里的也算 |
+| 409 `login_busy` | 有进行中的登录，管理页的也算 |
+| 409 `knowledge_in_use` | 没有账号，但有问过的会话、任务或请求回执。它们没有都记下属于哪个库，换库后可能串到新库 |
+| 503 `storage_unavailable` | 账号库或这些数据读不到、数不清 |
+| 400 `knowledge_id_invalid` | ID 格式不对 |
+| 503 `config_unreadable`、`config_not_writable`、`disk_full` | 配置读不了、写不了、磁盘满 |
+
+- 同一个登录的 `requestId` 只开一次，重启后也一样。已有进行中的，新的 `requestId` 归到那一次。
 - 管理页正在接入账号时，返回 409 `login_busy`。
 - 没填 ID 返回 409 `setup_required`；填了还没重启返回 409 `restart_required`；正在停止返回 503 `service_draining`。
 - 停止服务会立刻取消这里开的登录，不等它超时。

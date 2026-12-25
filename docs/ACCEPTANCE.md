@@ -69,7 +69,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 停止 | 服务版：停止接单、等任务做完、超时报剩余数量；进程被杀和磁盘写满后不重复提问 | `packages/ima-service/test/service-process.test.mjs`、`service-disk-full.test.mjs` |
 | 安装 | 服务版：中途被杀或写满后重跑能装完；装好后重跑不改数据；端口不一致拒绝启动；启动方给的令牌不留在配置、日志和备份里；单独安装包根目录的 `module.json` 可用 | `packages/ima-service/test/local-module.test.mjs` |
 | 第一次启动 | 服务版：新装只有本机能连；没填知识库 ID 时能启动，提问和添加账号都被拒绝，没有请求发出；补上后重启可用；旧安装丢了 ID 拒绝启动 | `packages/ima-service/test/first-run.test.mjs` |
-| 装机引导接口 | 服务版：填知识库 ID、扫码登录、取消、超时、重启后都有明确结果，登录不发起提问，浏览器收干净；由人点一次才发一次测试提问，通过后可答题，结果不明写 `unknown` 且不重问；含本机 Chromium 打开合成页面 | `packages/ima-service/test/setup-api.test.mjs` |
+| 装机引导接口 | 服务版：填知识库 ID（没有账号和旧数据时可改正）、扫码登录、取消、超时、重启后都有明确结果，登录不发起提问，浏览器收干净；由人点一次才发一次测试提问，通过后可答题，结果不明写 `unknown` 且不重问；含本机 Chromium 打开合成页面 | `packages/ima-service/test/setup-api.test.mjs` |
 | 强杀后恢复 | 服务版：真进程和 `SIGKILL`。原进程确实不在才立即接管；进程号被复用、多个同时启动、原进程还活着、等待中停止、与原项目轮换都测过。只在 macOS 上跑过；换机器、换容器和重启电脑是改记录模拟的 | `packages/ima-service/test/takeover.test.mjs`、`takeover-elsewhere.test.mjs`、`starting.test.mjs` |
 | 接管旧安装 | 服务版：只读核对，算出绝对路径，明确要求才改配置并留原件 | `packages/ima-service/test/service-commands.test.mjs` |
 | 备份与恢复 | 服务版：逐个核对摘要；写满、中途被杀后原数据不变 | 同上 |

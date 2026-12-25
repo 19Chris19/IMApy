@@ -155,7 +155,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   });
   // For the program that runs this as a local module on the same machine; otherwise these routes do not exist.
   const setupLogin = setup && ['127.0.0.1', '::1'].includes(config.listenAddress) ? registerSetupRoutes(app, { ...setup, config, lifecycle, webReadiness,
-    accountDirectory, pool: imaWebAgentClient, manager: enrollmentManager, onAccountsSynced: () => synchronizeQueueCapacity() }) : null;
+    accountDirectory, pool: imaWebAgentClient, manager: enrollmentManager, conversationStore, onAccountsSynced: () => synchronizeQueueCapacity() }) : null;
   airRuntime?.start();
 
   if (setupRequired) log('No knowledge base ID yet: pages are available, questions are refused');

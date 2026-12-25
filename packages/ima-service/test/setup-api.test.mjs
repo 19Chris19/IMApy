@@ -8,11 +8,13 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { command, createState, freePort, root, startService, sleep, TOKENS, until } from '../test-support/service-process.mjs';
 
 const require = createRequire(import.meta.url), dotenv = require('dotenv');
-const { SetupLogin, SetupKnowledge, SUFFIX, LOGIN_REASONS } = require('../src/ops/setup');
+const { SetupLogin, SetupKnowledge, SUFFIX, LOGIN_REASONS, knowledgeInUse, countedAccounts } = require('../src/ops/setup');
 const { SetupQuestion, outcome, SUFFIX: QUESTIONS, REASONS } = require('../src/ops/setup-question');
+const scopeOf = id => createHash('sha256').update(id).digest('hex'), OTHER = '7000000000000002';
 const fault = path.join(root, 'test-support/disk-fault.cjs'), page = path.join(root, 'test-support/synthetic-login.cjs');
 const LIBRARY = 'IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID', ID = '7000000000000001', TOKEN = 'synthetic-module-token', S = '/internal/setup';
 const PRIVATE = /SYNTHETIC-SECRET|7000000000000001|synthetic-module-token|account-|WECHAT/u;
@@ -39,6 +41,7 @@ async function start(fixture, { env = {}, preloads = [page], token = TOKEN } = {
   service.login = async (requestId = randomUUID()) => { const { status, value } = await service.setup('POST', '/login', { requestId }); return { status, requestId, ...value }; };
   service.ask = async (requestId = randomUUID()) => { const { status, value } = await service.setup('POST', '/test-question', { requestId }); return { status, ...value, id: requestId }; };
   service.asked = id => until(async () => { const { value } = await service.setup('GET', `/test-question/${id}`); return value.state !== 'running' && value; }, 'the test question');
+  service.library = async knowledgeBaseId => { const { status, value } = await service.setup('PUT', '/knowledge', { knowledgeBaseId }); return value.error ? [status, value.error] : [status, value.scopeRef, value.restartRequired]; };
   service.reaches = async (id, state) => {
     let last;
     try { return await until(async () => { last = (await service.setup('GET', `/login/${id}`)).value; assert.ok(last.state === state || !ENDED.includes(last.state), JSON.stringify(last)); return last.state === state && last; }, state); }
@@ -53,7 +56,7 @@ test('from an empty installation to a signed-in account without asking IMA anyth
   const fixture = await installed(t); browserPath(fixture);
   fs.appendFileSync(fixture.config, '# my own note\nEXTRA_SETTING="kept as it is"\n');
   let service = await start(fixture);
-  const empty = { knowledge: 'missing', login: 'none', scopeRef: null, restartRequired: false, reason: 'setup_required' };
+  const empty = { knowledge: 'missing', login: 'none', scopeRef: null, restartRequired: false, knowledgeChangeable: true, reason: 'setup_required' };
   assert.deepEqual(await service.state(), empty);
   const early = await service.login();
   assert.deepEqual([early.status, early.error], [409, 'setup_required']); assert.equal((await service.ask()).error, 'setup_required');
@@ -64,10 +67,9 @@ test('from an empty installation to a signed-in account without asking IMA anyth
   }
   assert.equal(fs.readFileSync(fixture.config, 'utf8'), before);
 
-  const scopeRef = createHash('sha256').update(ID).digest('hex'), set = { knowledge: 'set', login: 'none', scopeRef, restartRequired: true, reason: 'restart_required' };
+  const scopeRef = createHash('sha256').update(ID).digest('hex'), set = { knowledge: 'set', login: 'none', scopeRef, restartRequired: true, knowledgeChangeable: true, reason: 'restart_required' };
   for (let i = 0; i < 2; i += 1) { const { status, value } = await service.setup('PUT', '/knowledge', { knowledgeBaseId: ID }); assert.equal(status, 200); assert.deepEqual(value, set); }
   assert.equal(fs.readFileSync(fixture.config, 'utf8'), before.replace(new RegExp(`^${LIBRARY}=$`, 'mu'), `${LIBRARY}=${ID}`)); assert.equal(fs.statSync(fixture.config).mode & 0o777, 0o600);
-  assert.deepEqual((await service.setup('PUT', '/knowledge', { knowledgeBaseId: '7000000000000002' })), { status: 409, value: { error: 'knowledge_already_set' } });
   assert.deepEqual([(await service.login()).error, (await service.login()).status], ['restart_required', 409]);
   assert.equal((await command(['stop', '--config', fixture.config])).value.state, 'stopped');
 
@@ -90,7 +92,7 @@ test('from an empty installation to a signed-in account without asking IMA anyth
   fixture.show({ qr: 'two', who: 'WECHAT-1' });
   const done = await service.reaches(first.attemptId, 'done'); assert.equal(done.reason, null);
   // Signed in, but the account may not answer before its test question, which nobody asked for here.
-  const ready = { ...set, login: 'ready', restartRequired: false, reason: 'qualification_required' };
+  const ready = { ...set, knowledgeChangeable: false, login: 'ready', restartRequired: false, reason: 'qualification_required' };
   assert.deepEqual(await service.state(), ready);
   assert.equal((await service.api('/readyz')).status, 503);
   await sleep(300); assert.deepEqual(fixture.questions(), []);
@@ -205,15 +207,17 @@ test('a write of the knowledge base ID that is cut off leaves the old or the new
   const script = `const {SetupKnowledge}=require(${JSON.stringify(path.join(root, 'src/ops/setup.js'))});try{new SetupKnowledge({configFile:process.argv[1],accounts:()=>[]}).set('${ID}')}catch(error){process.stdout.write(error.code)}`;
   const cut = (bytes, kind) => { try { return execFileSync(process.execPath, ['--require', fault, '-e', script, fixture.config], { encoding: 'utf8',
     env: { ...process.env, DISK_FAULT_DIRECTORY: fixture.state, DISK_FAULT_AFTER_BYTES: String(bytes), DISK_FAULT_KIND: kind } }); } catch (error) { return error.signal; } };
-  for (const bytes of [0, 1, 40, before.length - 1, after.length - 1]) for (const [kind, result] of [['full', 'disk_full'], ['kill', 'SIGKILL']]) {
-    assert.equal(cut(bytes, kind), result); assert.equal(fs.readFileSync(fixture.config, 'utf8'), before, `${kind} ${bytes}`);
-  }
+  const whole = original => { for (const bytes of [0, 1, 40, original.length - 1]) for (const [kind, result] of [['full', 'disk_full'], ['kill', 'SIGKILL']]) {
+    assert.equal(cut(bytes, kind), result); assert.equal(fs.readFileSync(fixture.config, 'utf8'), original, `${kind} ${bytes}`);
+  } };
+  // Filling it in, and correcting it.
+  whole(before); fs.writeFileSync(fixture.config, after.replace(ID, OTHER)); whole(after.replace(ID, OTHER)); fs.writeFileSync(fixture.config, before);
   const copies = () => fs.readdirSync(fixture.state).filter(name => name.endsWith('.tmp'));
   assert.ok(copies().length); fs.writeFileSync(path.join(fixture.state, 'mine.tmp'), '');
   const knowledge = new SetupKnowledge({ configFile: fixture.config, accounts: () => [] });
   assert.deepEqual(copies(), ['mine.tmp'], 'half copies of the configuration are gone'); assert.equal(knowledge.state().knowledge, 'missing');
   knowledge.set(ID); assert.equal(fs.readFileSync(fixture.config, 'utf8'), after);
-  fs.rmSync(fixture.config); assert.deepEqual(knowledge.state(), { knowledge: 'unknown', scopeRef: null, restartRequired: false });
+  fs.rmSync(fixture.config); assert.deepEqual(knowledge.state(), { knowledge: 'unknown', scopeRef: null, restartRequired: false, knowledgeChangeable: false });
   // Accounts that belong to another library mean that one had been chosen.
   fs.writeFileSync(fixture.config, before); const used = new SetupKnowledge({ configFile: fixture.config, accounts: () => [{ knowledgeBaseId: '9' }] });
   assert.throws(() => used.set(ID), { code: 'knowledge_already_set' });
@@ -242,11 +246,12 @@ test('what needs the admin pages ends here; module.json names every route, state
     const login = new SetupLogin({ file: path.join(directory, `${state}.json`), manager, accounts: () => [] }), { attemptId } = await login.start(randomUUID(), { allowed() {} });
     observer.state(job(state)); assert.deepEqual([login.get(attemptId).state, login.get(attemptId).reason], ['failed', reason]); await login.stop(); assert.deepEqual(cancelled, ['job']);
   }
+  assert.deepEqual(Object.keys(new SetupKnowledge({ configFile: fileURLToPath(import.meta.url), accounts: () => [] }).state()).filter(name => !require('../module.json').setup.stateFields.includes(name)), []);
   const { setup, listen } = require('../module.json'), source = fs.readFileSync(path.join(root, 'src/ops/setup.js'), 'utf8');
   assert.deepEqual([...source.matchAll(/route\('(\w+)', '([^']+)'/gu)].map(([, method, route]) => `${method.toUpperCase()} ${route}`), setup.routes);
   assert.deepEqual([...setup.loginReasons].sort(), LOGIN_REASONS); assert.equal(setup.requires, `listen.setting=${listen.installed}`);
   assert.deepEqual(setup.questionReasons, REASONS); assert.deepEqual(setup.asksQuestions, ['POST /test-question']);
-  const guide = fs.readFileSync(path.join(root, 'docs/MANAGEMENT.md'), 'utf8'); for (const reason of [...LOGIN_REASONS, ...REASONS, ...setup.questionRefusals]) assert.ok(guide.includes(`\`${reason}\``), reason);
+  const guide = fs.readFileSync(path.join(root, 'docs/MANAGEMENT.md'), 'utf8'); for (const reason of [...LOGIN_REASONS, ...REASONS, ...setup.questionRefusals, ...setup.knowledgeRefusals, ...setup.stateFields]) assert.ok(guide.includes(`\`${reason}\``), reason);
 });
 
 test('the former account state is read as it is: expired and never checked are told apart', () => {
@@ -258,6 +263,84 @@ test('the former account state is read as it is: expired and never checked are t
   assert.deepEqual(read([row(1, 'account_not_checked')]), ['unknown', 'login_unknown']); assert.deepEqual(read([row(1, 'auth_expired'), row(2, 'upstream_temporary')]), ['unknown', 'login_unknown']);
   assert.equal(read([row(1, 'auth_expired'), row(2, 'ok')])[0], 'ready');
   assert.deepEqual(read([row(1, 'ok')], { persistenceReady: false }), ['unknown', 'storage_unavailable']);
+});
+
+test('a mistyped ID can be corrected while nothing belongs to it, and nothing is taken for the former one', async t => {
+  const fixture = await installed(t, '--knowledge-base-id', ID), admin = fixture.values.IMA_QA_ADMIN_TOKEN, before = fs.readFileSync(fixture.config, 'utf8'); browserPath(fixture); fixture.show({});
+  const text = fs.readFileSync(fixture.config, 'utf8'); let service = await start(fixture);
+  assert.equal((await service.state()).knowledgeChangeable, true); assert.ok(before.includes(ID));
+  // Somebody opened the page: an empty conversation holds nothing back.
+  const conversation = (await service.api('/api/conversations', { body: {}, token: fixture.values.IMA_QA_API_TOKEN })).value.conversation.conversationId; assert.ok(conversation);
+  assert.deepEqual(await service.library(OTHER), [200, scopeOf(OTHER), true]); assert.equal(fs.readFileSync(fixture.config, 'utf8'), text.replace(ID, OTHER));
+  assert.equal((await service.state()).reason, 'restart_required'); assert.equal((await service.login()).error, 'restart_required');
+  const wrong = { token: admin, body: { name: 'late', knowledgeBaseId: ID, headers: { 'x-ima-cookie': 'IMA-UID=late; IMA-TOKEN=SYNTHETIC-SECRET' } } };
+  for (const [route, options] of [['/api/admin/accounts', wrong], ['/api/admin/enrollments', { token: admin, body: { name: 'late' } }], ['/api/ask', { token: fixture.values.IMA_QA_API_TOKEN, body: { question: 'x' } }],
+    ['/api/tasks', { token: fixture.values.IMA_QA_API_TOKEN, key: 'a'.repeat(64), body: { question: 'x', conversationId: conversation } }]]) assert.equal((await service.api(route, options)).status, 503, route);
+  // Back to the one in use: as if nothing had happened.
+  assert.deepEqual(await service.library(ID), [200, scopeOf(ID), false]); assert.equal(fs.readFileSync(fixture.config, 'utf8'), text); assert.equal((await service.state()).reason, 'login_required');
+  assert.equal((await service.api('/readyz')).value.reason, 'no_ready_account');
+  // Several at once: each is whole, one of them stays.
+  const many = Array.from({ length: 12 }, (_, i) => `80000000000000${10 + i}`), answers = await Promise.all(many.map(id => service.library(id)));
+  answers.forEach((answer, i) => assert.deepEqual(answer, [200, scopeOf(many[i]), true]));
+  const kept = dotenv.parse(fs.readFileSync(fixture.config))[LIBRARY]; assert.ok(many.includes(kept)); assert.equal(fs.readFileSync(fixture.config, 'utf8'), text.replace(ID, kept));
+  assert.equal((await service.state()).scopeRef, scopeOf(kept)); assert.deepEqual(await service.library(ID), [200, scopeOf(ID), false]);
+
+  // A sign-in belongs to the ID it began with, whoever began it.
+  const open = await service.login(); await service.reaches(open.attemptId, 'waiting_scan');
+  assert.equal((await service.state()).knowledgeChangeable, false); assert.deepEqual(await service.library(OTHER), [409, 'login_busy']); assert.deepEqual(await service.library(ID), [200, scopeOf(ID), false]);
+  await service.setup('DELETE', `/login/${open.attemptId}`); const byAdmin = await service.api('/api/admin/enrollments', { token: admin, body: { name: 'second' } }); assert.equal(byAdmin.status, 201);
+  assert.deepEqual(await service.library(OTHER), [409, 'login_busy']); await service.api(`/api/admin/enrollments/${byAdmin.value.enrollment.taskId}`, { method: 'DELETE', token: admin });
+  // A correction and a sign-in at the same moment: never both.
+  await until(async () => (await service.state()).knowledgeChangeable, 'the browser to be gone');
+  const [changed, both] = await Promise.all([service.library(OTHER), service.login()]); assert.ok((changed[0] === 200) !== (both.status === 200), JSON.stringify([changed, both]));
+  if (both.attemptId) { await service.setup('DELETE', `/login/${both.attemptId}`); await until(async () => (await service.state()).knowledgeChangeable, 'the end'); assert.equal((await service.library(OTHER))[0], 200); }
+  await service.kill('SIGKILL');
+
+  // The next start works with the corrected one, and its account closes the matter, disabled or not.
+  service = await start(fixture); assert.deepEqual([(await service.state()).restartRequired, (await service.state()).scopeRef], [false, scopeOf(OTHER)]);
+  fixture.show({ who: 'WECHAT-1' }); const signed = await service.login(); await service.reaches(signed.attemptId, 'done');
+  const { id, knowledgeBaseId } = JSON.parse(fs.readFileSync(fixture.store, 'utf8')).accounts[0]; assert.equal(knowledgeBaseId, OTHER);
+  assert.equal((await service.state()).knowledgeChangeable, false); assert.deepEqual(await service.library(ID), [409, 'knowledge_already_set']);
+  await service.api(`/api/admin/accounts/${id}/disable`, { token: admin, body: {} }); assert.deepEqual(await service.library(ID), [409, 'knowledge_already_set']);
+  assert.equal((await service.api(`/api/admin/accounts/${id}`, { method: 'DELETE', token: admin })).status, 200); assert.deepEqual(await service.library(ID), [200, scopeOf(ID), true]);
+  await end(service); assert.deepEqual(fixture.questions(), []); assert.deepEqual(fixture.remains(), []);
+});
+
+test('without an account, earlier questions still refuse another library', async t => {
+  const fixture = await installed(t, '--knowledge-base-id', ID), service = await start(fixture), token = fixture.values.IMA_QA_API_TOKEN;
+  const { conversationId } = (await service.api('/api/conversations', { body: {}, token })).value.conversation;
+  // Nobody can answer it yet. After a restart it would be asked in whatever library is configured then.
+  assert.equal((await service.submit(conversationId, 'waiting question', { token })).status, 202);
+  const text = fs.readFileSync(fixture.config, 'utf8'); assert.equal((await service.state()).knowledgeChangeable, false);
+  assert.deepEqual(await service.library(OTHER), [409, 'knowledge_in_use']); assert.deepEqual(await service.library(ID), [200, scopeOf(ID), false]); assert.equal(fs.readFileSync(fixture.config, 'utf8'), text);
+  // The account store on disk is no longer what the service knows.
+  fs.renameSync(fixture.store, `${fixture.store}.away`); assert.deepEqual(await service.library(OTHER), [503, 'storage_unavailable']); assert.equal((await service.state()).knowledgeChangeable, false);
+  fs.writeFileSync(fixture.store, '{'); assert.deepEqual(await service.library(OTHER), [503, 'storage_unavailable']);
+  fs.renameSync(`${fixture.store}.away`, fixture.store); assert.deepEqual(await service.library(OTHER), [409, 'knowledge_in_use']);
+});
+
+test('which data counts as belonging to a library, and what cannot be counted', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-knowledge-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const conversations = path.join(directory, 'conversations.json'), storePath = path.join(directory, 'accounts.json'), receipts = `${conversations}.internal-idempotency.json`, tasks = `${conversations}.tasks`, later = Date.now() + 60000;
+  const config = { conversations: { storePath: conversations }, webAgent: { accounts: [] } }, write = accounts => fs.writeFileSync(storePath, JSON.stringify({ version: 1, accounts }));
+  const row = extra => ({ expiresAt: later, turns: [], completedTasks: {}, upstream: { accountId: '', sessionId: '' }, ...extra });
+  const used = (rows = [], left = {}) => knowledgeInUse({ config, accountDirectory: { storePath }, lifecycle: { storageReady: () => !left.broken, remaining: () => ({ active: 0, queued: 0, ...left }) }, conversationStore: { conversations: new Map(rows.map((value, i) => [i, value])) } });
+  assert.equal(used(), false); assert.equal(used([row()]), false); assert.equal(used([row({ turns: [{}], expiresAt: 1 })]), false);
+  for (const extra of [{ turns: [{}] }, { completedTasks: { a: 1 } }, { upstream: { accountId: 'a' } }, { upstream: { sessionId: 's' } }, { activeRequest: true }]) assert.equal(used([row(extra)]), true, JSON.stringify(extra));
+  assert.throws(() => used([], { broken: true })); assert.equal(used([], { active: 1 }), true); assert.equal(used([], { queued: 1 }), true);
+  fs.writeFileSync(receipts, JSON.stringify({ entries: { a: { expiresAt: 1 } } })); assert.equal(used(), false);
+  for (const entry of [{ expiresAt: later, state: 'unknown' }, {}, null]) { fs.writeFileSync(receipts, JSON.stringify({ entries: { a: entry } })); assert.equal(used(), true); }
+  for (const broken of ['{', '{}']) { fs.writeFileSync(receipts, broken); assert.throws(() => used()); } fs.rmSync(receipts);
+  fs.mkdirSync(tasks); assert.equal(used(), false); fs.writeFileSync(path.join(tasks, `${randomUUID()}.json`), '{'); assert.equal(used(), true);
+
+  const count = (extra = {}, webAgent = { accounts: [] }) => countedAccounts({ config: { webAgent }, accountDirectory: { storePath, keyPath: path.join(directory, 'key'), listAccounts: () => [], ...extra } }).length;
+  assert.throws(() => count()); write([]); assert.equal(count(), 0); assert.equal(count({}, { accounts: [{ knowledgeBaseId: ID }] }), 1);
+  for (const extra of [{ persistenceReady: false }, { inflight: {} }, { queue: [{}] }, { listAccounts() { throw Error(); } }]) assert.throws(() => count(extra));
+  assert.equal(count({ listAccounts: () => [{}] }), 1); write([{ id: 'only on disk' }]); assert.throws(() => count());
+  // An account that was on its way when the ID was corrected no longer gets in.
+  const { AsyncAccountDirectory } = require('../src/async-account-directory'), late = Object.assign(Object.create(AsyncAccountDirectory.prototype), { refuseNewAccounts: true, closed: true });
+  for (const method of ['upsertFromRuntimeEnv', 'upsertCapturedAccount', 'addCapturedAccount', 'replaceCapturedAccount']) await assert.rejects(late[method]({}), { code: 'restart_required', statusCode: 409 });
+  await assert.rejects(late.deleteAccount('x'), { code: 'account_store_unavailable' });
 });
 
 // Accounts that are signed in and still wait for their test question.
