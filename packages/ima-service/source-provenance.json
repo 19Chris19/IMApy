@@ -37,8 +37,8 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "46c845298397dc0995ba777a5225bdb35fbc6f16c3675a3f7fc1a8bad024e954",
-   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止"
+   "sha256": "0a878c4885a4eaeb61e15927892153bb9a358febdd023bd1cb522898e1a75878",
+   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问"
   },
   {
    "path": "Dockerfile",
@@ -883,8 +883,8 @@
    "path": "src/durable-qa-store.js",
    "sourceSha256": "c36a052df0edc6bd8319ee75aa0b1378316f66be02d5f6cd41a2d2f4b675f123",
    "changed": true,
-   "sha256": "29447f0dc39d4b1728f46c233ccb303d63ca5ce67ce4f628a6ff1874b6ee4641",
-   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者"
+   "sha256": "eef5c64b3b51f6399329c4c303e72a84f2b751a09cd9011bb2f805d195290fe8",
+   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者；可一次写成已发出的记录，做完即删；持锁时记下持有者；结束任务的写法供恢复共用"
   },
   {
    "path": "src/durable-qa-stream-buffer.js",
@@ -1847,6 +1847,14 @@
   {
    "path": "test-support/killed-service.mjs",
    "reason": "被强杀的合成服务"
+  },
+  {
+   "path": "src/ops/restored-work.js",
+   "reason": "恢复时把没做完的任务和回执标成结果未知"
+  },
+  {
+   "path": "test/restore-instance.test.mjs",
+   "reason": "恢复成新实例：路径、端口、令牌、不重问、中断重来、原项目可读"
   }
  ],
  "leftBehind": [

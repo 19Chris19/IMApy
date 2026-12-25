@@ -72,6 +72,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 强杀后恢复 | 服务版：真进程和 `SIGKILL`。原进程确实不在才立即接管；进程号被复用、多个同时启动、原进程还活着、等待中停止、与原项目轮换都测过。只在 macOS 上跑过；换机器、换容器和重启电脑是改记录模拟的 | `packages/ima-service/test/takeover.test.mjs`、`takeover-elsewhere.test.mjs`、`starting.test.mjs` |
 | 接管旧安装 | 服务版：只读核对，算出绝对路径，明确要求才改配置并留原件 | `packages/ima-service/test/service-commands.test.mjs` |
 | 备份与恢复 | 服务版：逐个核对摘要；写满、中途被杀后原数据不变 | 同上 |
+| 备份与恢复 | 服务版恢复成新实例：先写临时目录再改名启动；备份时没做完的问题一个都不重问，同一请求键也不重问；被杀或写满后换目录重来；恢复出的数据原项目 `480d7d3` 能读 | `packages/ima-service/test/restore-instance.test.mjs` |
 | 能不能答 | 服务版 `/readyz`：没核对过的账号写“未知”，不当成 0 | `packages/ima-service/test/service-readiness.test.mjs` |
 | 升级与退回的数据 | 原项目 `480d7d3` 与服务版轮流接手同一份合成数据，六种没做完的情形，两个方向；两个新开关都关、都开各一遍；不含真实切换 | `packages/ima-service/test/data-round-trip.test.mjs` |
 | 退回 | 服务版早期版本，合成账号库演练 | [v0.3.0 准备记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/releases/v0.3.0-preparation.md) |

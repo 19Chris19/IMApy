@@ -46,6 +46,19 @@ function isImplicitModelTask(task) {
   return task.fingerprint === hash(JSON.stringify(requestInput));
 }
 
+function addEvent(task, event, data) { task.events.push(freeze({ id: task.events.length + 1, event, data: structuredClone(data) })); }
+// The one way a task ends, also for a copy restored from a backup.
+function endTask(task, status, data, now, capacityKind) {
+  task.status = status;
+  task.expiresAt = now + RETENTION_MS;
+  task.trace.terminalAt = now;
+  task.trace.terminalReason = status === 'succeeded' ? 'completed' : data.failureReason || status;
+  if (capacityKind) task.trace.capacityKind = capacityKind;
+  delete task.completion;
+  addEvent(task, status === 'succeeded' ? 'done' : 'error', data);
+  addEvent(task, 'task.status', { status });
+}
+
 class DurableQATaskStore {
   constructor({ directory, now = Date.now, maxTasks = 500, maxReceipts = 10000, maxBytes = 128 * 1024 * 1024,
     maxTaskBytes = 2 * 1024 * 1024, maxEvents = 10000, maxTaskReplayBytes = 16 * 1024 * 1024,
@@ -201,7 +214,7 @@ class DurableQATaskStore {
     return { task, isNew: true };
   }
 
-  addEvent(task, event, data) { task.events.push(freeze({ id: task.events.length + 1, event, data: structuredClone(data) })); }
+  addEvent(task, event, data) { addEvent(task, event, data); }
   update(id, mutate, reserve = false) {
     this.ensure();
     const previous = this.tasks.get(id);
@@ -236,14 +249,7 @@ class DurableQATaskStore {
   finish(id, status, data) {
     return this.update(id, task => {
       if (TERMINAL.has(task.status)) return;
-      task.status = status;
-      task.expiresAt = this.now() + RETENTION_MS;
-      task.trace.terminalAt = this.now();
-      task.trace.terminalReason = status === 'succeeded' ? 'completed' : data.failureReason || status;
-      if (this.capacityReasons.has(id)) task.trace.capacityKind = this.capacityReasons.get(id);
-      delete task.completion;
-      this.addEvent(task, status === 'succeeded' ? 'done' : 'error', data);
-      this.addEvent(task, 'task.status', { status });
+      endTask(task, status, data, this.now(), this.capacityReasons.get(id));
     }, true);
   }
 
@@ -313,4 +319,4 @@ class DurableQATaskStore {
   close() { this.available = false; this.release?.(); this.release = null; }
 }
 
-module.exports = { isImplicitModelTask, DurableQATaskStore, TERMINAL, RETENTION_MS, writePrivateJson, fault, hash, readTaskRecord: jsonl.readTaskRecord };
+module.exports = { isImplicitModelTask, DurableQATaskStore, endTask, TERMINAL, RETENTION_MS, writePrivateJson, fault, hash, readTaskRecord: jsonl.readTaskRecord };

@@ -95,6 +95,12 @@ rehearse('rollback is refused until a person signs in again; backup and restore 
   assert.equal(fs.statSync(path.join(target, path.basename(markerFile(fixture)))).mode & 0o777, 0o600);
   const copy = await command(['rollback', '--check', '--to', '0.8.2', '--config', restored.value.config]);
   assert.equal(copy.value.error, 'refresh_unconfirmed');
+  const moved = path.join(fixture.directory, 'instance'), temporary = `${moved}.restore`;
+  const instance = await command(['restore', '--from', out, '--state-dir', temporary, '--target-dir', moved, '--port', '4000']);
+  assert.equal(instance.value.counts.accounts.unconfirmedRefresh, 1);
+  fs.renameSync(temporary, moved);
+  assert.deepEqual(fs.readFileSync(path.join(moved, path.basename(markerFile(fixture)))), fs.readFileSync(markerFile(fixture)));
+  assert.equal((await command(['rollback', '--check', '--to', '0.8.2', '--config', instance.value.config])).value.error, 'refresh_unconfirmed');
 
   const service = await start(fixture, true);
   assert.equal((await service.api('/readyz')).status, 503, 'the only account waits for a person');

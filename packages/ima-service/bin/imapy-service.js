@@ -21,7 +21,7 @@ const COMMANDS = {
   upgrade: { options: ['config', 'from'], flags: ['check'], required: ['check', 'from'], run: options => compatibility(options, options.from) },
   rollback: { options: ['config', 'to'], flags: ['check'], required: ['check', 'to'], run: options => compatibility(options, options.to) },
   backup: { options: ['config', 'out'], required: ['out'], run: backup },
-  restore: { options: ['from', 'state-dir'], required: ['from', 'state-dir'], run: restore },
+  restore: { options: ['from', 'state-dir', 'target-dir', 'port'], required: ['from', 'state-dir'], run: restore },
 };
 const { LIBRARY_ID } = require('../src/ops/install');
 const DEFAULT_DRAIN_SECONDS = 900;
@@ -285,7 +285,11 @@ async function backup(options) {
 }
 
 function restore(options) {
-  const result = require('../src/ops/backup').restoreBackup({ from: absolute(options.from, 'from'), stateDirectory: absolute(options['state-dir'], 'state-dir') });
+  const final = options['target-dir'], { port } = options;
+  if (Boolean(final) !== Boolean(port)) throw fail('arguments_invalid', '--target-dir 和 --port 要一起给');
+  if (port && !(/^[1-9][0-9]{0,4}$/u.test(port) && Number(port) <= 65535)) throw fail('arguments_invalid', '端口不正确');
+  const result = require('../src/ops/backup').restoreBackup({ from: absolute(options.from, 'from'), stateDirectory: absolute(options['state-dir'], 'state-dir'),
+    ...(final ? { finalDirectory: absolute(final, 'target-dir'), port } : {}) });
   return { state: 'restored', started: false, ...result };
 }
 

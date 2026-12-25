@@ -252,8 +252,8 @@ test('module.json describes the commands, settings, health and data as they are'
   const { DATA_FORMAT, stateFiles } = require('../src/ops/state-files');
   assert.equal(module.version, manifest.version); assert.equal(module.runtime.node, manifest.engines.node); assert.equal(module.license, manifest.license);
   assert.equal(manifest.bin[module.name], module.entry[1]); assert.ok(fs.statSync(path.join(root, module.entry[1])).mode & 0o111);
-  // The seven actions the host knows.
-  assert.deepEqual(Object.keys(module.actions).sort(), ['backup', 'install', 'rollback', 'start', 'status', 'stop', 'upgrade']);
+  // The seven actions every host knows, and one it may know.
+  assert.deepEqual(Object.keys(module.actions).sort(), ['backup', 'install', 'restore', 'rollback', 'start', 'status', 'stop', 'upgrade']);
   const lines = [...Object.values(module.actions).flatMap(action => [action.args, action.check]), ...Object.values(module.maintenance)].filter(Boolean);
   for (const [name, ...args] of lines) {
     const described = COMMANDS[name]; assert.ok(described, name);

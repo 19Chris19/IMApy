@@ -6,10 +6,11 @@
   "license": "MIT",
   "runtime": { "node": ">=22", "platforms": ["darwin", "linux"], "process": "foreground", "instancesPerDataSet": 1 },
   "placeholders": {
-    "stateDir": "数据目录，绝对路径，放在程序目录之外",
+    "stateDir": "数据目录，绝对路径，放在程序目录之外；恢复时是还不存在的临时目录",
     "port": "服务监听的端口；安装时写进配置，启动时环境变量 PORT 必须与它一致",
     "config": "配置文件，绝对路径；安装后是 {stateDir}/service.env",
-    "backupDir": "还不存在的新目录，绝对路径",
+    "targetDir": "恢复用：临时目录改名后的最终数据目录，绝对路径，此时还不存在",
+    "backupDir": "绝对路径；备份时是还不存在的新目录，恢复时是已有的备份",
     "otherVersion": "升级前或退回后的程序版本号"
   },
   "output": { "format": "json-line", "stream": "stdout", "successExitCode": 0, "failureField": "error" },
@@ -20,6 +21,7 @@
     "stop": { "args": ["stop", "--config", "{config}"], "retryable": true, "errors": ["drain_timeout", "storage_unavailable", "service_unreachable"] },
     "status": { "args": ["status", "--config", "{config}"] },
     "backup": { "args": ["backup", "--config", "{config}", "--out", "{backupDir}"], "requires": "stopped" },
+    "restore": { "args": ["restore", "--from", "{backupDir}", "--state-dir", "{stateDir}", "--target-dir", "{targetDir}", "--port", "{port}"] },
     "upgrade": {
       "check": ["upgrade", "--check", "--from", "{otherVersion}", "--config", "{config}"],
       "steps": ["check", "stop", "backup", { "host": "replace-program-directory" }, "start", { "host": "wait-ready" }]

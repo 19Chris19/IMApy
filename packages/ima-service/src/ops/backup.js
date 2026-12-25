@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DATA_FORMAT, presentFiles, unlisted, inspectState, fail, read, stat } = require('./state-files');
 const { editConfig, syncDirectory, PATH_SETTINGS } = require('./service-config');
+const { endUnfinishedWork } = require('./restored-work');
 
 const MANIFEST = 'backup-manifest.json', CONFIG = 'service.env';
 const DIGEST = /^[a-f0-9]{64}$/u;
@@ -110,19 +111,31 @@ function verifyBackup(directory) {
   return { manifest, manifestSha256: digestText(raw) };
 }
 
-function restoreBackup({ from, stateDirectory }) {
+// With `finalDirectory` the caller renames the result to that place before the first start, so the
+// configuration already names it. It is then a new instance: its own port, this machine only, and
+// the internal token of whoever starts it instead of the one in the backup.
+function restoreBackup({ from, stateDirectory, finalDirectory, port }) {
   const { manifest, manifestSha256 } = verifyBackup(path.resolve(from));
   const target = path.resolve(stateDirectory), existed = stat(target);
   if (existed && (!existed.isDirectory() || fs.readdirSync(target).length)) throw fail('target_not_empty', '目标目录必须是空的');
-  const values = entry => path.join(target, entry.path === CONFIG ? CONFIG : entry.path.slice('data/'.length));
+  const final = finalDirectory ? path.resolve(finalDirectory) : target;
+  if (final !== target && stat(final)) throw fail('target_not_empty', '最终目录已经存在，请换一个新的实例');
+  const place = (root, entry) => path.join(root, entry.path === CONFIG ? CONFIG : entry.path.slice('data/'.length)), values = entry => place(target, entry);
   const store = manifest.files.find(entry => entry.role === 'accountStore');
   if (manifest.files.some(entry => entry.path === `data/${CONFIG}`)) throw fail('backup_corrupt');
   const config = fs.readFileSync(path.join(from, CONFIG), 'utf8');
-  const changes = manifest.files.filter(entry => entry.env).map(entry => ({ name: entry.env, to: values(entry) }));
+  const changes = manifest.files.filter(entry => entry.env).map(entry => ({ name: entry.env, to: place(final, entry) }));
   // Settings whose file was not in the backup must not keep pointing at the old installation.
-  const base = path.dirname(values(store)), known = new Set(changes.map(change => change.name)), parsed = require('dotenv').parse(config);
+  const base = path.dirname(place(final, store)), known = new Set(changes.map(change => change.name)), { parse } = require('dotenv'), parsed = parse(config);
+  if (finalDirectory) {
+    // This file fills in whatever the configuration leaves out, so everything is stated there.
+    const runtime = manifest.files.find(entry => entry.role === 'runtimeEnv');
+    if (runtime) for (const [name, value] of Object.entries(parse(fs.readFileSync(path.join(from, runtime.path))))) if (!Object.hasOwn(parsed, name)) parsed[name] = value;
+    changes.push({ name: 'PORT', to: String(port) }, { name: 'IMA_QA_LISTEN_ADDRESS', to: '127.0.0.1' }, { name: 'IMA_QA_INTERNAL_SERVICE_TOKEN', to: '' });
+  }
   for (const name of PATH_SETTINGS) if (parsed[name] && !known.has(name)) changes.push({ name, to: path.join(base, path.basename(parsed[name])) });
   const written = [];
+  let unfinished;
   try {
     fs.mkdirSync(target, { recursive: true, mode: 0o700 });
     fs.chmodSync(target, 0o700);
@@ -130,14 +143,18 @@ function restoreBackup({ from, stateDirectory }) {
     // The account store goes last. A service refuses to start without it, so a half-finished
     // restore can never run with missing history.
     for (const entry of [...manifest.files.filter(item => item !== store && item.path !== CONFIG), store]) {
-      if (entry === store) { written.push(path.join(target, CONFIG)); writeNew(path.join(target, CONFIG), nextConfig); syncTree(target); }
+      if (entry === store) {
+        unfinished = endUnfinishedWork(manifest.files.map(item => ({ role: item.role, file: values(item) })), { creating: file => written.push(file) });
+        written.push(path.join(target, CONFIG)); writeNew(path.join(target, CONFIG), nextConfig); syncTree(target);
+      }
       const file = values(entry), landing = entry === store ? `${file}.tmp` : file;
       written.push(file, landing);
       if (copyNew(path.join(from, entry.path), landing).sha256 !== entry.sha256) throw fail('backup_corrupt');
       if (entry === store) fs.renameSync(landing, file);
     }
     syncTree(target);
-    return { config: path.join(target, CONFIG), files: manifest.files.length, manifestSha256, counts: manifest.counts };
+    return { config: path.join(final, CONFIG), files: manifest.files.length, manifestSha256, counts: manifest.counts, unfinished,
+      notice: '不要和原服务同时开：两边会用同一批账号，登录会互相顶掉' };
   } catch (error) {
     // Only what this run created; the backup itself is never touched.
     for (const file of written) fs.rmSync(file, { force: true });
