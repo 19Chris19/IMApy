@@ -3,7 +3,7 @@
 // Can this service answer right now? /healthz only says the process is alive.
 // Anything not established is reported as "unknown", never as 0.
 const UNKNOWN = 'unknown';
-const NEEDS_LOGIN = new Set(['auth_expired', 'auth_rejected']);
+const NEEDS_LOGIN = new Set(['auth_expired', 'auth_rejected', 'refresh_unconfirmed']);
 // Other check results (timeouts, library access) say nothing about the login itself.
 const LOGIN_CONFIRMED = new Set(['ok', 'knowledge_base_unavailable']);
 
@@ -29,6 +29,7 @@ function readiness({ lifecycle, webReadiness, accountDirectory, pool, now = Date
   try {
     if (accountDirectory && accountDirectory.persistenceReady === false) stored = false;
     const rows = accountDirectory.listAccounts(), logins = accountLogins(rows, now);
+    const unconfirmedRefresh = rows.filter(row => row.health?.last_check_code === 'refresh_unconfirmed').length;
     const states = webReadiness?.snapshot().accounts;
     accounts = {
       total: rows.length,
@@ -36,6 +37,7 @@ function readiness({ lifecycle, webReadiness, accountDirectory, pool, now = Date
       // One unchecked account is enough to make the total unknown; the confirmed part is still given.
       expired: logins.unchecked ? UNKNOWN : logins.expired,
       confirmedExpired: logins.expired,
+      ...(unconfirmedRefresh ? { unconfirmedRefresh } : {}),
       unchecked: logins.unchecked,
       nearestExpiryAt: Number.isFinite(logins.nearest) ? new Date(logins.nearest).toISOString() : UNKNOWN,
       unknownExpiry: logins.unknownExpiry,

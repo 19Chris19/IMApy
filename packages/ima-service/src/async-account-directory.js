@@ -3,6 +3,7 @@ const { Worker } = require('node:worker_threads');
 const path = require('node:path');
 const { WebAgentAccountDirectory } = require('./web-agent-account-directory');
 const { conflict } = require('./generation-store');
+const { healthMessage } = require('./account-health');
 const fs = require('node:fs');
 const { acquireAccountStoreFence } = require('./account-store-fence');
 const errorFor = (code = 'account_store_unavailable', statusCode = 503) => Object.assign(new Error(code), { code, statusCode });
@@ -62,7 +63,10 @@ class AsyncAccountDirectory extends WebAgentAccountDirectory {
   listAccounts(options = {}) {
     return super.listAccounts(options).map(row => {
       const stats = this.statistics.get(row.id), activeRequests = this.runtime.get(row.id)?.activeRequests || 0;
-      return { ...row, ...(stats ? { totalRequests: stats.totalRequests,
+      // Known only from the marker file; the account store itself keeps its format and content.
+      const health = this.refreshJournal?.unconfirmed(row.id) ? { ...row.health, status: 'unavailable', session_valid: null,
+        last_check_code: 'refresh_unconfirmed', last_check_message: healthMessage('refresh_unconfirmed') } : row.health;
+      return { ...row, health, ...(stats ? { totalRequests: stats.totalRequests,
         lastUsedAt: stats.lastUsedAt ? new Date(stats.lastUsedAt).toISOString() : null } : {}), activeRequests,
         status: row.status === 'available' && activeRequests > 0 ? 'busy' : row.status };
     });

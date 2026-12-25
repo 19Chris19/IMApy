@@ -12,8 +12,8 @@
    "path": ".env.example",
    "sourceSha256": "5e18f53e20256c33dbd7bbc547115351b978a6bdcf57983b9e49bfcfe65eb469",
    "changed": true,
-   "sha256": "8b22696a82634ce3afeb5299f6572a659c8595170e925a19e34279dc5f13adb5",
-   "reason": "数据路径改为绝对路径，去掉内部项目名；登记登录时保存设备信息的开关；登记 deep-ask 转任务的开关"
+   "sha256": "7a70256bc096173e1bc6a19eb815b7d7bf50868890498294d29b5e8de914f225",
+   "reason": "数据路径改为绝对路径，去掉内部项目名；登记登录时保存设备信息的开关；登记 deep-ask 转任务的开关；登记续期先记录再发出的开关"
   },
   {
    "path": ".env.provider-a.example",
@@ -37,7 +37,7 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "c87df731422dfecd45a55f009b60cfae7a9a964f2dc8f63982461b7379007003",
+   "sha256": "b4e9f3e98c06ed9509c03d161d530161d49278b7f639d003dce1c376739afb85",
    "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录"
   },
   {
@@ -134,7 +134,10 @@
   },
   {
    "path": "docs/ACCOUNT_MAINTENANCE.md",
-   "sourceSha256": "6cdddda52a2a15c3daa789a13a7817e7291c413f39ffe9db68f995944e581bde"
+   "sourceSha256": "6cdddda52a2a15c3daa789a13a7817e7291c413f39ffe9db68f995944e581bde",
+   "changed": true,
+   "sha256": "cba167de7fb2475dbb8c50dd7144b013824c0113aeaf20421c9189c2a729cd2a",
+   "reason": "说明续期先记录再发出"
   },
   {
    "path": "docs/ACCOUNT_PERSISTENCE.md",
@@ -372,8 +375,8 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "117824b4031caf93f0446a2639585dc3facec1493babbf90f6461058967b009a",
-   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储"
+   "sha256": "052f7f6380db4a4083ebf4c65214797f7cc7ad44e8942c3c385927ba3a2b802c",
+   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记"
   },
   {
    "path": "public/admin-legacy.css",
@@ -405,7 +408,10 @@
   },
   {
    "path": "public/admin.js",
-   "sourceSha256": "24efa2326c871ee7056d1e3650801822afec107a62e4634480c15bf80199aad1"
+   "sourceSha256": "24efa2326c871ee7056d1e3650801822afec107a62e4634480c15bf80199aad1",
+   "changed": true,
+   "sha256": "d91db1328d52240b12e444e39fde96e45edd9007b148c324a6de1bc9410ba2cd",
+   "reason": "显示续期未确认并给出重新登录"
   },
   {
    "path": "public/answer-markdown.js",
@@ -664,7 +670,10 @@
   },
   {
    "path": "src/account-health.js",
-   "sourceSha256": "c9038e8c2cfee47cb8703ba3135a4785d00e9c17584790ef13dc38cdd2e6df3c"
+   "sourceSha256": "c9038e8c2cfee47cb8703ba3135a4785d00e9c17584790ef13dc38cdd2e6df3c",
+   "changed": true,
+   "sha256": "86ff0da1af4805b7e403305b1ada958c98e556a104531e0b5f7292d41001f693",
+   "reason": "新增续期未确认的代码和说明"
   },
   {
    "path": "src/account-management-view.js",
@@ -688,14 +697,17 @@
   },
   {
    "path": "src/account-transfer.js",
-   "sourceSha256": "97016c25183ebd2a956c4e58d347a23b854b86f8caa3374092ad04e7b41b2c1e"
+   "sourceSha256": "97016c25183ebd2a956c4e58d347a23b854b86f8caa3374092ad04e7b41b2c1e",
+   "changed": true,
+   "sha256": "6c0cea4e5951ef32408c9a762062c4526fdfc73ccd8f7c528d48c661aa64e3e5",
+   "reason": "续期未确认的账号不转移"
   },
   {
    "path": "src/admin-routes.js",
    "sourceSha256": "05bb1ab1d36a30957e12106c3a5e0bec3a013a0d662e2e79a96f865988a840f2",
    "changed": true,
-   "sha256": "23ec913d9f68133cb67eaae84ad3a29f478dadc8aeb88cbe65b3b0012b6a2a2a",
-   "reason": "开关打开时，删除账号一并删除它的设备信息"
+   "sha256": "295b257c2dfe061ab73fa88789bc2d478df2516e073f33f05628e7d2ec2caadd",
+   "reason": "开关打开时，删除账号一并删除它的设备信息；续期未确认只看标记，不写进账号库"
   },
   {
    "path": "src/air/account-directory.js",
@@ -767,7 +779,10 @@
   },
   {
    "path": "src/air/web-readiness.js",
-   "sourceSha256": "2a876f424b2d5e9a0e0409d0873aeb17a8a24bf2544385803c364ce9d4b755e2"
+   "sourceSha256": "2a876f424b2d5e9a0e0409d0873aeb17a8a24bf2544385803c364ce9d4b755e2",
+   "changed": true,
+   "sha256": "3f719a27af66671ab85402a757a65f4e32efd8c7c0d81c77e2b9e67ca669029a",
+   "reason": "续期未确认的账号不可用"
   },
   {
    "path": "src/answer-text-stream.js",
@@ -794,7 +809,10 @@
   },
   {
    "path": "src/async-account-directory.js",
-   "sourceSha256": "1f2282366728acaa2815bc45ca99321a228fae4f25b914438dae542322021e7b"
+   "sourceSha256": "1f2282366728acaa2815bc45ca99321a228fae4f25b914438dae542322021e7b",
+   "changed": true,
+   "sha256": "ce20637181bcbc4ed564af143b4e1ad35b02f5d3b4f83a8ba9f13727233fa8f5",
+   "reason": "账号列表显示续期未确认"
   },
   {
    "path": "src/auth-maintenance.js",
@@ -824,8 +842,8 @@
    "path": "src/config.js",
    "sourceSha256": "8f821357be449629927cf98498dd31a7b053d690d675941b5710df1e00eebf5c",
    "changed": true,
-   "sha256": "4e094779f6a3963d7ccbda22bbfcb2e76c68aafe9859cb224e53715b25ec74c6",
-   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关"
+   "sha256": "278e3ddfd94b891f9c5a8e06d516bc038faabd948acdc7b8096c2d1d1e79f683",
+   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关"
   },
   {
    "path": "src/conversation-store.js",
@@ -914,11 +932,17 @@
   },
   {
    "path": "src/ima-web-agent-client.js",
-   "sourceSha256": "989baeba9391d21a837cc70f6e04bcaf6f6dc4ba70c2a4cb8fd3758f84042630"
+   "sourceSha256": "989baeba9391d21a837cc70f6e04bcaf6f6dc4ba70c2a4cb8fd3758f84042630",
+   "changed": true,
+   "sha256": "5f8fd8a2b6cfd32a0bac88fa0800c72ac51969309fc0db6547aa96ee7b5a52bd",
+   "reason": "续期先记录再发出；区分明确拒绝和结果不明"
   },
   {
    "path": "src/ima-web-agent-pool.js",
-   "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703"
+   "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703",
+   "changed": true,
+   "sha256": "7ca3213382e95e7f4e6cfa35d303c9c3de73f2a7b4bf3417b099430580c0ef33",
+   "reason": "续期未确认的账号不再调度"
   },
   {
    "path": "src/imapy-kernel.js",
@@ -933,7 +957,10 @@
   },
   {
    "path": "src/offline-transfer-apply.js",
-   "sourceSha256": "0ef543b3b0eaa2d1fdd56288d7b48f2f5c15bafb61cbbb4dee8687f65e32def1"
+   "sourceSha256": "0ef543b3b0eaa2d1fdd56288d7b48f2f5c15bafb61cbbb4dee8687f65e32def1",
+   "changed": true,
+   "sha256": "b331473db3c86db4f41e2af1688f6e5ae93c0e93387e6e309c8f978eab51dc99",
+   "reason": "续期未确认的账号不转移"
   },
   {
    "path": "src/operations-metrics.js",
@@ -1040,12 +1067,15 @@
    "path": "src/web-agent-enrollment.js",
    "sourceSha256": "278ec1d5e4587ff4398066a3b3c00982e4c7413158df57f883a38a98e0dca26b",
    "changed": true,
-   "sha256": "6e957d848565318c0460a2a8e7f678f9930e8f3065fad8d8b3457330e5a8c953",
-   "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变"
+   "sha256": "98c013787821e14067e4eeed972c315e29ec34a0181d4dce2f69dcc85e584ade",
+   "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期"
   },
   {
    "path": "src/web-readiness.js",
-   "sourceSha256": "412607906da152143c38a5e56dadc297bfc3b9cf88bc0d746564b88e882852ff"
+   "sourceSha256": "412607906da152143c38a5e56dadc297bfc3b9cf88bc0d746564b88e882852ff",
+   "changed": true,
+   "sha256": "5f119a2a012c3c45f3ae3fa3c1ca4d6b5a95617cea132508e652d9aad736055f",
+   "reason": "续期未确认算需要重新登录"
   },
   {
    "path": "test-support/benchmark-source-preview-worker.cjs",
@@ -1141,7 +1171,10 @@
   },
   {
    "path": "test/account-transfer.test.js",
-   "sourceSha256": "369ca262193caf1a2fd401a1dcf3a722f5999a4f6dd748b41b135ee537a125bd"
+   "sourceSha256": "369ca262193caf1a2fd401a1dcf3a722f5999a4f6dd748b41b135ee537a125bd",
+   "changed": true,
+   "sha256": "33da1032f5afaf6f404f035c135d8c6d00e40a291f8ed10e4d7f8dc3a96d99e6",
+   "reason": "续期未确认时拒绝转移"
   },
   {
    "path": "test/admin-backend-contract.test.js",
@@ -1758,6 +1791,14 @@
   {
    "path": "test/deep-ask-task-contract.test.js",
    "reason": "打开开关后重跑整份机器人合同测试"
+  },
+  {
+   "path": "src/refresh-journal.js",
+   "reason": "续期标记的写入、核对和清除"
+  },
+  {
+   "path": "test/refresh-journal.test.mjs",
+   "reason": "续期先记录再发出：各处崩溃、开关切换、退回检查、备份恢复"
   }
  ],
  "leftBehind": [

@@ -270,7 +270,7 @@ test('module.json describes the commands, settings, health and data as they are'
   const files = stateFiles(settings);
   for (const location of module.data.locations) {
     const entry = files.find(item => item.role === location.role); assert.ok(entry, location.role);
-    if (location.suffix) assert.equal(entry.file, settings.IMA_QA_CONVERSATION_STORE_PATH + location.suffix);
+    if (location.suffix) assert.equal(entry.file, settings[location.besides === 'accountStore' ? 'IMA_WEB_AGENT_ACCOUNT_STORE_PATH' : 'IMA_QA_CONVERSATION_STORE_PATH'] + location.suffix);
     else assert.equal(entry.env, location.setting);
     assert.equal(Boolean(location.secret), Boolean(entry.secret), location.role);
   }

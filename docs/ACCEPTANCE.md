@@ -63,13 +63,14 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 问答 | 机器人走新内核 | 原项目 `480d7d3` 的 `test/bot-knowledge-imapy.test.js` |
 | 问答 | 服务版 `deep-ask` 转持久任务（默认关闭）：响应和事件与旧路逐项对照；断开、排队、停止、三处崩溃、开关前后切换和换回旧程序，同一请求键都只问一次 | `packages/ima-service/test/deep-ask-task.test.mjs`、`deep-ask-task-contract.test.js` |
 | 引用 | 最近几次来源计数修复，含旧协议漏计；服务版换用 `ima-core` 前后逐字段对照 | `tests/unit/context-reference-sources.test.mjs`、`packages/ima-service/test/core-replacement.test.js` |
+| 续期 | 服务版续期先记录再发出（默认关闭）：发出前、发出后没收到、收到后没存好三处崩溃，重启后都不再续期，账号标成等人重新登录；退回检查会拒绝 | `packages/ima-service/test/refresh-journal.test.mjs` |
 | 断线恢复 | 问题已发出后进程崩溃，不重复提问 | [持久任务测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/durable-qa-tasks.test.js) |
 | 账号过期提醒 | 后台标出“需要重新登录”，容量接口给出过期数 | [接口测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/app.test.js)（`expiredAccounts`） |
 | 停止 | 服务版：停止接单、等任务做完、超时报剩余数量；进程被杀和磁盘写满后不重复提问 | `packages/ima-service/test/service-process.test.mjs`、`service-disk-full.test.mjs` |
 | 接管旧安装 | 服务版：只读核对，算出绝对路径，明确要求才改配置并留原件 | `packages/ima-service/test/service-commands.test.mjs` |
 | 备份与恢复 | 服务版：逐个核对摘要；写满、中途被杀后原数据不变 | 同上 |
 | 能不能答 | 服务版 `/readyz`：没核对过的账号写“未知”，不当成 0 | `packages/ima-service/test/service-readiness.test.mjs` |
-| 升级与退回的数据 | 原项目 `480d7d3` 与服务版轮流接手同一份合成数据，六种没做完的情形，两个方向；不含真实切换 | `packages/ima-service/test/data-round-trip.test.mjs` |
+| 升级与退回的数据 | 原项目 `480d7d3` 与服务版轮流接手同一份合成数据，六种没做完的情形，两个方向；两个新开关都关、都开各一遍；不含真实切换 | `packages/ima-service/test/data-round-trip.test.mjs` |
 | 退回 | 服务版早期版本，合成账号库演练 | [v0.3.0 准备记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/releases/v0.3.0-preparation.md) |
 
 ### 没测过
@@ -78,6 +79,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | --- | --- | --- |
 | 扫码 | 服务版新登录对真实 IMA 扫码；后台无界面浏览器取得的设备信息能不能用来提问 | 没有 |
 | 问答 | 服务版 `deep-ask` 转持久任务接真实机器人和真实 IMA | 没有 |
+| 续期 | 服务版续期先记录再发出，对真实 IMA 续期 | 没有 |
 | 续期 | 跨天自动续期 | [refresh.json](../reports/public/refresh.json) 写明未验证；服务版没有找到专门记录 |
 | 账号过期提醒 | 主动通知到人；目前没有这个功能 | [后台说明](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/ADMIN_OPERATIONS.md)写明不具备 |
 | 管家接入 | 按 `module.json` 由主程序装、启、停、升级；没有和任何主程序联调过 | 没有 |

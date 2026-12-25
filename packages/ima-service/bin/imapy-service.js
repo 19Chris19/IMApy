@@ -149,13 +149,14 @@ async function status(options) {
   return { state: current.draining ? 'draining' : 'running', version: control.version, revision: control.revision, port: control.servicePort, startedAt: control.startedAt, ...current };
 }
 
-const left = value => ({ active: value.active, queued: value.queued, ...(value.maintenance ? { maintenance: value.maintenance } : {}) });
+const unconfirmed = value => value.accounts?.unconfirmedRefresh ? { unconfirmedRefresh: value.accounts.unconfirmedRefresh } : {};
+const left = value => ({ active: value.active, queued: value.queued, ...(value.maintenance ? { maintenance: value.maintenance } : {}), ...unconfirmed(value) });
 async function drainService(control, timeout) {
   const deadline = Date.now() + timeout * 1000;
   let current = await callControl(control, 'POST', '/drain');
   for (;;) {
     if (!current) throw fail('service_unreachable', '服务在停止接单期间失去回应');
-    if (!current.active && !current.queued && !current.maintenance) return { active: 0, queued: 0 };
+    if (!current.active && !current.queued && !current.maintenance) return { active: 0, queued: 0, ...unconfirmed(current) };
     if (!current.storageReady) throw fail('storage_unavailable', '任务无法落盘，剩余任务不会再推进', { details: left(current) });
     if (Date.now() >= deadline) throw fail('drain_timeout', '还有任务没做完；服务仍在运行，保持停止接单，没有强停', { details: left(current) });
     await sleep(Math.min(250, Math.max(1, deadline - Date.now())));
@@ -175,7 +176,7 @@ async function drain(options) {
 async function stop(options) {
   const timeout = seconds(options), { store } = configure(options), control = await running(store);
   if (!control) { assertReachable(store); return { state: 'stopped', alreadyStopped: true }; }
-  await drainService(control, timeout);
+  const drained = await drainService(control, timeout);
   const result = await callControl(control, 'POST', '/stop', { timeoutMs: 0 });
   if (!result?.ok) throw fail(result?.error || 'service_unreachable', '停止时有数据没有存好，请先检查磁盘');
   const { fenceFile } = require('../src/ops/fence');
@@ -183,7 +184,7 @@ async function stop(options) {
     if (waited > 15000) throw fail('service_unreachable', '服务已停止接单，但进程没有退出');
     await sleep(100);
   }
-  return { state: 'stopped', active: 0, queued: 0 };
+  return { state: 'stopped', ...drained };
 }
 
 function compatibility(options, other) {
@@ -192,6 +193,11 @@ function compatibility(options, other) {
   if (!entry) throw fail('version_unverified', '没有核对过与这个版本之间的数据兼容性');
   // The installed data decides, not only the version number somebody typed.
   const state = options.config || read(process.env, 'IMA_WEB_AGENT_ACCOUNT_STORE_PATH') ? (configure(options), inspectState(process.env)) : null;
+  // That program does not know the marker: it would renew the same login again.
+  if (options.to && state?.accounts.unconfirmedRefresh) {
+    throw fail('refresh_unconfirmed', '有账号的登录续期没有得到确认，旧程序会再续一次。请启动当前版本，在管理后台给这些账号重新扫码登录（或删除账号），停止服务后再检查；服务正在续期时，等它做完再检查',
+      { details: { accounts: state.accounts } });
+  }
   return { compatible: entry.readsOurs && entry.weReadTheirs, rollbackSafe: entry.readsOurs, dataFormat: DATA_FORMAT.version,
     evidence: entry.evidence, stateChecked: Boolean(state), ...(state ? { tasks: state.tasks, accounts: state.accounts, conversations: state.conversations } : {}) };
 }

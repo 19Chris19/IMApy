@@ -532,7 +532,8 @@ async function recordAccountHealthFailure(accountDirectory, accountId, error, op
   const code = HEALTH_CODES[error?.code]
     ? error.code
     : classifyAccountHealthError(error, operation);
-  if (code === 'account_operation_in_progress' || error?.statusCode === 404) {
+  // An unconfirmed renewal is known from its marker; the account store is not told.
+  if (code === 'account_operation_in_progress' || code === 'refresh_unconfirmed' || error?.statusCode === 404) {
     return code;
   }
   const outcome = { operation, code };

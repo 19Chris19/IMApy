@@ -1,6 +1,7 @@
 const HEALTH_CODES = Object.freeze({
   auth_expired: '登录态已过期，请重新扫码登录',
   auth_rejected: 'IMA 拒绝了当前登录态，请重新扫码登录',
+  refresh_unconfirmed: '上次登录续期没有得到确认，不会自动重试，请重新扫码登录',
   upstream_temporary: 'IMA 服务或网络暂时不可用，请稍后重试',
   knowledge_base_unavailable: '当前账号无法访问共享知识库，请确认已加入后重试',
   web_context_missing: '服务端未能建立 IMA Web 会话上下文，请检查账号接入环境',
@@ -65,7 +66,7 @@ function healthMessage(code) {
 
 function statusCodeForHealthCode(code) {
   if (code === 'account_operation_in_progress') return 409;
-  if (code === 'auth_expired' || code === 'auth_rejected' || code === 'knowledge_base_unavailable') return 422;
+  if (code === 'auth_expired' || code === 'auth_rejected' || code === 'refresh_unconfirmed' || code === 'knowledge_base_unavailable') return 422;
   if (code === 'web_context_missing') return 500;
   return 502;
 }

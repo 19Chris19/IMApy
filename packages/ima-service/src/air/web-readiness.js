@@ -15,7 +15,7 @@ class AirWebReadiness extends WebReadiness {
   }
 
   nativeEligible(account) {
-    return this.directory.persistenceReady !== false
+    return this.directory.persistenceReady !== false && !this.pool.refreshJournal?.unconfirmed(account.id)
       && !['auth_expired', 'auth_rejected'].includes(this.directory.getAccount(account.id)?.runtime?.lastCheckCode)
       && this.policies.eligible(this.currentAccount(account), 'knowledge_agent');
   }

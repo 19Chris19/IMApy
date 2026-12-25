@@ -3,7 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const lockfile = require('proper-lockfile');
-const { decryptAccount, validateAccountNamespace } = require('./account-transfer');
+const { decryptAccount, assertRefreshesConfirmed, validateAccountNamespace } = require('./account-transfer');
 const { acquireMaintenanceStoreFence } = require('./account-store-fence');
 const { readRetirement, markerPath, durableWrite, assertNotRetired, encode } = require('./source-retirement');
 
@@ -79,6 +79,7 @@ async function applyPreparedTransfer({ bundle, sourceStore, sourceKey, targetSto
     if (hash(read(sourceStore)) !== manifest.sourceHash) throw fail('transfer_source_changed');
     const sourceRaw = read(path.join(bundle, 'source.accounts.json'));
     if (hash(sourceRaw) !== manifest.sourceHash) throw fail('transfer_bundle_changed');
+    if (!rollback) assertRefreshesConfirmed(sourceStore, JSON.parse(sourceRaw).accounts, read(sourceKey).trim());
     const sourceIdentities = new Set(JSON.parse(sourceRaw).accounts.map(row => decryptAccount(row, read(sourceKey).trim()).principal));
     const transaction = hash(JSON.stringify([fs.realpathSync(sourceStore), fs.realpathSync(targetStore),
       manifest.sourceHash, manifest.targetHash, manifest.candidateHash, hash(read(sourceKey).trim()), hash(key)]));

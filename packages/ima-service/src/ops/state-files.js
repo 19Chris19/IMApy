@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const jsonl = require('../durable-qa-jsonl');
 const { WebAgentAccountDirectory } = require('../web-agent-account-directory');
+const { readMarkers, loginDigest, SUFFIX: REFRESH_MARKER } = require('../refresh-journal');
 const { readRetirement } = require('../source-retirement');
 
 const DATA_FORMAT = Object.freeze({ version: 1, accountStore: 1, taskRecords: Object.freeze([1, 2]), taskRecordWritten: 'jsonl_v2' });
@@ -39,6 +40,7 @@ function stateFiles(env) {
     ...setting('accountKey', 'IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH', '', { secret: true }),
     { role: 'accountRetirement', file: `${accounts}.retirement.json` },
     { role: 'accountStoreBeforeGenerations', file: `${accounts}.pre-generation-backup`, secret: true },
+    { role: 'refreshMarker', file: accounts + REFRESH_MARKER, secret: true },
     { role: 'accountStatistics', file: `${accounts}.runtime-stats.json` },
     { role: 'qualificationReports', file: path.join(path.dirname(accounts), 'qualification-reports.json') },
     { role: 'conversations', env: 'IMA_QA_CONVERSATION_STORE_PATH', file: conversations, secret: true },
@@ -93,6 +95,9 @@ function inspectAccounts(env) {
   let marker;
   try { marker = readRetirement(file); } catch { throw fail('account_store_retired', '停用标记无法识别'); }
   if (marker && marker.state !== 'released') throw fail('account_store_retired', '账号已迁往别处，这份账号库不能再用');
+  let markers;
+  try { markers = readMarkers(file); } catch { throw fail('refresh_marker_invalid', '续期标记无法识别，不能判断有没有未确认的续期'); }
+  let unconfirmedRefresh = 0;
   if (store.accounts.length) {
     const material = env.IMA_QA_ACCOUNT_STORE_KEY || '';
     // Checked first: the decrypt helper would create a missing key file.
@@ -100,9 +105,13 @@ function inspectAccounts(env) {
     const directory = new WebAgentAccountDirectory({ storePath: file, keyPath: path.resolve(keyFile || file + '.no-key'), keyMaterial: material });
     for (const account of store.accounts) {
       try { directory._decryptText(account.secret); } catch { throw fail('account_key_mismatch', '账号密钥与账号库不配对'); }
+      const marker = markers.find(row => row.accountId === account.id);
+      if (marker && marker.login === loginDigest({ headers: directory._decryptRuntimeConfig(account).headers, tokenExpiresAt: account.runtime?.tokenExpiresAt,
+        refreshTokenExpiresAt: account.runtime?.refreshTokenExpiresAt })) unconfirmedRefresh += 1;
     }
   }
-  return { total: store.accounts.length, disabled: store.accounts.filter(account => account.runtime?.disabled).length };
+  return { total: store.accounts.length, disabled: store.accounts.filter(account => account.runtime?.disabled).length,
+    ...(unconfirmedRefresh ? { unconfirmedRefresh } : {}) };
 }
 
 function inspectConversations(env, now) {

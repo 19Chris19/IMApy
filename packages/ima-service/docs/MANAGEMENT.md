@@ -60,9 +60,28 @@ node bin/imapy-service.js adopt --config /原安装/.env --check
 | `accounts.usable` | 现在可用的账号数 |
 | `accounts.expired` | 需要重新登录的账号数。**有账号还没核对过时是 `"unknown"`**，不是 0 |
 | `accounts.confirmedExpired`、`unchecked` | 已确认过期的数量、还没核对的数量 |
+| `accounts.unconfirmedRefresh` | 续期没有得到确认、等人重新登录的账号数，已算进 `confirmedExpired`。没有时不出现 |
 | `accounts.nearestExpiryAt`、`unknownExpiry` | 最近一次登录到期时间、到期时间未知的账号数。IMA 没给就是 `"unknown"` |
 
 `/readyz` 不需要凭证，只有数量，不含账号名。不要经公网反代开放。
+
+## 续期没有得到确认
+
+`IMA_WEB_AGENT_REFRESH_RECORD_FIRST=1` 让每次登录续期先记到 `<账号库>.pending-refresh.json`，再发给 IMA；存好新登录后删掉记录。默认关闭，不改账号库。
+
+| 中断的位置 | 结果 |
+| --- | --- |
+| 已记录，还没发出 | 账号停用等人，不再续期。这时分不清发没发出 |
+| 已发出，没收到回答，或回答看不懂 | 同上 |
+| 收到新登录，没有存好 | 重启后同上；进程还在时会继续尝试保存，存好即恢复 |
+| 新登录已存好，记录没删掉 | 正常使用 |
+| IMA 明确拒绝，或根本没连上 | 不算未确认，照旧稍后再试 |
+
+- 账号显示为 `refresh_unconfirmed`，不再接问题。在管理后台给它重新扫码登录，或删除账号，就解除。
+- **打开后，一次续期超时就要有人重新扫码。** 不打开时，超时会自动再续，可能重复。
+- 关掉开关也不会忽略已有的记录。`status`、`stop`、`backup`、`restore`、`adopt` 都会报出数量，备份和恢复会带上它。
+- 旧程序不认识这份记录，会把同一个登录再续一次。所以 `rollback --check` 返回 `refresh_unconfirmed` 并拒绝：先在当前版本里重新扫码或删除账号，停止服务，再检查一次。账号转移同样拒绝，代码是 `transfer_refresh_unconfirmed`。
+- 记录损坏时服务不启动，返回 `refresh_marker_invalid`。直接删掉它再启动，可能把同一个登录再续一次；能承受时才这么做，之后给失效的账号重新扫码。
 
 ## 与旧程序互换
 
@@ -77,10 +96,20 @@ node bin/imapy-service.js adopt --config /原安装/.env --check
 | 新内核提问结果未知 | 该对话不再发问，请新建对话 |
 | 直接提问处理到一半 | 原请求键不重发 |
 
+两个可选开关 `IMA_QA_DEEP_ASK_AS_TASK` 和 `IMA_WEB_AGENT_REFRESH_RECORD_FIRST` 都打开时，上面六种情形同样能互换，两边只续期一次。另外：
+
+| 开关打开后的状态 | 能不能退回旧程序 |
+| --- | --- |
+| 续期已完成，新登录已存好 | 能。旧程序接着用新登录 |
+| 直接提问发出后中断 | 能。留下的任务标为“结果未知”，原请求键不重发 |
+| 直接提问的答案已存、历史没写 | 能。旧程序补写历史，原请求键不重发 |
+| 续期没有得到确认 | **不能**，先重新扫码登录或删除账号 |
+
 重跑需要一份装好依赖的原项目 `480d7d3`，测试会先核对它的逐文件摘要：
 
 ```sh
 IMA_FORMER_SERVICE_ROOT=<原项目目录> node --test test/data-round-trip.test.mjs
+ROUND_TRIP_SWITCHES=on IMA_FORMER_SERVICE_ROOT=<原项目目录> node --test test/data-round-trip.test.mjs
 ```
 
 不给这个变量时，只用本版自己接手自己，与旧程序的对照会标为跳过。
@@ -120,6 +149,7 @@ IMA_FORMER_SERVICE_ROOT=<原项目目录> node --test test/data-round-trip.test.
 | `state_format_unsupported`、`version_unverified` | 数据格式不认识、版本没有核对过 |
 | `account_store_in_use`、`service_running`、`port_in_use` | 数据被占用、服务在运行、端口被占用 |
 | `service_not_running`、`service_unreachable`、`service_stopping` | 没在运行、占着数据但没有回应、已在停止 |
+| `refresh_unconfirmed`、`refresh_marker_invalid` | 有续期没有得到确认，不能退回；续期记录损坏 |
 | `drain_timeout`、`storage_unavailable` | 还有任务没做完、无法落盘 |
 | `output_parent_missing`、`output_inside_state` | 备份目标的上级目录不存在、目标在任务目录里 |
 | `disk_full`、`permission_denied`、`backup_write_failed`、`restore_write_failed` | 写入失败，没有留下半份结果 |

@@ -35,6 +35,10 @@ Checks never overlap; stopping an account cancels its timer. A check already in 
 before transferring credentials. Disabling an account is not proof that a previously started request has ended.
 Successful automatic renewal is persisted through the account directory callback.
 
+With `IMA_WEB_AGENT_REFRESH_RECORD_FIRST=1` (off by default) every renewal is written down before it is
+sent. If its outcome stays unknown, nothing renews that login again and the account waits for a new
+sign-in as `refresh_unconfirmed`. See "续期没有得到确认" in [MANAGEMENT.md](MANAGEMENT.md).
+
 An access token expiring does not imply a scan is required. Refresh credentials may allow renewal;
 their recorded expiry also cannot guarantee future upstream access. Missing upstream expiry stays unknown.
 Next check is an actual in-process schedule, not an SLA or an invented future login deadline.

@@ -1,7 +1,9 @@
 'use strict';
 // Preloaded into a service process under test: every IMA request goes to a local fake.
 // SYNTHETIC_SERVICE_ROOT  service tree whose client is replaced
-// SYNTHETIC_CONTROL_DIR   questions.jsonl records each question sent; while "hold" exists, answers wait
+// SYNTHETIC_REFRESH       how a login renewal ends: ok (default), lost, refused;
+//                         kill-before, kill-sent, kill-received, kill-saved end the process there
+// SYNTHETIC_CONTROL_DIR   refreshes.jsonl records each renewal that arrived; questions.jsonl records each question sent; while "hold" exists, answers wait
 require('./block-real-ima.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -41,7 +43,24 @@ async function load() {
     return Response.json(value);
   } };
 }
+const mode = process.env.SYNTHETIC_REFRESH || 'ok';
+const die = () => { process.kill(process.pid, 'SIGKILL'); for (;;) { /* Wait for the signal. */ } };
+function renew(options) {
+  if (mode === 'kill-before') die();
+  const { user_id: userId, refresh_token: used } = JSON.parse(options.body), id = `${process.pid}-${Date.now()}`;
+  fs.appendFileSync(path.join(directory, 'refreshes.jsonl'), JSON.stringify({ userId, used }) + '\n');
+  if (mode === 'kill-sent') die();
+  if (mode === 'lost') throw new TypeError('fetch failed', { cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) });
+  if (mode === 'refused') return Response.json({ code: 600001, msg: 'synthetic refusal' });
+  return Response.json({ code: 0, userId, token: `SYNTHETIC-SECRET-${id}`, refreshToken: `SYNTHETIC-SECRET-${id}-next`, tokenValidTime: 7200 });
+}
+if (/^kill-(?:received|saved)$/u.test(mode)) {
+  const { prototype } = require(path.join(process.env.SYNTHETIC_SERVICE_ROOT, 'src/async-account-directory.js')).AsyncAccountDirectory;
+  const save = prototype.updateCredentialsFromClient;
+  prototype.updateCredentialsFromClient = async function (...args) { if (mode === 'kill-saved') await save.apply(this, args); die(); };
+}
 IMAWebAgentClient.prototype._fetch = async function (url, options) {
+  if (new URL(url).pathname.endsWith('/auth_login/refresh')) return renew(options);
   upstream ||= await load();
   return upstream.fetch(url, options);
 };

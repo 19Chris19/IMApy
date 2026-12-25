@@ -2165,6 +2165,7 @@
     const messages = {
       auth_expired: '登录凭据已失效，需要重新登录。',
       auth_rejected: 'IMA 拒绝了当前登录态，需要重新登录。',
+      refresh_unconfirmed: '上次登录续期没有得到确认，不会自动重试，需要重新登录。',
       upstream_temporary: 'IMA 服务或网络暂不可用，稍后重新检查。',
       knowledge_base_unavailable: '登录有效，但共享知识库暂不可用。',
       web_context_missing: '本机 IMA 联网上下文尚未就绪。',
@@ -2248,6 +2249,7 @@
 
   function accountHealthCode(account) {
     const health = account.health || {};
+    if (health.last_check_code === 'refresh_unconfirmed') return health.last_check_code;
     if (['auth_expired', 'auth_rejected'].includes(health.last_refresh_code)) {
       return health.last_refresh_code;
     }
@@ -2258,14 +2260,14 @@
     if (account.serviceStatus === 'ready') return 'success';
     if (account.serviceStatus === 'busy' || account.serviceStatus === 'cooling') return 'warning';
     const code = accountHealthCode(account);
-    if (['auth_expired', 'auth_rejected', 'knowledge_base_unavailable'].includes(code)) return 'danger';
+    if (['auth_expired', 'auth_rejected', 'refresh_unconfirmed', 'knowledge_base_unavailable'].includes(code)) return 'danger';
     if (['upstream_temporary', 'web_context_missing', 'account_not_checked'].includes(code)) return 'warning';
     return account.availabilityStatus === 'ready' ? 'success' : 'neutral';
   }
 
   function accountNeedsReauth(account) {
     return account.identityVerified
-      && ['auth_expired', 'auth_rejected'].includes(accountHealthCode(account));
+      && ['auth_expired', 'auth_rejected', 'refresh_unconfirmed'].includes(accountHealthCode(account));
   }
 
   function healthFlagTone(value) {
@@ -2292,6 +2294,7 @@
       ok: '成功',
       auth_expired: '登录态已过期',
       auth_rejected: '登录态被拒绝',
+      refresh_unconfirmed: '续期没有得到确认',
       upstream_temporary: 'IMA 服务或网络暂不可用',
       knowledge_base_unavailable: '知识库不可用',
       web_context_missing: '联网能力未就绪',

@@ -19,6 +19,12 @@ const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const DEEP = '/internal/provider-a/deep-ask', deepKey = 'd'.repeat(64);
 const deepAsk = service => service.api(DEEP, { key: deepKey, body: { question: 'direct question' } });
 
+// ROUND_TRIP_SWITCHES=on: this version records direct questions and login renewals first, and the login is due for one.
+const switches = process.env.ROUND_TRIP_SWITCHES !== 'on' ? {} : {
+  settings: { IMA_QA_DEEP_ASK_AS_TASK: '1', IMA_WEB_AGENT_REFRESH_RECORD_FIRST: '1' },
+  accounts: [{ id: 'synthetic-account', tokenExpiresAt: Date.now() + 1000, refreshTokenExpiresAt: Date.now() + 86400000 }],
+};
+
 function changedFormerFiles() {
   return provenance.moved.filter(({ path: name, sourceSha256 }) => {
     const file = path.join(former, name);
@@ -133,7 +139,7 @@ const STATES = {
 };
 
 async function rehearse(t, writer, reader, state) {
-  const fixture = await createState(t);
+  const fixture = await createState(t, switches);
   let service = await startService(fixture, { serviceRoot: writer });
   const catalog = await service.api('/api/admin/model-policy/refresh', { token: TOKENS.admin, body: {} });
   assert.equal(catalog.status, 200, JSON.stringify(catalog.value));
@@ -205,6 +211,10 @@ async function rehearse(t, writer, reader, state) {
   await current.kill('SIGTERM');
   assert.equal(counts.tasks.queued + counts.tasks.running + counts.tasks.savingAnswer, 0);
 
+  if (switches.settings) {
+    assert.equal(fs.readFileSync(path.join(fixture.control, 'refreshes.jsonl'), 'utf8').trim().split('\n').length, 1, 'one renewal, kept by both programs');
+    assert.ok(!fs.readdirSync(fixture.state).some(name => name.includes('pending-refresh')));
+  }
   // Every question reached the synthetic IMA at most once, and follow-ups stayed in their session.
   const sent = fixture.questions(), names = sent.map(row => row.question);
   assert.equal(new Set(names).size, names.length, names.join(' | '));

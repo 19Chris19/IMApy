@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parseRuntimeEnvText, getImaPrincipalId, normalizeAccountId } = require('./web-agent-account-directory');
 const { buildRuntimeEnvText } = require('./ima-web-agent-client');
+const { readMarkers, loginDigest } = require('./refresh-journal');
 const { auditHistoryInput, adaptHistoryInput } = require('./history-export-preflight');
 
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -42,6 +43,15 @@ function decryptAccount(account, key) {
     if (!principal || config.knowledgeBaseId !== account.knowledgeBaseId) throw new Error();
     return { config, principal };
   } catch { throw failure('transfer_identity_unverified'); }
+}
+
+// Elsewhere nobody would know about the marker, and the same login would be renewed again.
+function assertRefreshesConfirmed(storePath, accounts, key) {
+  for (const marker of readMarkers(storePath)) {
+    const account = accounts.find(row => row.id === marker.accountId);
+    if (account && marker.login === loginDigest({ headers: decryptAccount(account, key).config.headers, tokenExpiresAt: account.runtime?.tokenExpiresAt,
+      refreshTokenExpiresAt: account.runtime?.refreshTokenExpiresAt })) throw failure('transfer_refresh_unconfirmed');
+  }
 }
 
 function encryptAccount(text, key) {
@@ -194,6 +204,7 @@ function prepareTransfer({ sourceStore, sourceKey, targetStore, targetKey, knowl
   }
   const source = readSnapshot(sourceStore, sourceKey);
   const target = readSnapshot(targetStore, targetKey);
+  assertRefreshesConfirmed(sourceStore, source.store.accounts, source.key);
   const transfer = buildTransfer({ source, target, knowledgeBaseId });
   const archive = historyStore ? exportHistory(JSON.parse(privateRead(historyStore))) : null;
   // Re-read before emitting the bundle; a running writer invalidates this preparation.
@@ -213,4 +224,4 @@ function prepareTransfer({ sourceStore, sourceKey, targetStore, targetKey, knowl
 }
 
 module.exports = { readSnapshot, buildTransfer, prepareTransfer, exportHistory, exportHistoryWithReport,
-  auditHistoryInput, decryptAccount, validateAccountNamespace };
+  auditHistoryInput, decryptAccount, assertRefreshesConfirmed, validateAccountNamespace };

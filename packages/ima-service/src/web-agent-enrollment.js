@@ -317,7 +317,8 @@ class WebAgentEnrollmentManager {
     const modelType = (job.matchExistingAccount && reauth?.modelType) || this.config.webAgent?.modelType || 3;
     const client = this.clientFactory({ id: job.accountId, name: job.name, knowledgeBaseId: job.knowledgeBaseId,
       headers: auth.headers, modelId, modelType });
-    await client.initSession({ signal: job.loginController.signal });
+    // A login that is not saved yet has nothing to record a renewal against.
+    await client.initSession({ signal: job.loginController.signal, ...(this.config.webAgent?.refreshRecordFirst ? { allowAuthRefresh: false } : {}) });
     if (!await this._checkPending(job) || job.state !== 'verifying') return;
     const capturedAccount = { id: job.accountId, name: job.name, knowledgeBaseId: job.knowledgeBaseId,
       headers: auth.headers, modelId, modelType,

@@ -31,6 +31,7 @@ class IMAWebAgentPool {
     this.onAccountStateChange = options.onAccountStateChange || null;
     this.onAccountCredentialsChange = options.onAccountCredentialsChange || null;
     this.managedPersistence = options.managedPersistence === true;
+    this.refreshJournal = options.refreshJournal || null;
     this.persistenceReady = options.persistenceReady || (() => true);
     this.policyEligibility = options.policyEligibility || null;
     this.now = options.now || Date.now;
@@ -124,6 +125,7 @@ class IMAWebAgentPool {
         if (account.disabled || account.activeRequests || account.maintenanceOperation) return false;
         return this._runMaintenanceOperation(account, 'auto_refresh', fn);
       };
+      account.client.refreshJournal = this.refreshJournal;
       if (this.managedPersistence) {
         account.client.managedPersistence = true;
         account.client.onCredentialCommit = (_snapshot, generation) => this._notifyCredentials(account, generation);
@@ -323,7 +325,7 @@ class IMAWebAgentPool {
     const sessionFree = account => !(this.elastic && options.sessionId && this.activeSessions.has(this._sessionKey(account, options)));
     if (preferred) {
       const account = this.accounts.find(item => item.id === preferred || item.name === preferred);
-      if (!account || account.disabled) {
+      if (!account || this._outOfService(account)) {
         throw new NoAvailableWebAgentAccountError('会话账号暂不可用');
       }
       if (account.maintenanceOperation) return null;
@@ -334,7 +336,7 @@ class IMAWebAgentPool {
       return available ? account : null;
     }
     const potential = this.elastic
-      ? this.accounts.some(account => !account.disabled && (account.maintenanceOperation || account.cooldownUntil > this.now() || eligible(account)))
+      ? this.accounts.some(account => !this._outOfService(account) && (account.maintenanceOperation || account.cooldownUntil > this.now() || eligible(account)))
       : this._hasPotentialAvailability(account => account.maintenanceOperation || eligible(account));
     if (!potential) throw new NoAvailableWebAgentAccountError();
     const account = this._findAvailableAccount(account => eligible(account) && sessionFree(account), options);
@@ -633,7 +635,7 @@ class IMAWebAgentPool {
     const now = this.now();
     return this.accounts
       .filter(() => this.persistenceReady())
-      .filter((account) => !account.disabled)
+      .filter((account) => !this._outOfService(account))
       .filter((account) => !account.client.pendingCredentialPersistence && !account.client.credentialWritesSuspended)
       .filter(eligible)
       .filter((account) => !account.maintenanceOperation)
@@ -662,9 +664,12 @@ class IMAWebAgentPool {
   _hasPotentialAvailability(eligible = () => true) {
     const now = this.now();
     return this.accounts.some(
-      (account) => eligible(account) && !account.disabled && (account.activeRequests > 0 || account.cooldownUntil <= now),
+      (account) => eligible(account) && !this._outOfService(account) && (account.activeRequests > 0 || account.cooldownUntil <= now),
     );
   }
+
+  // Disabled, or waiting for a person because a renewal went out without a confirmed outcome.
+  _outOfService(account) { return Boolean(account.disabled || this.refreshJournal?.unconfirmed(account.id)); }
 
   _waitForAnyAccount(signal, eligible) {
     signal?.throwIfAborted();
@@ -708,7 +713,7 @@ class IMAWebAgentPool {
   _waitForPreferredAccount(accountId, signal) {
     signal?.throwIfAborted();
     const account = this.accounts.find((candidate) => candidate.id === accountId || candidate.name === accountId);
-    if (!account || account.disabled) {
+    if (!account || this._outOfService(account)) {
       throw new NoAvailableWebAgentAccountError('会话绑定的 IMA 账号已不可用，请新建会话后继续');
     }
     if (account.cooldownUntil > this.now()) {
@@ -717,7 +722,7 @@ class IMAWebAgentPool {
 
     const available = () => {
       const candidateNow = this.now();
-      return !account.disabled && !account.maintenanceOperation && account.activeRequests < account.maxConcurrent && account.cooldownUntil <= candidateNow;
+      return !this._outOfService(account) && !account.maintenanceOperation && account.activeRequests < account.maxConcurrent && account.cooldownUntil <= candidateNow;
     };
     if (available()) {
       return this._reserveAccount(account);
@@ -764,7 +769,7 @@ class IMAWebAgentPool {
           }
           continue;
         }
-        if (waiter.account.disabled) {
+        if (this._outOfService(waiter.account)) {
           waiter.reject(new NoAvailableWebAgentAccountError('会话绑定的 IMA 账号已不可用，请新建会话后继续'));
           continue;
         }
@@ -934,7 +939,8 @@ class IMAWebAgentPool {
   _publicAccountState(account, options = {}) {
     const now = options.now || this.now();
     const coolingDown = !account.disabled && account.cooldownUntil > now;
-    const status = account.disabled || account.maintenanceOperation
+    const outOfService = this._outOfService(account);
+    const status = outOfService || account.maintenanceOperation
       ? 'unavailable'
       : account.activeRequests > 0
         ? 'busy'
@@ -950,7 +956,7 @@ class IMAWebAgentPool {
       activeRequests: account.activeRequests,
       maxConcurrent: account.maxConcurrent,
       ...(this.elastic ? { elastic: this.elastic.snapshot(account, accountDescriptor(account, {}, this.defaultElasticMode)) } : {}),
-      availableSlots: !account.disabled && !account.maintenanceOperation && !coolingDown && (!this.elastic || this.elastic.canStart(account))
+      availableSlots: !outOfService && !account.maintenanceOperation && !coolingDown && (!this.elastic || this.elastic.canStart(account))
         ? Math.max(0, this.accountCapacity(account) - account.activeRequests) : 0,
       cooldownSecondsRemaining: coolingDown
         ? Math.max(0, Math.ceil((account.cooldownUntil - now) / 1000))
@@ -1002,7 +1008,7 @@ class IMAWebAgentPool {
       const promise = Promise.resolve().then(() => {
         if (generation !== account.client.credentialGeneration || account.client.credentialWritesSuspended) throw new Error('credential_generation_stale');
         return this.onAccountCredentialsChange(account.id, snapshot);
-      }).then(() => { account.persistedCredentialKey = key; }).finally(() => {
+      }).then(() => { account.persistedCredentialKey = key; return this.refreshJournal?.saved(account.id); }).finally(() => {
         if (account.credentialCommit?.key === key) account.credentialCommit = null;
       });
       account.credentialCommit = { key, promise }; return promise;

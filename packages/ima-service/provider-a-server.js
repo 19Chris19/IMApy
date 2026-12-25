@@ -19,6 +19,7 @@ const { ServiceLifecycle } = require('./src/ops/lifecycle');
 const { startControlChannel } = require('./src/ops/control-channel');
 const { readiness } = require('./src/ops/readiness');
 const { DeviceContextStore } = require('./src/device-context-store');
+const { RefreshJournal } = require('./src/refresh-journal');
 const { protocolPrincipal } = require('./src/imapy-kernel');
 
 // `requireTasks` refuses to run without the durable task store instead of serving direct questions only.
@@ -45,6 +46,8 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   await seedAccountDirectory(accountDirectory, config.webAgent.accounts);
   await accountDirectory.initializeWebMode(config.webAgent.webMode);
   validateDirectoryKnowledgeBase(accountDirectory, config.webAgent.sharedKnowledgeBaseId);
+  const refreshJournal = accountDirectory.refreshJournal = new RefreshJournal({ storePath: accountDirectory.storePath,
+    accounts: () => accountDirectory.getPoolAccounts(), enabled: config.webAgent.refreshRecordFirst });
   let synchronizeQueueCapacity = () => {};
   accountDirectory.onPersistenceStateChange = () => {
     synchronizeQueueCapacity();
@@ -58,6 +61,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     {
       ...airRuntime?.poolOptions,
       managedPersistence: true,
+      refreshJournal,
       persistenceReady: () => accountDirectory.persistenceReady,
       onAccountStateChange(snapshot) {
         return accountDirectory.recordRuntimeState(snapshot).finally(() => synchronizeQueueCapacity());
@@ -80,6 +84,8 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     webReadiness,
     lifecycle,
   });
+  const unconfirmed = accountDirectory.listAccounts().filter(account => refreshJournal.unconfirmed(account.id)).length;
+  if (unconfirmed) log(`${unconfirmed} account(s) have an unconfirmed login renewal and need a new sign-in; it will not be repeated`);
   // Before any login check or renewal, which would contact IMA.
   if (requireTasks && !lifecycle.storageReady()) throw Object.assign(new Error('task_store_unavailable'), { code: 'task_store_unavailable' });
   if (airRuntime && app.locals.airBotExtensionsMounted !== true) {

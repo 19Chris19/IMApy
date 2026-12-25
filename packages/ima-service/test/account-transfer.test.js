@@ -45,6 +45,17 @@ test('cross-key transfer re-encrypts and preserves target records without enabli
   assert.doesNotMatch(JSON.stringify(result.report), /synthetic-source|synthetic-access|ciphertext/);
 });
 
+test('an account whose login renewal is unconfirmed is not handed over', t => {
+  const f = fixture(t); f.add(f.source, 'source', 'synthetic-source');
+  const { loginDigest, SUFFIX } = require('../src/refresh-journal'), [account] = f.source.directory.getPoolAccounts();
+  const mark = login => fs.writeFileSync(f.source.storePath + SUFFIX, JSON.stringify({ version: 1, refreshes: [{ accountId: 'source', login, startedAt: 1 }] }));
+  const prepare = name => prepareTransfer({ sourceStore: f.source.storePath, sourceKey: f.source.keyPath, targetStore: f.target.storePath,
+    targetKey: f.target.keyPath, knowledgeBaseId: '999000111', output: path.join(f.root, name) });
+  mark(loginDigest(account));
+  assert.throws(() => prepare('refused'), { code: 'transfer_refresh_unconfirmed' }); assert.equal(fs.existsSync(path.join(f.root, 'refused')), false);
+  mark('0'.repeat(64)); prepare('allowed');
+});
+
 test('identities deduplicate across installation HMAC keys without replacing existing credentials', t => {
   const f = fixture(t); f.add(f.source, 'source', 'synthetic-same'); f.add(f.target, 'target', 'synthetic-same');
   const input = f.read();

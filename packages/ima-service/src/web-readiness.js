@@ -29,7 +29,7 @@ class WebReadiness {
       store.settings.webMode = mode || (directory.wasExisting ? 'classic_knowledge' : 'knowledge_agent');
       directory._writeStore();
     }
-    this.pool.webReadiness = account => !account.disabled && !account.maintenanceOperation &&
+    this.pool.webReadiness = account => !account.disabled && !this.pool.refreshJournal?.unconfirmed(account.id) && !account.maintenanceOperation &&
       account.cooldownUntil <= this.pool.now() && validProof(account) &&
       !['auth_expired', 'auth_rejected'].includes(this.directory.getAccount(account.id)?.runtime?.lastCheckCode);
     this.sync();
@@ -66,7 +66,7 @@ class WebReadiness {
       const account = poolById.get(row.id);
       const job = this.jobs.get(row.id);
       const qualified = account && validProof(account);
-      const needsLogin = ['auth_expired', 'auth_rejected'].includes(row.health?.last_check_code);
+      const needsLogin = ['auth_expired', 'auth_rejected', 'refresh_unconfirmed'].includes(row.health?.last_check_code);
       if (complete && row.health.last_check_code === 'auth_expired' && !job?.running &&
           !account.disabled && !account.maintenanceOperation && !account.activeRequests &&
           !(account.cooldownUntil > this.pool.now()) && row.status !== 'disabled') {

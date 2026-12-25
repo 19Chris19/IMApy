@@ -227,7 +227,9 @@ class IMAWebAgentClient {
       return;
     }
 
-    const promise = this._refreshAuthOnce(options);
+    const promise = this.refreshJournal
+      ? this.refreshJournal.run(this.accountId, signal => this._refreshAuthOnce(signal ? { ...options, signal, recorded: true } : options))
+      : this._refreshAuthOnce(options);
     this.refreshPromise = promise;
     try {
       await promise;
@@ -245,7 +247,7 @@ class IMAWebAgentClient {
     const tokenType = Number(cookie['TOKEN-TYPE'] || 0);
 
     if (!refreshToken || !userId) {
-      throw new Error('IMA Web login expired and refresh credentials are unavailable');
+      throw Object.assign(new Error('IMA Web login expired and refresh credentials are unavailable'), { refreshNotSent: true });
     }
 
     const response = await this._fetch(`${IMA_WEB_BASE_URL}${REFRESH_PATH}`, {
@@ -259,6 +261,7 @@ class IMAWebAgentClient {
         refresh_token: refreshToken,
         token_type: tokenType,
       }),
+      ...(options.recorded ? { redirect: 'error' } : {}),
       signal: options.signal,
       transportTimeouts: options.transportTimeouts,
     });
@@ -266,6 +269,8 @@ class IMAWebAgentClient {
     const payload = await readJsonResponse(response, 'IMA auth refresh');
     this._assertCredentialGeneration(generation, options.signal);
     const data = payload.accountInfo || payload.account_info || payload.data || payload;
+    // Without a new token nothing proves that the renewal took effect.
+    if (options.recorded && !(data.token || data.imaToken || data.ima_token)) throw new Error('IMA auth refresh returned no login');
     const now = Date.now();
     const nextCookie = {
       ...cookie,
@@ -510,15 +515,17 @@ function normalizeFirstPartyClientContext(context, fallback) {
 
 async function readJsonResponse(response, label, options = {}) {
   const text = await response.text();
+  // A clear refusal, as opposed to an error that leaves the outcome open.
+  const denied = [401, 403].includes(response.status);
   let payload;
   try {
     payload = JSON.parse(text || '{}');
   } catch {
-    throw new Error(`${label} returned non-JSON response: ${text.slice(0, 200)}`);
+    throw Object.assign(new Error(`${label} returned non-JSON response: ${text.slice(0, 200)}`), { refreshRejected: denied });
   }
 
   if (!response.ok || (payload.code !== 0 && !options.allowBusinessError)) {
-    throw new Error(payload.msg || `${label} failed`);
+    throw Object.assign(new Error(payload.msg || `${label} failed`), { refreshRejected: denied || (response.ok && Number.isInteger(payload.code)) });
   }
   return payload;
 }
