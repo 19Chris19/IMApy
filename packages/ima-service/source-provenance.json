@@ -37,7 +37,7 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "33f6700492f8f3aa28cd155ddabe3e426ae341bcaa8ae5675ffb79f441d46ea0",
+   "sha256": "508a4bde4702da4dc0584c7fd791a4903e3b533df7fca7a52bb9b808b87e19d0",
    "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口"
   },
   {
@@ -378,7 +378,7 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "5c9512e44fd83a9e5ff510580c40a62b9fac7f3b665660377aa3b2ac7dd3f903",
+   "sha256": "a1467779a0b923b99756eda78e61a5e414d435c9d109662d7cde1c64ce0851d6",
    "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录"
   },
   {
@@ -1083,8 +1083,8 @@
    "path": "src/web-readiness.js",
    "sourceSha256": "412607906da152143c38a5e56dadc297bfc3b9cf88bc0d746564b88e882852ff",
    "changed": true,
-   "sha256": "5f119a2a012c3c45f3ae3fa3c1ca4d6b5a95617cea132508e652d9aad736055f",
-   "reason": "续期未确认算需要重新登录"
+   "sha256": "6d3e0cf1b85d8c83f48c8a6ffab1fa9690391657057056fb3096b3c69fea8702",
+   "reason": "续期未确认算需要重新登录；验证时可告知问题是否已发出、因何结束，供引导接口判断，返回不变"
   },
   {
    "path": "test-support/benchmark-source-preview-worker.cjs",
@@ -1858,15 +1858,19 @@
   },
   {
    "path": "src/ops/setup.js",
-   "reason": "装机引导接口：填知识库 ID、扫码登录、进度和结局"
+   "reason": "装机引导接口：填知识库 ID、扫码登录、测试提问、进度和结局"
   },
   {
    "path": "test/setup-api.test.mjs",
-   "reason": "装机引导接口：令牌、原子写、登录各种结局、强杀和停止、真实 Chromium"
+   "reason": "装机引导接口：令牌、原子写、登录各种结局、测试提问、强杀和停止、真实 Chromium"
   },
   {
    "path": "test-support/synthetic-login.cjs",
    "reason": "合成的 IMA 登录页和代替浏览器的进程"
+  },
+  {
+   "path": "src/ops/setup-question.js",
+   "reason": "装机引导接口里由人点一次才发的测试提问"
   }
  ],
  "leftBehind": [

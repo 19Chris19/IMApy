@@ -12,6 +12,7 @@ import { command, createState, freePort, root, startService, sleep, TOKENS, unti
 
 const require = createRequire(import.meta.url), dotenv = require('dotenv');
 const { SetupLogin, SetupKnowledge, SUFFIX, LOGIN_REASONS } = require('../src/ops/setup');
+const { SetupQuestion, outcome, SUFFIX: QUESTIONS, REASONS } = require('../src/ops/setup-question');
 const fault = path.join(root, 'test-support/disk-fault.cjs'), page = path.join(root, 'test-support/synthetic-login.cjs');
 const LIBRARY = 'IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID', ID = '7000000000000001', TOKEN = 'synthetic-module-token', S = '/internal/setup';
 const PRIVATE = /SYNTHETIC-SECRET|7000000000000001|synthetic-module-token|account-|WECHAT/u;
@@ -36,6 +37,8 @@ async function start(fixture, { env = {}, preloads = [page], token = TOKEN } = {
   service.setup = (method, route, body, options = {}) => service.api(S + route, { method, token: TOKEN, ...(body === undefined ? {} : { body }), ...options });
   service.state = async () => (await service.setup('GET', '/state')).value;
   service.login = async (requestId = randomUUID()) => { const { status, value } = await service.setup('POST', '/login', { requestId }); return { status, requestId, ...value }; };
+  service.ask = async (requestId = randomUUID()) => { const { status, value } = await service.setup('POST', '/test-question', { requestId }); return { status, ...value, id: requestId }; };
+  service.asked = id => until(async () => { const { value } = await service.setup('GET', `/test-question/${id}`); return value.state !== 'running' && value; }, 'the test question');
   service.reaches = async (id, state) => {
     let last;
     try { return await until(async () => { last = (await service.setup('GET', `/login/${id}`)).value; assert.ok(last.state === state || !ENDED.includes(last.state), JSON.stringify(last)); return last.state === state && last; }, state); }
@@ -46,14 +49,14 @@ async function start(fixture, { env = {}, preloads = [page], token = TOKEN } = {
 const end = async service => assert.deepEqual(await service.kill('SIGTERM'), { code: 0, signal: null });
 const browserPath = fixture => fs.appendFileSync(fixture.config, `IMA_WEB_AGENT_BROWSER_PATH=${process.execPath}\nIMA_WEB_AGENT_ENROLLMENT_SCREENSHOT_INTERVAL_MS=250\n`);
 
-test('from an empty installation to a signed-in account without asking IMA anything', async t => {
+test('from an empty installation to a signed-in account without asking IMA anything, and to answering after one click', async t => {
   const fixture = await installed(t); browserPath(fixture);
   fs.appendFileSync(fixture.config, '# my own note\nEXTRA_SETTING="kept as it is"\n');
   let service = await start(fixture);
   const empty = { knowledge: 'missing', login: 'none', scopeRef: null, restartRequired: false, reason: 'setup_required' };
   assert.deepEqual(await service.state(), empty);
   const early = await service.login();
-  assert.deepEqual([early.status, early.error], [409, 'setup_required']);
+  assert.deepEqual([early.status, early.error], [409, 'setup_required']); assert.equal((await service.ask()).error, 'setup_required');
   const before = fs.readFileSync(fixture.config, 'utf8');
   for (const [body, status, error] of [[{ knowledgeBaseId: 'https://ima.qq.com/x' }, 400, 'knowledge_id_invalid'], [{ knowledgeBaseId: `${ID}\nPORT=1` }, 400, 'knowledge_id_invalid'], [{ knowledgeBaseId: '' }, 400, 'knowledge_id_invalid'],
     [{ knowledgeBaseId: 7 }, 400, 'invalid_request'], [{}, 400, 'invalid_request']]) {
@@ -70,6 +73,7 @@ test('from an empty installation to a signed-in account without asking IMA anyth
 
   service = await start(fixture);
   assert.deepEqual(await service.state(), { ...set, restartRequired: false, reason: 'login_required' });
+  const none = await service.ask(); assert.deepEqual([none.status, none.error], [409, 'login_required']); assert.equal((await service.setup('GET', `/test-question/${none.id}`)).value.error, 'question_not_found');
   fixture.show({});
   const [first, twin] = await Promise.all([service.login('AAAAAAAA-0000-4000-8000-000000000001'), service.login('aaaaaaaa-0000-4000-8000-000000000001')]);
   assert.equal(first.status, 200); assert.deepEqual(Object.keys(first).sort(), ['attemptId', 'expiresAt', 'requestId', 'state', 'status']);
@@ -99,17 +103,26 @@ test('from an empty installation to a signed-in account without asking IMA anyth
   service = await start(fixture);
   assert.deepEqual(await service.state(), ready); assert.equal((await service.login(first.requestId)).state, 'done');
   assert.doesNotMatch(service.output() + fs.readFileSync(fixture.store + SUFFIX, 'utf8'), PRIVATE);
+  // Somebody clicks: one question, and the service can answer.
+  const click = await service.ask('BBBBBBBB-0000-4000-8000-000000000001'); assert.deepEqual([click.status, click.state, click.reason, click.requestId], [200, 'running', null, click.id.toLowerCase()]);
+  assert.deepEqual(await service.asked(click.id), { requestId: click.requestId, state: 'passed', reason: null });
+  assert.deepEqual(await service.state(), { ...ready, reason: null }); assert.equal((await service.api('/readyz')).status, 200);
+  assert.equal(fixture.questions().length, 1); assert.equal(fixture.questions()[0].question, require('../src/web-readiness').DEFAULT_QUESTION);
+  assert.equal((await service.ask(click.id)).state, 'passed');
+  const more = await service.ask(); assert.deepEqual([more.state, more.reason], ['passed', 'already_ready']); assert.equal((await service.asked(more.id)).state, 'passed');
+  assert.doesNotMatch(service.output() + fs.readFileSync(fixture.store + QUESTIONS, 'utf8'), PRIVATE);
   // The same person again: no second account.
   const again = await service.login(); await service.reaches(again.attemptId, 'done');
   assert.equal(JSON.parse(fs.readFileSync(fixture.store, 'utf8')).accounts.length, 1);
   await end(service);
+  assert.equal(fixture.questions().length, 1); fs.rmSync(path.join(fixture.control, 'questions.jsonl'));
   assert.deepEqual((await command(['backup', '--config', fixture.config, '--out', path.join(fixture.directory, 'backup')])).value.notIncluded, []);
   assert.deepEqual(fixture.questions(), []); assert.deepEqual(fixture.remains(), []);
 });
 
 test('only for the module token, on this machine, and neither secret stands in for the other', async t => {
   const fixture = await installed(t, '--knowledge-base-id', ID), admin = fixture.values.IMA_QA_ADMIN_TOKEN; browserPath(fixture);
-  const routes = [['GET', '/state'], ['PUT', '/knowledge'], ['POST', '/login'], ['GET', '/login/x'], ['GET', '/login/x/qr'], ['DELETE', '/login/x']];
+  const routes = [['GET', '/state'], ['PUT', '/knowledge'], ['POST', '/login'], ['GET', '/login/x'], ['GET', '/login/x/qr'], ['DELETE', '/login/x'], ['POST', '/test-question'], ['GET', '/test-question/x']];
   fs.appendFileSync(fixture.config, `IMA_QA_APPLICATIONS_JSON='[{"id":"robot","internalServiceTokens":["synthetic-robot-token"]}]'\n`);
   let service = await start(fixture);
   for (const [method, route] of routes) for (const token of [admin, 'wrong', '', 'synthetic-robot-token', fixture.values.IMA_QA_API_TOKEN]) {
@@ -232,7 +245,8 @@ test('what needs the admin pages ends here; module.json names every route, state
   const { setup, listen } = require('../module.json'), source = fs.readFileSync(path.join(root, 'src/ops/setup.js'), 'utf8');
   assert.deepEqual([...source.matchAll(/route\('(\w+)', '([^']+)'/gu)].map(([, method, route]) => `${method.toUpperCase()} ${route}`), setup.routes);
   assert.deepEqual([...setup.loginReasons].sort(), LOGIN_REASONS); assert.equal(setup.requires, `listen.setting=${listen.installed}`);
-  const guide = fs.readFileSync(path.join(root, 'docs/MANAGEMENT.md'), 'utf8'); for (const reason of LOGIN_REASONS) assert.ok(guide.includes(`\`${reason}\``), reason);
+  assert.deepEqual(setup.questionReasons, REASONS); assert.deepEqual(setup.asksQuestions, ['POST /test-question']);
+  const guide = fs.readFileSync(path.join(root, 'docs/MANAGEMENT.md'), 'utf8'); for (const reason of [...LOGIN_REASONS, ...REASONS, ...setup.questionRefusals]) assert.ok(guide.includes(`\`${reason}\``), reason);
 });
 
 test('the former account state is read as it is: expired and never checked are told apart', () => {
@@ -244,6 +258,93 @@ test('the former account state is read as it is: expired and never checked are t
   assert.deepEqual(read([row(1, 'account_not_checked')]), ['unknown', 'login_unknown']); assert.deepEqual(read([row(1, 'auth_expired'), row(2, 'upstream_temporary')]), ['unknown', 'login_unknown']);
   assert.equal(read([row(1, 'auth_expired'), row(2, 'ok')])[0], 'ready');
   assert.deepEqual(read([row(1, 'ok')], { persistenceReady: false }), ['unknown', 'storage_unavailable']);
+});
+
+// Accounts that are signed in and still wait for their test question.
+async function signedIn(t, ...ids) {
+  const fixture = await createState(t, { accounts: ids.map(id => ({ id, qualified: false })), settings: { IMA_QA_LISTEN_ADDRESS: '127.0.0.1' } }), { AsyncAccountDirectory } = require('../src/async-account-directory');
+  const directory = await new AsyncAccountDirectory({ storePath: fixture.values.IMA_WEB_AGENT_ACCOUNT_STORE_PATH, keyPath: fixture.values.IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH }).initialize();
+  for (const id of ids) await directory.recordAccountHealth(id, { operation: 'check', code: 'ok', sessionValid: true, knowledgeReady: true });
+  await directory.close();
+  fixture.show = values => fs.writeFileSync(path.join(fixture.control, 'login.json'), JSON.stringify(values));
+  fixture.verify = (service, id) => service.api(`/api/admin/accounts/${id}/verify`, { token: TOKENS.admin, body: {} });
+  return fixture;
+}
+
+test('clicks at the same moment, and the admin page, never add up to a second question', async t => {
+  const fixture = await signedIn(t, 'synthetic-account'), service = await start(fixture);
+  assert.deepEqual([(await service.state()).login, (await service.state()).reason], ['ready', 'qualification_required']);
+  fixture.hold();
+  const id = randomUUID(), clicks = await Promise.all([service.ask(id), service.ask(id), service.ask()]);
+  assert.deepEqual(clicks.map(click => [click.status, click.state]), Array(3).fill([200, 'running']));
+  await until(() => fixture.questions().length, 'the question'); assert.equal((await fixture.verify(service, 'synthetic-account')).status, 409);
+  fixture.release(); for (const click of clicks) assert.equal((await service.asked(click.id)).state, 'passed');
+  assert.equal(fixture.questions().length, 1);
+
+  // The other way round: the admin page is asking.
+  fixture.hold(); const admin = fixture.verify(service, 'synthetic-account'); await until(() => fixture.questions().length === 2, 'the question of the admin page');
+  const busy = await service.ask(); assert.deepEqual([busy.status, busy.error], [409, 'verification_busy']);
+  fixture.release(); assert.equal((await admin).value.success, true);
+  // Refused means not recorded: the same click may be sent again.
+  assert.deepEqual([(await service.ask(busy.id)).reason, fixture.questions().length], ['already_ready', 2]); await end(service);
+});
+
+test('a refusal is "failed", an end nobody can be sure of is "unknown", and only a new click asks again', async t => {
+  const fixture = await signedIn(t, 'synthetic-account'), service = await start(fixture); let asked = 0;
+  for (const [shown, state, reason, questions] of [[{ denied: { code: 51, msg: '无权访问该知识库' } }, 'failed', 'knowledge_access_denied', 0], [{ denied: { code: 7, msg: '提问太快' } }, 'failed', 'quota_exceeded', 0],
+    [{ denied: { code: 99, msg: 'busy' } }, 'failed', 'upstream_error', 0], [{ answer: 'quota' }, 'failed', 'quota_exceeded', 1], [{ answer: 429 }, 'failed', 'quota_exceeded', 1], [{ answer: 401 }, 'failed', 'login_expired', 1],
+    [{ answer: 502 }, 'unknown', 'connection_lost', 1], [{ answer: 'lost' }, 'unknown', 'connection_lost', 1], [{ answer: 'cut' }, 'unknown', 'connection_lost', 1], [{ answer: 'bare' }, 'unknown', 'answer_unconfirmed', 1]]) {
+    fixture.show(shown); const { id } = await service.ask(), last = await service.asked(id); asked += questions;
+    assert.deepEqual([last.state, last.reason], [state, reason], JSON.stringify(shown)); assert.equal((await service.ask(id)).state, state);
+    assert.equal(fixture.questions().length, asked); assert.equal((await service.state()).reason, 'qualification_required'); assert.equal((await service.api('/readyz')).status, 503);
+  }
+  fixture.show({}); const { id } = await service.ask(); assert.equal((await service.asked(id)).state, 'passed'); await end(service);
+});
+
+test('killed in the middle is "unknown" and stays so; a stop waits for the answer and takes no new click', async t => {
+  const fixture = await signedIn(t, 'synthetic-account'); let service = await start(fixture);
+  fixture.hold(); const lost = await service.ask(); await until(() => fixture.questions().length, 'the question'); await service.kill('SIGKILL'); fixture.release();
+  service = await start(fixture); const unknown = { requestId: lost.id, state: 'unknown', reason: 'service_restarted' };
+  assert.deepEqual((await service.setup('GET', `/test-question/${lost.id}`)).value, unknown); assert.equal((await service.ask(lost.id)).state, 'unknown');
+  await sleep(300); assert.equal(fixture.questions().length, 1); assert.equal((await service.state()).reason, 'qualification_required');
+  fixture.hold(); const last = await service.ask(); await until(() => fixture.questions().length === 2, 'the next question');
+  const stopping = command(['stop', '--config', fixture.config]);
+  await until(async () => (await service.api('/readyz')).value.reason === 'draining', 'draining');
+  assert.equal((await service.ask(last.id)).state, 'running', 'the same click still gets its own answer');
+  await sleep(200); assert.equal(service.child.exitCode, null); fixture.release();
+  assert.equal((await stopping).value.state, 'stopped'); await service.exited;
+  service = await start(fixture); assert.equal((await service.setup('GET', `/test-question/${last.id}`)).value.state, 'passed');
+  assert.equal((await service.api('/readyz')).status, 200); assert.equal((await command(['drain', '--config', fixture.config])).value.state, 'drained');
+  const refused = await service.ask(); assert.deepEqual([refused.status, refused.error], [503, 'service_draining']);
+  assert.equal(fixture.questions().length, 2); await end(service);
+});
+
+test('with several accounts one click asks one of them; the next click starts with another', async t => {
+  const fixture = await signedIn(t, 'account-1', 'account-2', 'account-3'), service = await start(fixture);
+  fixture.show({ answer: 'bare' }); await service.asked((await service.ask()).id); assert.equal(fixture.questions().length, 1);
+  fixture.show({}); assert.equal((await service.asked((await service.ask()).id)).state, 'passed'); assert.equal(fixture.questions().length, 2);
+  assert.equal((await service.ask()).reason, 'already_ready'); assert.equal((await service.api('/readyz')).value.accounts.usable, 1); await end(service);
+});
+
+test('which account is asked, and what an unreadable or full disk allows', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-question-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const row = (id, code = 'ok') => ({ id, health: { last_check_code: code } }), asked = [], waiting = (...ids) => ids.map(id => ({ id, state: 'pending' }));
+  const make = ({ rows = [], states = waiting(...rows.map(({ id }) => id)), pool = {}, file = path.join(directory, `${randomUUID()}.json`), result = { success: false, code: 'upstream_temporary' } } = {}) => new SetupQuestion({ file, accounts: () => rows,
+    state: () => ({ reason: 'qualification_required' }), lifecycle: { track: () => () => {} }, pool: { now: Date.now, accounts: rows.map(({ id }) => ({ id, ...pool })) }, webReadiness: { snapshot: () => ({ accounts: states }), verify: async id => { asked.push(id); return result; } } });
+  const several = make({ rows: [row('old'), row('unchecked', 'account_not_checked'), row('expired', 'auth_expired'), row('new')] });
+  for (let i = 0; i < 4; i += 1) { several.start(randomUUID()); await sleep(5); } assert.deepEqual(asked, ['new', 'old', 'unchecked', 'new']);
+  const rows = [row('one')], no = (options, code, statusCode = 409) => assert.throws(() => make({ rows, ...options }).start(randomUUID()), { code, statusCode });
+  no({ states: [{ id: 'one', state: 'verifying' }] }, 'verification_busy'); no({ pool: { maintenanceOperation: 'qualification' } }, 'verification_busy'); no({ pool: { maintenanceOperation: 'check' } }, 'account_busy');
+  no({ pool: { cooldownUntil: Date.now() + 60000 } }, 'account_cooling'); no({ states: [{ id: 'one', state: 'disabled' }] }, 'no_ready_account'); no({ states: [{ id: 'one', state: 'pending', warning: 'pool_sync_failed' }] }, 'restart_required');
+  // Without the record of earlier clicks nothing is asked.
+  const file = path.join(directory, 'broken.json'); fs.writeFileSync(file, '{'); no({ file }, 'storage_unavailable', 503); no({ file: path.join(directory, 'missing', 'x.json') }, 'storage_unavailable', 503);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{'); assert.equal(asked.length, 4);
+
+  const plain = new Error('x'), full = Object.assign(new Error('x'), { code: 'ENOSPC' });
+  for (const [seen, state, reason] of [[{ sent: true, result: { success: true, activated: true } }, 'passed', null], [{ sent: true, result: { success: true, activated: null } }, 'unknown', 'result_unconfirmed'], [{ sent: true, result: { success: true, activated: false } }, 'unknown', 'result_unconfirmed'],
+    [{ sent: true, result: { code: 'pool_sync_failed', commitApplied: true }, error: plain }, 'unknown', 'restart_required'], [{ sent: true, result: { code: 'probe_timeout' }, error: plain }, 'unknown', 'timeout'], [{ sent: false, result: { code: 'probe_timeout' }, error: plain }, 'failed', 'timeout'],
+    [{ sent: true, result: { code: 'probe_cancelled' }, error: plain }, 'unknown', 'cancelled'], [{ sent: true, result: { code: 'account_store_generation_conflict' }, error: plain }, 'unknown', 'storage_unavailable'], [{ sent: true, result: { code: 'upstream_temporary' }, error: full }, 'unknown', 'storage_unavailable'],
+    [{ sent: false, result: { code: 'upstream_temporary' }, error: full }, 'failed', 'storage_unavailable'], [{ sent: false, result: { code: 'auth_expired' }, error: plain }, 'failed', 'login_expired'], [{ sent: false, error: Object.assign(new Error('x'), { statusCode: 409 }) }, 'failed', 'verification_busy'], [{ sent: true, error: plain }, 'unknown', 'connection_lost']]) assert.deepEqual(outcome(seen), [state, reason], JSON.stringify(seen));
 });
 
 test('real browser: the picture is shown, the scan is followed, and closing the window is noticed', { skip: !process.env.CHROME_PATH && 'set CHROME_PATH' }, async t => {

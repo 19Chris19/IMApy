@@ -105,7 +105,8 @@ class WebReadiness {
       pending: states.filter(a => !a.qualified).length, accounts: states };
   }
 
-  async verify(id, question = DEFAULT_QUESTION) {
+  // `observer` learns when the question may have left and what ended it; the result stays the same.
+  async verify(id, question = DEFAULT_QUESTION, observer = {}) {
     if (typeof question !== 'string' || !question.trim() || question.length > 2000) throw Object.assign(new Error('请输入不超过 2000 字的知识库测试问题'), { statusCode: 400 });
     const account = this.pool._requireAccount(id);
     if (this.jobs.get(id)?.running || account.activeRequests || account.maintenanceOperation || account.cooldownUntil > this.pool.now()) {
@@ -129,7 +130,7 @@ class WebReadiness {
       let requests = 0, terminals = 0, answerLength = 0, knowledge = false;
       const run = async () => {
         for await (const event of client.streamAsk({ question, signal: controller.signal, mode: 'knowledge_agent', allowAuthRefresh: false,
-          onDispatch: () => { requests++; if (requests > 1) throw new Error('probe_duplicate_request'); } })) {
+          onDispatch: () => { observer.sent?.(); requests++; if (requests > 1) throw new Error('probe_duplicate_request'); } })) {
           if (event.type === 'delta') answerLength += String(event.text || '').trim().length;
           if (event.type === 'sources') knowledge ||= event.sources?.length > 0 && (event.sourceKinds || [event.sourceKind]).includes('knowledge');
           if (event.type === 'done') terminals++;
@@ -149,6 +150,7 @@ class WebReadiness {
       try { this.sync(); } catch { job.code = 'pool_sync_failed'; throw new Error('pool_sync_failed'); }
       job.code = 'ok';
     } catch (error) {
+      observer.failed?.(error);
       job.code = ['account_store_generation_conflict', 'account_store_locked'].includes(error.code) ? error.code :
         /^probe_|^pool_sync_failed$/.test(error.message) ? error.message : classifyAccountHealthError(error);
       if (job.code === 'account_store_generation_conflict') {

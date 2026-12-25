@@ -251,7 +251,7 @@ restore --from <备份> --state-dir <临时目录> --target-dir <最终目录> -
 
 ## 给引导页的接口
 
-装机引导用这组接口填知识库 ID、扫码登录。三个条件都满足才存在，否则和没有这组接口时一样：
+装机引导用这组接口填知识库 ID、扫码登录、做一次测试提问。三个条件都满足才存在，否则和没有这组接口时一样：
 
 - 用 `imapy-service start --config` 启动；
 - 启动环境给了 `LOCAL_MODULE_TOKEN`，写在配置文件里不算；
@@ -267,8 +267,10 @@ restore --from <备份> --state-dir <临时目录> --target-dir <最终目录> -
 | `GET /login/:attemptId` | 进度：`state`、`reason`、`qrVersion`（二维码换一张加 1，还没有是 0） |
 | `GET /login/:attemptId/qr` | 二维码图片；没有时 404 `qr_not_ready` |
 | `DELETE /login/:attemptId` | 取消，浏览器关干净后才返回。已经结束的，返回原来的结果 |
+| `POST /test-question` | 正文 `{"requestId":"<UUID>"}`，**向 IMA 发一次固定的测试提问**，返回 `requestId`、`state`、`reason` |
+| `GET /test-question/:requestId` | 测试提问的结果，字段同上；没有这次时 404 `question_not_found` |
 
-**登录成功不等于能答题。** 登录不发起任何提问，而账号要通过一次测试提问才会启用。所以登录后 `login` 是 `ready`，`reason` 是 `qualification_required`，`/readyz` 仍是 503，直到有人在管理页验证这个账号。
+**登录成功不等于能答题。** 登录不发起任何提问，而账号要通过一次测试提问才会启用。所以登录后 `login` 是 `ready`，`reason` 是 `qualification_required`，`/readyz` 仍是 503，直到有人点一次测试提问，或在管理页验证这个账号。
 
 - 同一个 `requestId` 只开一次，重启后也一样。已有进行中的，新的 `requestId` 归到那一次。
 - 管理页正在接入账号时，返回 409 `login_busy`。
@@ -288,6 +290,40 @@ restore --from <备份> --state-dir <临时目录> --target-dir <最终目录> -
 | `device_info_failed`、`device_info_not_saved` | 设备信息没读到；登录已保存但设备信息没存好 |
 | `cancelled`、`service_stopping`、`service_restarted`、`login_already_saved` | 被取消、服务停止、服务重启过、取消时登录已保存 |
 | `storage_unavailable`、`restart_required`、`login_failed` | 没存好、登录已保存但要重启才生效、其他失败 |
+
+### 测试提问
+
+整组接口里只有 `POST /test-question` 会提问，必须由人点了才调用。它就是管理页的“验证账号”，问题固定，返回里没有答案。
+
+| `state` | 含义 |
+| --- | --- |
+| `running` | 正在问，最长约一分钟 |
+| `passed` | 通过，`/readyz` 可用。本来就能答题时不提问，`reason` 是 `already_ready` |
+| `failed` | 确定没通过 |
+| `unknown` | 问题可能已发出，但不知道结果。不会自动重问 |
+
+- 同一个 `requestId` 最多问一次，重启后也一样。已有进行中的，新的 `requestId` 归到那一次。想再试，由人再点一次，换新的 `requestId`。
+- 一次只问一个账号，通过一个就能答题。有多个待验证时，先选还没试过、最近添加的；没通过也不会自动换下一个，再点一次才换。
+- 停止服务时等这次问完再退出；被强杀的，下次启动后是 `unknown`、`service_restarted`。
+- 记录在账号库旁的 `.setup-questions.json`，只有编号和结果，不进备份，保留最近 100 次。这个文件损坏时不提问，返回 503 `storage_unavailable`。
+
+| 没有提问就拒绝，同一个 `requestId` 可以再用 | 含义 |
+| --- | --- |
+| 409 `setup_required`、`restart_required` | 没填知识库 ID；要先重启 |
+| 409 `login_required`、`login_expired`、`login_unknown` | 没登录、登录过期、登录状态没查清 |
+| 409 `verification_busy`、`account_busy`、`account_cooling` | 管理页正在验证、账号正忙、账号在冷却 |
+| 409 `no_ready_account` | 没有等待验证的账号，例如都被停用，要到管理页处理 |
+| 503 `service_draining`、`storage_unavailable`、`config_unreadable` | 正在停止、无法落盘、配置读不了 |
+
+| 结果的 `reason` | 含义 |
+| --- | --- |
+| `quota_exceeded`、`upstream_error` | IMA 说额度用完或太频繁；IMA 明确报错 |
+| `login_expired`、`knowledge_access_denied` | 登录失效；账号不能用这个知识库 |
+| `timeout`、`connection_lost` | 超时；问题发出后连接断了或回答不完整 |
+| `answer_unconfirmed` | 有回答，但不能确认引用了知识库 |
+| `result_unconfirmed`、`restart_required` | 问完了但没确认账号已启用；已通过但要重启才生效 |
+| `cancelled`、`verification_busy` | 在管理页被取消；管理页抢先开始验证 |
+| `service_restarted`、`storage_unavailable` | 问到一半服务没了；结果没存好 |
 
 ## 错误代码
 

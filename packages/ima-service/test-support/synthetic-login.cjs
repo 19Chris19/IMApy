@@ -1,6 +1,6 @@
 'use strict';
 // Preloaded after synthetic-ima.cjs: the enrollment browser shows a synthetic IMA login page.
-// SYNTHETIC_CONTROL_DIR/login.json  { text, qr, who, denied, closed } is read again for every look at the page
+// SYNTHETIC_CONTROL_DIR/login.json  { text, qr, who, denied, closed, answer } is read again for every look at the page
 // SYNTHETIC_BROWSER                 fake (default): no browser, but a real process that uses the profile
 //                                   and ignores being closed; missing: none installed;
 //                                   real: IMA_WEB_AGENT_BROWSER_PATH, with every request answered here
@@ -17,6 +17,13 @@ const { IMAWebAgentClient } = require(path.join(root, 'src/ima-web-agent-client.
 IMAWebAgentClient.prototype._fetch = async function (url, options) {
   const { denied } = page();
   if (denied && new URL(url).pathname.endsWith('/init_session')) return Response.json(denied);
+  // How IMA ends a question; without it the usual answer comes back.
+  const { answer } = page(), body = { quota: [['COMPLETED', { Code: 1301 }]], cut: [['MESSAGE', { Text: 'Synthetic' }]], bare: [['MESSAGE', { Text: 'Synthetic' }], ['COMPLETED', { Code: 0 }]] }[answer];
+  if (answer && new URL(url).pathname.endsWith('/qa')) {
+    fs.appendFileSync(path.join(directory, 'questions.jsonl'), JSON.stringify({ question: JSON.parse(options.body).question, pid: process.pid }) + '\n');
+    if (answer === 'lost') throw new TypeError('fetch failed');
+    return body ? new Response(body.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join('')) : new Response('synthetic', { status: answer });
+  }
   return send.call(this, url, options);
 };
 

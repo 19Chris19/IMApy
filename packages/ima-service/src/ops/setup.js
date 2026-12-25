@@ -1,7 +1,7 @@
 'use strict';
 
 // What an installation guide in the main program needs: say what is missing, fill in the knowledge
-// base ID, and sign in by QR code through the enrollment the admin pages already use.
+// base ID, sign in by QR code through the enrollment the admin pages already use, and ask one test question.
 // Only fixed codes, counts and a digest leave this file: no account, login or raw knowledge base ID.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -12,6 +12,7 @@ const { LIBRARY_ID } = require('./install');
 const { accountLogins, readiness, UNKNOWN } = require('./readiness');
 const { writePrivateJson } = require('../durable-qa-store');
 const { classifyAccountHealthError } = require('../account-health');
+const { SetupQuestion, SUFFIX: QUESTIONS } = require('./setup-question');
 const { closeBrowserProfile, isBrowserProfile } = require('../web-agent-enrollment');
 
 const LIBRARY = 'IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID';
@@ -205,7 +206,7 @@ function setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool
   return result(login, current.reason === 'no_ready_account' && rows.some(row => row.enrollmentQualificationRequired) ? 'qualification_required' : current.reason);
 }
 
-function registerSetupRoutes(app, { token, configFile, config, lifecycle, webReadiness, accountDirectory, pool, manager }) {
+function registerSetupRoutes(app, { token, configFile, config, lifecycle, webReadiness, accountDirectory, pool, manager, onAccountsSynced }) {
   const accounts = () => accountDirectory.listAccounts();
   const knowledge = new SetupKnowledge({ configFile, running: config.webAgent.sharedKnowledgeBaseId, accounts });
   const login = new SetupLogin({ file: `${path.resolve(config.webAgent.accountStorePath)}${SUFFIX}`, manager, accounts });
@@ -221,6 +222,7 @@ function registerSetupRoutes(app, { token, configFile, config, lifecycle, webRea
     try { const value = await run(req, res); if (!res.headersSent) res.json(value); } catch (error) { next(error); }
   });
   const state = () => setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool });
+  const question = new SetupQuestion({ file: `${path.resolve(config.webAgent.accountStorePath)}${QUESTIONS}`, state, lifecycle, webReadiness, accounts, pool, onAccountsSynced });
   route('get', '/state', state);
   route('put', '/knowledge', req => { knowledge.set(req.body?.knowledgeBaseId); return state(); });
   route('post', '/login', req => login.start(req.body?.requestId, { allowed() {
@@ -233,6 +235,9 @@ function registerSetupRoutes(app, { token, configFile, config, lifecycle, webRea
   route('get', '/login/:attemptId', req => login.get(req.params.attemptId));
   route('get', '/login/:attemptId/qr', (req, res) => { const { bytes, type } = login.qr(req.params.attemptId); res.set('Content-Type', type).send(bytes); });
   route('delete', '/login/:attemptId', req => login.cancel(req.params.attemptId));
+  // The only one of these routes that asks IMA anything, and only when it is called.
+  route('post', '/test-question', req => question.start(req.body?.requestId));
+  route('get', '/test-question/:requestId', req => question.get(req.params.requestId));
   router.use((_req, _res, next) => next(refuse('route_not_found', 404)));
   app.use('/internal/setup', router);
   // Also reached by a body that could not be parsed. Only our own codes are shown.
