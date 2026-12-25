@@ -15,9 +15,9 @@ const normalize = event => protocol.normalizeIMAWebAgentEvent(event, new Set(), 
 
 test('recorded mixed fileList admits the exact opaque type3 knowledge card and classifies expanded web cards without inventing reference keys', () => {
   const value = normalize(fixture.event);
-  assert.equal(value.type, 'sources'); assert.equal(value.sources.length, 15);
+  assert.equal(value.type, 'sources'); assert.equal(value.sources.length, 5);
   assert.equal(value.sourceKinds.filter(k => k === 'web').length, 5);
-  assert.equal(value.sourceKinds.filter(k => k === 'unknown').length, 10);
+  assert.equal(value.sourceKinds.filter(k => k === 'unknown').length, 0);
   // Sanitization preserves the recorded scope mismatch instead of changing
   // unrelated library identities into the requested scope.
   assert.equal(value.sourceKinds.filter(k => k === 'knowledge').length, 0);
@@ -30,7 +30,7 @@ test('recorded mixed fileList admits the exact opaque type3 knowledge card and c
 
 test('opaque media type3 remains limited to the proved full-library fileList shape; unproved variants still fail closed', () => {
   const card = fixture.event.data.Data.file_list.files.find(v => v.type === 3);
-  for (const change of [value => { value.type = 999; }, value => { value.sourceType = 3; },
+  for (const change of [value => { value.type = 999; }, value => { value.sourceType = 0; },
     value => { value.knowledgeBaseInfo.permissionType = '1'; }, value => { value.extraSemanticField = 'Synthetic'; }]) {
     const event = structuredClone(fixture.event), item = structuredClone(card); change(item);
     event.data.Data.file_list.files = [item];
@@ -56,7 +56,7 @@ test('synthetic completion after the recorded card proves parser continuation, n
   ])) });
   const saved = await f.sdk.ask(f.ask({ webSearch: true }));
   assert.equal(saved.status, 'succeeded'); assert.equal(saved.result.complete, true);
-  assert.equal(saved.result.sources.length, 15); assert.equal(saved.result.webEvidenceStatus, 'unverified');
+  assert.equal(saved.result.sources.length, 5); assert.equal(saved.result.webEvidenceStatus, 'unverified');
   assert.equal(Object.keys(saved.result.citationMap).length, 0);
   assert.equal(f.upstream.calls.filter(c => c.pathname.endsWith('/qa')).length, 1);
 });
@@ -84,6 +84,6 @@ test('the same card contract is reusable by a bounded read-only scoped history p
     fetchImpl: async url => { paths.push(new URL(url).pathname); return Response.json(url.endsWith('/get_session') ? stored.response : libraries.response); } });
   const catalog = await sdk.listKnowledgeBases(), library = sdk.selectKnowledgeBase({ catalog, knowledgeBaseId: kb });
   const history = await sdk.getScopedAgentSessionHistory({ sessionId: stored.response.session.id, knowledgeBaseId: kb, library });
-  assert.equal(history.turns[0].contentStatus, 'verified'); assert.ok(history.turns[0].sources.length >= 15);
+  assert.equal(history.turns[0].contentStatus, 'verified'); assert.equal(history.turns[0].sources.length, 8);
   assert.deepEqual(paths, ['/cgi-bin/knowledge_tab_reader/get_knowledge_base_list', '/cgi-bin/session_logic/get_session']);
 });

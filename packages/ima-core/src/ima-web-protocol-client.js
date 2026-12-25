@@ -2,7 +2,7 @@
 
 const { createHash, randomUUID } = require('node:crypto');
 const { buildIMAInitSessionBody, buildIMAQuestionBody, ANSWER_PROFILE_CLASSIC, ANSWER_PROFILE_AGENT_AUTO } = require('./ima-answer-profile');
-const { parseIMAWebAgentStream, normalizeIMAWebAgentEvent } = require('./ima-upstream-protocol');
+const { parseIMAWebAgentStream, normalizeIMAWebAgentEvent, normalizeIMASourceType } = require('./ima-upstream-protocol');
 const { classifyIMAKnowledgeAgentSource } = require('./ima-knowledge-agent-contract');
 const chat = require('./chat-presentation');
 const { inspectWebEvidence } = require('./source-evidence-contract');
@@ -889,14 +889,18 @@ class IMAWebProtocolClient {
       let citationMap = {}, ambiguousSources = false;
       const privateEvidence = knowledge.createAccumulator(knowledgeScopeRef);
       for await (const event of parseIMAWebAgentStream(response, { knowledgeScopeRef, thinkingBlocks: 'phase_only_v1',
+        onNormalizationDiagnostic: category => {
+          if (category === 'source_kind_unknown') ambiguousSources = true;
+        },
         sourceClassifier: (item, context = {}) => {
           const kind = classifyIMAKnowledgeAgentSource(item, { expectedKnowledgeScopeRef: knowledgeScopeRef,
             sourceEventName: typeof context === 'string' ? context : context.sourceEventName || context.eventName || '' }).kind;
           // Provenance kind and permission scope are distinct. A general
           // sourceType=1 identifies knowledge, but grants no bound-library
           // evidence/read scope. Resolved sourceType=2 cards remain ambiguous.
-          if (!knowledgeScopeRef && item.sourceType === 1) return 'knowledge';
-          return !knowledgeScopeRef && item.sourceType === 2 ? 'unknown' : kind;
+          const sourceType = normalizeIMASourceType(item.sourceType);
+          if (!knowledgeScopeRef && sourceType === 1) return 'knowledge';
+          return !knowledgeScopeRef && sourceType === 2 ? 'unknown' : kind;
         } })) {
         if (event.type === 'thinking') {
           if (!thinkingAnnounced) { thinkingAnnounced = true; yield { type: 'process', stepId: 'chat:answer', phase: 'answer', status: 'running' }; }
@@ -905,7 +909,7 @@ class IMAWebProtocolClient {
         if (event.type === 'done') { terminalEvent = event; continue; }
         if (event.type === 'sources') {
           citationMap = chat.mergeCitations(citationMap, event.citationMap);
-          ambiguousSources ||= (event.sourceKinds || []).some(kind => kind === 'unknown' || kind === 'web');
+          ambiguousSources ||= (event.sourceKinds || []).some(kind => kind === 'web');
           if (event.knowledgeEvidence) {
             const change = privateEvidence.append(event.knowledgeEvidence);
             const { knowledgeEvidence: ignored, ...rest } = event;

@@ -22,12 +22,12 @@ async function project(edit = () => {}) {
 test('recorded history fragment shapes preserve four exact web references and two scoped material identities', async () => {
   const turn = await project();
   assert.equal(turn.completionStatus, 'succeeded'); assert.equal(turn.contentStatus, 'verified');
-  assert.equal(turn.sources.length, 25); assert.equal(Object.keys(turn.citationMap).length, 6);
+  assert.equal(turn.sources.length, 15); assert.equal(Object.keys(turn.citationMap).length, 6);
   const details = chat.citationDetails(turn.citationMap, turn.answer).citationReferences;
   assert.equal(details.filter(x => x.resolution === 'web_linked').length, 4);
   assert.equal(details.filter(x => x.resolution === 'knowledge_typed').length, 2);
   const evidence = turn.knowledgeEvidence, materials = Object.values(evidence.materials);
-  assert.equal(materials.length, 20);
+  assert.equal(materials.length, 10);
   assert.equal(materials.filter(v => v.knowledgeBaseId === kb).length, 10);
   for (const [key, entry] of Object.entries(turn.citationMap)) {
     const index = key.split(':')[1]; assert.deepEqual(entry.displayNumbers, [index]);
