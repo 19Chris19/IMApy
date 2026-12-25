@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectSource, auditBytes, hash, readTar } from './lib/release-files.mjs';
+import { checkPackageBoundaries, checkExportList, checkPersonalContents } from './lib/package-boundaries.mjs';
 import { ACCEPTANCE_REPORTS, buildRecordedAcceptance } from './lib/recorded-acceptance.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const fail=()=>{throw Error('release_check_failed');};
@@ -10,6 +11,9 @@ export async function checkRelease(directory=root) {
   const lock=JSON.parse(await fs.readFile(path.join(directory,'package-lock.json'),'utf8'));
   if(pkg.name!=='@ima-local/standalone'||pkg.version!=='0.1.0-alpha.2'||pkg.private!==true||pkg.bin['ima-local']!=='bin/ima.mjs'
     ||Object.keys(pkg.dependencies).length||pkg.scripts.postinstall||pkg.scripts.prepare||lock.version!==pkg.version||lock.packages[''].version!==pkg.version)fail();
+  const policy=JSON.parse(await fs.readFile(path.join(directory,'release/source-policy.json'),'utf8'));
+  const boundaries=[...(await checkPackageBoundaries(directory)).problems,...await checkExportList(directory,policy)];
+  if(boundaries.length)throw Error('release_package_boundary:'+boundaries[0]);
   const source=await collectSource(directory);
   for(const name of ['ima-core','ima-runtime','ima-agent'])if(JSON.parse(await fs.readFile(path.join(directory,'packages',name,'package.json'))).version!==pkg.version)fail();
   const build=JSON.parse(await fs.readFile(path.join(directory,'dist/build.json')));
@@ -23,6 +27,8 @@ export async function checkRelease(directory=root) {
   for(const m of members){if(!expected.has(m.file)||expected.get(m.file).size!==m.bytes.length)fail();
     const allowed=pkg.files.some(f=>m.file===f||m.file.startsWith(f+'/'))||['package.json'].includes(m.file);
     if(!allowed||hash(await fs.readFile(path.join(directory,m.file)))!==m.sha256)fail();}
+  const contents=checkPersonalContents({packageMembers:members.map(m=>m.file),buildInputs:build.sourceFiles.map(f=>f.file),manifest:pkg});
+  if(contents.length)throw Error('release_personal_package:'+contents[0]);
   const acceptance=await buildRecordedAcceptance(file=>fs.readFile(path.join(directory,file)));
   if(acceptance.currentProfileValidated!==false||acceptance.candidateVersionValidated!==false)fail();
   const chat=JSON.parse(await fs.readFile(path.join(directory,'reports/public/chat-visibility.json')));

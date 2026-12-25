@@ -1,8 +1,9 @@
 {
   "schemaVersion": 1,
-  "directories": ["bin", "packages", "tests", "skills", "scripts/lib", "reports/public", ".github", "assets/readme"],
+  "directories": ["bin", "packages/ima-core", "packages/ima-runtime", "packages/ima-agent", "packages/ima-provider-adapter", "tests", "skills", "scripts/lib", "reports/public", "assets/readme"],
+  "withheldPackages": ["packages/ima-service"],
   "files": [
-    "package.json", "package-lock.json", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", ".gitignore",
+    "package.json", "package-lock.json", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", ".gitignore", ".github/workflows/ci.yml",
     "scripts/build.mjs", "scripts/pack.mjs", "scripts/check-recorded-acceptance.mjs", "scripts/check-release.mjs", "scripts/export-release.mjs",
     "release/source-policy.json", "release/AGENTS.md", "docs/USAGE.md", "docs/ACCEPTANCE.md", "docs/KNOWN_LIMITATIONS.md",
     "docs/PROVIDER_ADAPTER.md", "docs/PRE_RELEASE.md", "docs/source-provenance.json", "docs/local-protocol-revisions.json", "docs/login-device-provenance.json",

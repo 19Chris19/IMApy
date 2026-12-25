@@ -2,6 +2,7 @@
 
 开发预览版：`0.1.0-alpha.2`。区分实现、合成、历史限定实测和当前候选验收。
 以下历史记录不会验证当前用户的账号，也不授予新请求权限。
+每项能力是真实测过还是只模拟过，见[合一产品验收单](#合一产品验收单)。
 
 ## 本版支持范围
 
@@ -22,6 +23,59 @@
 独立安装、本地检查和 SDK/CLI/MCP 是上述能力的使用入口。Skill 是取材和证据
 核验指引。安装、发现和模拟流程通过，不等于当前候选真实 Agent 取材已经通过。
 
+## 合一产品验收单
+
+IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个人版和服务版。
+合并版还没有做过任何真实验收。下面是两个旧项目各自的历史记录，**不能算作合并版已通过**。
+
+三档的意思：
+
+- **真实测过**：用真实 IMA 或真实安装跑过，只在写明的范围内成立。
+- **只模拟过**：只用假数据测过。
+- **没测过**：没有找到记录。
+
+服务版的依据在原项目：能打开的链接固定在它的 `v0.8.2`；写着“原项目 `480d7d3`”的，
+是该版本之后的提交，不保证已经公开。
+
+### 真实测过
+
+| 项目 | 测过的范围 | 依据 |
+| --- | --- | --- |
+| 扫码 | 个人版，macOS，旧版 `s4.8` | [login.json](../reports/public/login.json) |
+| 选对库 | 单个指定库，两版都测过 | [web.json](../reports/public/web.json)、[换模型实测](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/reports/IMAPY_KERNEL_REAL_MODEL_SWITCH_20261109.md) |
+| 问答 | 个人版，旧版 | [quick.json](../reports/public/quick.json)、[deep.json](../reports/public/deep.json)、[otherModels.json](../reports/public/otherModels.json) |
+| 问答 | 服务版新内核：独立测试 3 轮，网页链路 2 轮，生产池 2 轮 | [换模型实测](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/reports/IMAPY_KERNEL_REAL_MODEL_SWITCH_20261109.md)、[网页链路实测](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/reports/IMAPY_WEB_MODEL_MAPPING_20261109.md)、[v0.8.0 发布记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/PAIRED_RELEASE_20261124.md) |
+| 引用 | 个人版网页引用逐条对应，两轮，旧版 | [web.json](../reports/public/web.json) |
+| 引用 | 服务版旧协议，引用随历史保存，一轮 | [10 月 14 日验收](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/PAIRED_ACCEPTANCE_20261014.md) |
+| 断线恢复 | 看的人断开后，答案继续并能接回；旧协议 | [持久任务验收](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/DURABLE_TASK_ACCEPTANCE_20261009.md)、[10 月 14 日验收](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/PAIRED_ACCEPTANCE_20261014.md) |
+| 断线恢复 | 服务正常重启后，在原会话续问；新内核一次 | [换模型实测](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/reports/IMAPY_KERNEL_REAL_MODEL_SWITCH_20261109.md) |
+| 续期 | 个人版手动续期一次并读回 | [refresh.json](../reports/public/refresh.json) |
+| 升级 | 服务版旧版本之间人工升级，保留账号和历史 | [10 月 10 日发布](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/RELEASE_ACCEPTANCE_20261010.md)、[10 月 14 日验收](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/PAIRED_ACCEPTANCE_20261014.md) |
+| 换机器 | 服务版完整迁移一次，macOS 到 macOS，免重新扫码 | [主机迁移](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/HOST_MIGRATION.md) |
+
+### 只模拟过
+
+| 项目 | 模拟的范围 | 依据 |
+| --- | --- | --- |
+| 扫码 | 服务版接入新账号；没有找到明确的真实扫码记录 | [接入测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/web-agent-enrollment.test.js) |
+| 选对库 | 两个库，确认不会串 | 原项目 `480d7d3` 的 `docs/IMAPY_BOT_TWO_LIBRARY_ACCEPTANCE.md` |
+| 问答 | 机器人走新内核 | 原项目 `480d7d3` 的 `test/bot-knowledge-imapy.test.js` |
+| 引用 | 最近两次来源计数修复 | `tests/unit/context-reference-sources.test.mjs` |
+| 断线恢复 | 问题已发出后进程崩溃，不重复提问 | [持久任务测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/durable-qa-tasks.test.js) |
+| 账号过期提醒 | 后台标出“需要重新登录”，容量接口给出过期数 | [接口测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/app.test.js)（`expiredAccounts`） |
+| 退回 | 服务版早期版本，合成账号库演练 | [v0.3.0 准备记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/releases/v0.3.0-preparation.md) |
+
+### 没测过
+
+| 项目 | 缺什么 | 依据 |
+| --- | --- | --- |
+| 续期 | 跨天自动续期 | [refresh.json](../reports/public/refresh.json) 写明未验证；服务版没有找到专门记录 |
+| 账号过期提醒 | 主动通知到人；目前没有这个功能 | [后台说明](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/ADMIN_OPERATIONS.md)写明不具备 |
+| 升级 | 从原项目换到合并版 | 没有 |
+| 退回 | 从合并版退回原项目 | 没有 |
+
+更新规则：只有拿到新依据才能升档；换了版本、平台或路径，要另加一行，不能沿用旧记录。
+
 ## 不属于本版承诺
 
 | 状态 | 能力或验收项 | 后续安排 |
@@ -29,7 +83,7 @@
 | 已有部分实现，继续开发 | 材料目录、知识库引用到材料、按需材料原文 | 身份不等于全文权限；先完成网页路径与真实读取验收 |
 | 调研中，尚未打通 | 报告、PPT、播客、长期记忆、资料增删改 | 仅研究普通网页能力，不承诺客户端专属路径或交期 |
 | 已有实现，待真实验收 | 当前候选 Agent/Skill 完整取材、跨天自动维护、其他平台 | 按各自范围单独验收后再提升支持等级 |
-| 实验性下游适配 | Provider 账号池迁移、管理与生产切换、Air、远程二维码 | 不作为个人首版生产服务交付 |
+| 服务版，另行验收 | 账号池、后台、机器人接口、生产切换 | 按[迁移方案](https://github.com/19Chris19/IMApy/blob/main/docs/plans/one-product.md)并入；不属于个人版安装包 |
 
 只有完成对应路径的验收后，才在后续版本中纳入正式提供范围。代码、工具或路线图
 出现某项能力，不表示已经向用户承诺可用；上述项目按可行性和证据陆续推进。

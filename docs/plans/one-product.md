@@ -204,36 +204,7 @@ IMApy 仓库
 
 ## 5. 验收单
 
-- **真实测过**：用真实 IMA 或真实安装跑过，只在写明的范围内成立。
-- **只模拟过**：只用假数据测过。
-- **没测过**：没有找到记录。
-
-合并后的产品还不存在，所以下面都是**两个旧项目的历史记录**，不能直接算作合并版通过。
-
-| 项目 | 范围 | 现状 | 依据 |
-| --- | --- | --- | --- |
-| 扫码 | 个人版，macOS | **真实测过**，旧版 `s4.8` | `reports/public/login.json` |
-| 扫码 | 服务版接入新账号 | **只模拟过**。没有找到明确的真实扫码记录，首页也列为仍需验证 | `PA:test/web-agent-enrollment.test.js`、`PA:README.md` |
-| 选对库 | 单个指定库 | **真实测过** | `reports/public/web.json`、`PA:reports/IMAPY_KERNEL_REAL_MODEL_SWITCH_20261109.md` |
-| 选对库 | 两个库，确认不会串 | **只模拟过**，脚本已备好 | `PA:docs/IMAPY_BOT_TWO_LIBRARY_ACCEPTANCE.md` |
-| 问答 | 个人版 | **真实测过**，旧版 | `reports/public/quick.json`、`deep.json`、`otherModels.json` |
-| 问答 | 服务版新内核：换模型、续问 | **真实测过**，3 轮独立测试、2 轮网页链路；另记有生产池 2 轮 | `PA:reports/IMAPY_KERNEL_REAL_MODEL_SWITCH_20261109.md`、`PA:reports/IMAPY_WEB_MODEL_MAPPING_20261109.md`、`PA:docs/PAIRED_RELEASE_20261124.md` |
-| 问答 | 机器人走新路 | **只模拟过** | `PA:test/bot-knowledge-imapy.test.js` |
-| 引用 | 个人版网页引用逐条对应 | **真实测过**，两轮，旧版 | `reports/public/web.json` |
-| 引用 | 服务版旧协议，引用随历史保存 | **真实测过**，一轮 | `PA:docs/PAIRED_ACCEPTANCE_20261014.md` |
-| 引用 | 最近两次来源计数修复，含本次同名合并 | **只模拟过** | `tests/unit/context-reference-sources.test.mjs` |
-| 断线恢复 | 看的人断开，答案继续并能接回 | **真实测过**，旧协议 | `PA:docs/DURABLE_TASK_ACCEPTANCE_20261009.md`、`PA:docs/PAIRED_ACCEPTANCE_20261014.md` |
-| 断线恢复 | 服务正常重启后，在原会话续问 | **真实测过**，新内核一次 | `PA:reports/IMAPY_KERNEL_REAL_MODEL_SWITCH_20261109.md` |
-| 断线恢复 | 已发出问题后进程崩溃 | **只模拟过** | `PA:test/durable-qa-tasks.test.js`、`PA:test/bot-knowledge-imapy.test.js` |
-| 续期 | 手动续期一次并读回 | **真实测过**，个人版 | `reports/public/refresh.json` |
-| 续期 | 跨天自动续期 | **没测过**。个人版报告明确写着未验证；服务版没有找到专门记录 | `reports/public/refresh.json` |
-| 账号过期提醒 | 后台标出“需要重新登录”，容量接口给出过期数 | **只模拟过** | `PA:test/app.test.js` 的 `expiredAccounts` 断言 |
-| 账号过期提醒 | 主动通知到人 | **没测过**，也没有这个功能。文档说明不具备离机告警 | `PA:docs/ADMIN_OPERATIONS.md` |
-| 升级 | Provider A 旧版之间人工升级，保留账号和历史 | **真实测过** | `PA:docs/RELEASE_ACCEPTANCE_20261010.md`、`PA:docs/PAIRED_ACCEPTANCE_20261014.md` |
-| 升级 | 从 Provider A 换到合并版 | **没测过**，尚未实现 | 没有 |
-| 退回 | Provider A 早期版本，合成账号库演练 | **只模拟过** | `PA:docs/releases/v0.3.0-preparation.md` |
-| 退回 | 合并版退回 Provider A | **没测过**，尚未实现 | 没有 |
-| 换机器 | 完整迁移，免重新扫码 | **真实测过**，macOS 到 macOS 一次 | `PA:docs/HOST_MIGRATION.md` |
+已移到[能力与验收范围](../ACCEPTANCE.md#合一产品验收单)，以那里为准：真实测过、只模拟过、没测过三档，每项附依据。
 
 过期提醒的默认分工：IMApy 在 `/readyz` 和容量接口里给出过期账号数与最近到期时间，大软件负责通知。IMA 没给到期时间时返回“未知”，不推算。
 
