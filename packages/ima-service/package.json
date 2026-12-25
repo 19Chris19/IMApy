@@ -1,6 +1,6 @@
 {
   "name": "ima-qa-web",
-  "version": "0.8.2",
+  "version": "0.9.0-alpha.1",
   "description": "IMA shared knowledge base QA gateway with streaming Web Agent answers, isolated conversations, and encrypted account-pool enrollment.",
   "repository": {
     "type": "git",

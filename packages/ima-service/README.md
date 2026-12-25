@@ -1,7 +1,7 @@
 # IMA QA Web Agent
 
 > **本目录是 IMApy 的服务版**，由 `ima-qa-web-agent` 提交 `480d7d3` 搬入，接口、环境变量名和数据格式不变；问答内核改用同仓库的 `packages/ima-core`。
-> 合并版尚未发布，也没有做过真实验收；下文的版本、镜像和验收都指搬入前的原项目。逐文件来源见 [source-provenance.json](source-provenance.json)。
+> 当前是预览版 `0.9.0-alpha.1`，随 IMApy `v0.1.0-alpha.3` 的源码公开，没有做过真实验收，不要用于生产；下文的版本、镜像和验收都指搬入前的原项目。逐文件来源见 [source-provenance.json](source-provenance.json)。
 >
 > **启动规则比原项目严格**：账号库、密钥、会话和演练报告四个路径必须写明绝对路径；账号库不存在时拒绝启动。
 > 已有安装换到本目录前，先把配置里的 `./runtime/...` 改成实际的绝对路径。全新安装由初始化命令登记一次，见[部署说明](docs/DEPLOYMENT.md#数据路径与首次启动)。
