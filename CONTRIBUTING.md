@@ -35,17 +35,9 @@ Provider 适配仍为实验路径。首版的 8 类能力范围见[验收说明]
 
 ## 修改 README 视觉素材
 
-素材使用仓库自托管图片，不依赖截图服务、外部字体或跟踪像素。
-SVG 排版、透明素材、提示词及动效参数在 `assets/readme/source/` 中，AI 插画仅作概念示意。
-修改已审查图片时同步更新发布图片白名单和摘要，不绕过发布审计。
-可选的素材重建需要 macOS `sips`、Python Pillow；GIF 另需 FFmpeg 和
-`beautify-github-readme` Skill 的 `render_motion_gif.py`。它们不是用户安装或运行 IMApy 的依赖。
-
-```sh
-python3 scripts/build-readme.py
-# 重建 GIF 时，显式传入本机已审查的 render_motion_gif.py 路径：
-python3 scripts/build-readme.py --motion-renderer /path/to/render_motion_gif.py
-```
+三张图是 `assets/readme/` 里手写的 SVG，动画写在文件内的 CSS 里，直接改文件即可。
+不放脚本、外部字体、外部链接或嵌入图片，并保留 `prefers-reduced-motion` 静止画面；
+测试会检查这些。画面约定见 [动画说明](assets/readme/source/ART_DIRECTION.md)。
 
 ## 许可
 

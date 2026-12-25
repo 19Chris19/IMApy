@@ -1,7 +1,7 @@
-import { chromiumLoginDriver } from '../../ima-runtime/src/browser-login.mjs';
-import { normalizeCredentials, credentialHeaders } from '../../ima-runtime/src/credentials.mjs';
+import { chromiumLoginDriver } from '../../ima-login/src/browser-login.mjs';
+import { normalizeCredentials, credentialHeaders } from '../../ima-login/src/credentials.mjs';
 import webLoginContext from '../../ima-core/src/web-login-context.js';
-import { fail, publicError } from '../../ima-runtime/src/errors.mjs';
+import { fail, publicError } from '../../ima-login/src/errors.mjs';
 
 // Trusted host API. No personal profile, Provider imports, implicit browser or IO.
 // Returned credentials are PRIVATE and must never become an MCP/HTTP result.

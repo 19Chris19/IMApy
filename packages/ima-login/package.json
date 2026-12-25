@@ -1,0 +1,11 @@
+{
+  "name": "@ima-local/login",
+  "version": "0.1.0-alpha.3",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.mjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT"
+}

@@ -7,6 +7,7 @@ const { setImmediate: yieldToEventLoop } = require('node:timers/promises');
 const DEFAULT_MAX_EVENT_BYTES = 896 * 1024;
 const DEFAULT_MAX_STREAM_BYTES = 1024 * 1024;
 const MAX_NORMALIZED_SOURCES = 100;
+const sourceStateBySet = new WeakMap();
 const MAX_SOURCE_TITLE_LENGTH = 512;
 const MAX_SOURCE_SNIPPET_LENGTH = 5_000;
 const CONTROL_EVENTS = new Set([
@@ -270,15 +271,17 @@ function normalizeIMAWebAgentEvent(event, seenSources = new Set(), options = {})
     return { type: 'thinking', status: event.data.Data.thinking_message.Status === 1 ? 'running' : 'completed' };
   }
   if (eventFamily === 'sources') {
-    const records = extractSourceRecords(event, seenSources, options);
+    const references = extractReferenceEntries(event, options);
+    const media = extractMediaEntries(event, options);
+    const records = extractSourceRecords([...media, ...references], seenSources, options);
     const sources = records.map((record) => record.source);
     const sourceKinds = records.map((record) => record.sourceKind);
-    const sourceKind = collapseSourceKinds(sourceKinds, event);
+    const sourceKind = collapseSourceKinds(sourceKinds);
     const searchSummary = typeof event.data?.processing === 'string'
       ? event.data.processing
       : '';
-    const citationMap = extractCitationMap(event, options);
-    const knowledgeEvidence = extractKnowledgeEvidence(event, options, citationMap);
+    const citationMap = extractCitationMap(references, options);
+    const knowledgeEvidence = extractKnowledgeEvidence(options, media, references, citationMap);
     return sources.length > 0 || searchSummary || Object.keys(citationMap).length || knowledge.hasData(knowledgeEvidence)
       ? { type: 'sources', sources, searchSummary, sourceKind, sourceKinds, ...(Object.keys(citationMap).length ? { citationMap } : {}),
         ...(knowledge.hasData(knowledgeEvidence) ? { knowledgeEvidence } : {}) }
@@ -295,28 +298,21 @@ function normalizeIMAWebAgentEvent(event, seenSources = new Set(), options = {})
   return { type: 'done' };
 }
 
-function sourceKindFromEvent(event, item) {
-  if (item?.sourceType !== undefined && item?.sourceType !== null) {
-    const sourceType = Number(item.sourceType);
-    if (sourceType === 0) return 'web';
-    if (sourceType === 1 || sourceType === 2) return 'knowledge';
-    throw new IMAUpstreamProtocolError('upstream_source_kind_unknown');
-  }
-  const compact = String(canonicalEventName(event) || '')
-    .replace(/[_\s-]/gu, '')
-    .toLowerCase();
-  if (compact === 'contextreferences') return 'unknown';
-  if (compact === 'searchmedias' || compact === 'structuredblock') {
-    return 'knowledge';
-  }
-  throw new IMAUpstreamProtocolError('upstream_source_kind_unknown');
+function normalizeIMASourceType(value) {
+  if (value === 0 || value === '0') return 0;
+  if (value === 1 || value === '1') return 1;
+  if (value === 2 || value === '2') return 2;
+  return undefined;
 }
 
-function collapseSourceKinds(sourceKinds, event) {
+function isContextReferencesEvent(event) {
+  return canonicalEventName(event).replace(/[_\s-]/gu, '').toLowerCase() === 'contextreferences';
+}
+
+function collapseSourceKinds(sourceKinds) {
   const kinds = new Set(sourceKinds);
   if (kinds.size === 1) return sourceKinds[0];
-  if (kinds.size > 1) return 'mixed';
-  return sourceKindFromEvent(event, null);
+  return kinds.size > 1 ? 'mixed' : 'unknown';
 }
 
 function describeIMAWebAgentEvent(event, options = {}) {
@@ -603,10 +599,12 @@ function isProvedExpandedFileItem(item, context = 'file_list') {
       || (item.timestamp !== undefined && (!Number.isSafeInteger(item.timestamp) || item.timestamp < 0))) return false;
   if (webShape) return item.type === 2;
   const kb = item.knowledgeBaseInfo;
+  // An invalid provenance value does not invalidate an otherwise bounded card.
+  const sourceType = normalizeIMASourceType(item.sourceType);
   // Observed homepage fileContent carries a resolved media card with only a
   // permission wrapper. Admit its bounded operational shape, not web/knowledge
   // provenance or a citation association. Those require independent evidence.
-  if (knowledgeShape && item.type === 2 && item.sourceType === 2
+  if (knowledgeShape && item.type === 2 && (sourceType === 2 || sourceType === undefined)
       && boundedControlString(item.id, 2048) && kb && typeof kb === 'object' && !Array.isArray(kb)
       && exactKeys(kb, ['permissionType']) && Number.isSafeInteger(kb.permissionType)) return true;
   // The recorded scoped deep fileContent keeps the explicit library ID while
@@ -614,7 +612,7 @@ function isProvedExpandedFileItem(item, context = 'file_list') {
   // card. The subsequent same-session deep capture also returned type 11 in
   // this exact wrapper; both are opaque metadata, not original-read or format
   // contracts. Keep the media enum separate from sourceType provenance.
-  if (context === 'file_content' && knowledgeShape && [7, 11].includes(item.type) && item.sourceType === 1
+  if (context === 'file_content' && knowledgeShape && [7, 11].includes(item.type) && (sourceType === 1 || sourceType === undefined)
       && boundedControlString(item.id, 2048) && kb && typeof kb === 'object' && !Array.isArray(kb)
       && exactKeys(kb, ['id', 'permissionType']) && boundedControlString(kb.id, 2048)
       && Number.isSafeInteger(kb.permissionType)) return true;
@@ -627,7 +625,7 @@ function isProvedExpandedFileItem(item, context = 'file_list') {
   // exact full-library list wrapper. This grants no original-read capability
   // or citation association and does not admit type 3 in fileContent.
   const fullCardTypes = context === 'file_list' ? [1, 2, 3, 6, 7, 11] : [1, 2, 6];
-  return fullCardTypes.includes(item.type) && item.sourceType === 1
+  return fullCardTypes.includes(item.type) && (sourceType === 1 || sourceType === undefined)
     && boundedControlString(item.id, 2_048)
     && kb && typeof kb === 'object' && !Array.isArray(kb)
     && exactKeys(kb, ['id', 'name', 'introduction', 'description', 'creatorName', 'permissionType'])
@@ -645,7 +643,6 @@ function isProvedStructuredFileItem(item, context = 'file_list') {
     return boundedControlString(item.id, 2_048)
       && boundedOptionalString(item.logo, 8_192)
       && boundedControlString(item.title, MAX_SOURCE_TITLE_LENGTH)
-      && [0, 1, 2].includes(item.sourceType)
       && Number.isInteger(item.type);
   }
   if (exactKeys(item, ['jumpUrl', 'logo', 'title', 'type'])) {
@@ -730,9 +727,6 @@ function structuredReferenceItemCategory(item) {
   }
   if (item.type !== undefined && !Number.isInteger(item.type)) return 'discardable';
   if (item.reference_content_type !== undefined && item.reference_content_type !== 2) return 'discardable';
-  if (item.sourceType !== undefined && ![0, 1, 2].includes(item.sourceType)) {
-    return 'discardable';
-  }
   if (item.official !== undefined && typeof item.official !== 'boolean') return 'discardable';
   return 'valid';
 }
@@ -920,17 +914,40 @@ function pickMessageChunk(data) {
   return '';
 }
 
-function extractCitationMap(event, options) {
-  const result = {};
+function extractReferenceEntries(event, options) {
   const data = event.data;
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return result;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
+  const entries = [];
   const add = (namespace, key, item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return;
-    const isContext = namespace === 'context';
-    // Context keys alone do not prove provenance. When a scoped classifier is
-    // supplied, use its admitted evidence just as the source-list path does.
-    const type = isContext && item.sourceType === undefined && typeof options.sourceClassifier !== 'function'
-      ? 'unknown' : classifySourceKind(options.sourceClassifier, event, item);
+    entries.push({ namespace, key, item, type: classifySourceKind(options.sourceClassifier, event, item, namespace) });
+  };
+  if (isContextReferencesEvent(event)) {
+    // A populated array envelope wins. Without one, keys come from the dictionary.
+    const arrays = [data.references, data.items].flatMap(value => Array.isArray(value) ? value : []);
+    if (arrays.length) {
+      for (const item of arrays) {
+        const key = item?.referenceKey ?? item?.reference_key ?? item?.id;
+        add('context', typeof key === 'string' || Number.isSafeInteger(key) ? key : undefined, item);
+      }
+    } else {
+      for (const [key, items] of Object.entries(data).slice(0, 100)) {
+        if (Array.isArray(items)) for (const item of items.slice(0, 10)) add('context', key, item);
+      }
+    }
+  } else if (isProvedStructuredReferenceIndexesBlock(data)) {
+    for (const [key, item] of Object.entries(data.Data.reference_indexes.indexes)) {
+      if (structuredReferenceItemCategory(item) === 'valid') add('index', key, item);
+      else observeNormalizationDiagnostic(options.onNormalizationDiagnostic, 'source_item_discarded');
+    }
+  }
+  return entries;
+}
+
+function extractCitationMap(references, options) {
+  const result = {};
+  for (const { namespace, key, item, type } of references) {
+    if (key === undefined) continue; // An array position never identifies a citation.
     if (typeof options.onCitationDiagnostic === 'function') {
       try { options.onCitationDiagnostic(Object.freeze({
         phase: 'normalization', category: type === 'unknown'
@@ -946,35 +963,14 @@ function extractCitationMap(event, options) {
       snippet: normalizeSourceText(item.content || item.snippet || item.context, 5000) }] } : {}) };
     const merged = chat.mergeCitations(result, { [`${namespace}:${key}`]: entry });
     Object.assign(result, merged);
-  };
-  if (isProvedStructuredReferenceIndexesBlock(data)) {
-    for (const [key, item] of Object.entries(data.Data.reference_indexes.indexes)) {
-      if (structuredReferenceItemCategory(item) === 'valid') add('index', key, item);
-    }
-  } else if (String(canonicalEventName(event)).replace(/[_\s-]/gu, '').toLowerCase() === 'contextreferences') {
-    // CONTEXT_REFERENCES is a dictionary keyed by the id in @context-ref.
-    // Older array envelopes require an explicit referenceKey/id, never their position.
-    const arrays = ['references', 'items'].flatMap(key => Array.isArray(data[key]) ? data[key] : []);
-    if (arrays.length) {
-      for (const item of arrays) {
-        const key = item?.referenceKey ?? item?.reference_key ?? item?.id;
-        if (typeof key === 'string' || Number.isSafeInteger(key)) add('context', key, item);
-      }
-    } else {
-      for (const [key, values] of Object.entries(data).slice(0, 100)) {
-        if (!Array.isArray(values)) continue;
-        for (const item of values.slice(0, 10)) add('context', key, item);
-      }
-    }
   }
   return result;
 }
 
-function extractKnowledgeEvidence(event, options, citationMap) {
+function extractKnowledgeEvidence(options, media, references, citationMap) {
   const scope = options.knowledgeScopeRef || '';
   const result = knowledge.empty(scope);
   if (!/^[a-f0-9]{64}$/u.test(scope)) return result;
-  const data = event.data;
   const addMaterial = (item, allowId = false) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return '';
     const materialId = item.media_id ?? item.mediaId ?? (allowId ? item.id : undefined);
@@ -990,123 +986,132 @@ function extractKnowledgeEvidence(event, options, citationMap) {
       ...(allowId && Number.isSafeInteger(item.type) ? { mediaType: item.type } : {}) };
     return ref;
   };
-  const addReference = (namespace, key, item) => {
+  for (const { namespace, key, item, type: itemType } of references) {
+    if (key === undefined) continue;
     const citationKey = namespace + ':' + key;
     const type = citationMap[citationKey]?.type || 'unknown';
-    const ref = type === 'web' ? '' : addMaterial(item);
+    const ref = type === 'knowledge' && itemType === 'knowledge' ? addMaterial(item) : '';
     const old = result.citations[citationKey];
     result.citations[citationKey] = { type, sourceRefs: [...new Set([...(old?.sourceRefs || []), ...(ref ? [ref] : [])])], displayNumbers: [],
       ...(item?.positions !== undefined ? { upstreamPositions: item.positions } : {}) };
-  };
-  if (isProvedStructuredReferenceIndexesBlock(data)) {
-    for (const [key, item] of Object.entries(data.Data.reference_indexes.indexes))
-      if (structuredReferenceItemCategory(item) === 'valid') addReference('index', key, item);
-  } else if (String(canonicalEventName(event)).replace(/[_\s-]/gu, '').toLowerCase() === 'contextreferences') {
-    const arrays = ['references', 'items'].flatMap(key => Array.isArray(data[key]) ? data[key] : []);
-    if (arrays.length) {
-      for (const item of arrays) {
-        const key = item?.referenceKey ?? item?.reference_key ?? item?.id;
-        // An array item's id may identify the reference, never assume it is a media ID.
-        if (typeof key === 'string' || Number.isSafeInteger(key)) addReference('context', key, item);
-      }
-    } else {
-      for (const [key, items] of Object.entries(data).slice(0, 100))
-        if (Array.isArray(items)) for (const item of items.slice(0, 10)) addReference('context', key, item);
-    }
   }
-  const materials = []
-    .concat(Array.isArray(data?.medias) ? data.medias : [])
-    .concat(Array.isArray(data?.Medias) ? data.Medias : [])
-    .concat(isProvedStructuredFileListBlock(data) ? (data.Data.file_list.files || []) : [])
-    .concat(isProvedStructuredFileContentBlock(data) ? [data.Data.file_content.media] : []);
-  for (const item of materials.slice(0, 100)) if (item?.sourceType === 1 || item?.sourceType === 2) addMaterial(item, true);
+  for (const { item, type } of media.filter(entry => entry.material).slice(0, 100)) {
+    if (type === 'knowledge' && normalizeIMASourceType(item.sourceType) !== undefined) addMaterial(item, true);
+  }
   return knowledge.normalize(result);
 }
 
-function extractSourceRecords(event, seenSources, options = {}) {
-  const data = event?.data;
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return [];
-  const keyedContext = String(canonicalEventName(event)).replace(/[_\s-]/gu, '').toLowerCase() === 'contextreferences'
-    && !Array.isArray(data.references) && !Array.isArray(data.items)
-    ? Object.entries(data).slice(0, 100).flatMap(([referenceKey, entries]) => Array.isArray(entries)
-      ? entries.slice(0, 10).map(item => ({ referenceKey, item, contextReference: true })) : []) : [];
-  const items = []
-    .concat(Array.isArray(data.medias) ? data.medias : [])
-    .concat(Array.isArray(data.Medias) ? data.Medias : [])
-    .concat(Array.isArray(data.references) ? data.references : [])
-    .concat(Array.isArray(data.items) ? data.items : [])
-    .concat(isProvedStructuredFileListBlock(data) ? (data.Data.file_list.files || []) : [])
-    .concat(isProvedStructuredFileContentBlock(data) ? [data.Data.file_content.media] : [])
-    .concat(isProvedStructuredReferenceIndexesBlock(data)
-      ? Object.entries(data.Data.reference_indexes.indexes)
-        .map(([referenceKey, item]) => ({ referenceKey, item }))
-      : [])
-    .concat(keyedContext);
-  const records = [];
-  for (const candidate of items) {
-    if (seenSources.size >= MAX_NORMALIZED_SOURCES) break;
-    const referenceCandidate = candidate
-      && typeof candidate === 'object'
-      && !Array.isArray(candidate)
-      && Object.prototype.hasOwnProperty.call(candidate, 'referenceKey')
-      && Object.prototype.hasOwnProperty.call(candidate, 'item');
-    const item = referenceCandidate ? candidate.item : candidate;
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    if (referenceCandidate && !candidate.contextReference && structuredReferenceItemCategory(item) !== 'valid') {
-      observeNormalizationDiagnostic(options.onNormalizationDiagnostic, 'source_item_discarded');
-      continue;
+function extractMediaEntries(event, options = {}) {
+  const data = event.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data) || isContextReferencesEvent(event)) return [];
+  const entries = (items, material) => items
+    .filter(item => item && typeof item === 'object' && !Array.isArray(item))
+    .map(item => ({ item, material, type: classifySourceKind(options.sourceClassifier, event, item) }));
+  const arrays = (...values) => values.flatMap(value => Array.isArray(value) ? value : []);
+  const cards = [
+    ...(isProvedStructuredFileListBlock(data) ? data.Data.file_list.files || [] : []),
+    ...(isProvedStructuredFileContentBlock(data) ? [data.Data.file_content.media] : []),
+  ];
+  return [...entries(arrays(data.medias, data.Medias), true),
+    ...entries(arrays(data.references, data.items), false), ...entries(cards, true)];
+}
+
+function sourceIdentityKeys(item, sourceKind, title, snippet) {
+  const keys = [];
+  for (const id of [item.id, item.media_id, item.mediaId]) {
+    if ((typeof id === 'string' && id.trim()) || Number.isSafeInteger(id)) {
+      keys.push(JSON.stringify(['id', String(id).trim()]));
     }
-    // Exact expanded web cards may supply operational source metadata when
-    // the scoped contract proves their kind. They still create no citation
-    // keys and cannot establish verified web evidence without keyed relations.
-    let provedKind;
-    if (isProvedExpandedFileItem(item) && item.sourceType === undefined) {
-      if (typeof options.sourceClassifier !== 'function') continue;
-      provedKind = classifySourceKind(options.sourceClassifier, event, item);
-      if (provedKind !== 'web') continue;
+  }
+  for (const value of [item.url, item.href, item.jumpUrl, item.jump_url]) {
+    if (typeof value === 'string' && value.trim()) {
+      keys.push(JSON.stringify(['url', chat.webUrl(value) || value.trim()]));
     }
-    const rawTitle = String(item.title || item.name || '未命名资料').trim();
-    const rawSnippet = String(
+  }
+  const identified = keys.length > 0;
+  if (!identified) keys.push(JSON.stringify(['content', sourceKind, title, snippet, item.content ?? '']));
+  return { keys, identified };
+}
+
+// A name joins a reference without ID/URL to an identified source only when it
+// is the sole same-kind candidate. Later cards in this event also create ambiguity.
+function findSoleNamedSource(entry, later, { aliases, counted }) {
+  if (!entry.title) return undefined;
+  const sameName = [...counted].filter(([, source]) =>
+    source.sourceKind === entry.sourceKind && source.titles.has(entry.title));
+  if (sameName.length !== 1) return undefined;
+  const [key, source] = sameName[0];
+  if (source.identified === entry.identified || (!source.reference && !entry.reference)) return undefined;
+  const ambiguous = later.some(other => other.identified
+    && other.sourceKind === entry.sourceKind && other.title === entry.title
+    && !other.keys.some(identity => entry.keys.includes(identity) || aliases.get(identity) === key));
+  return ambiguous ? undefined : key;
+}
+
+function extractSourceRecords(entries, seenSources, options) {
+  const state = sourceStateBySet.get(seenSources) || { aliases: new Map(), counted: new Map() };
+  sourceStateBySet.set(seenSources, state);
+  const { aliases, counted } = state;
+  const candidates = entries.map(({ item, type: sourceKind, namespace }) => {
+    const title = String(item.title || item.name || '').trim();
+    const snippet = String(
       item.publisher || item.knowledgeBaseInfo?.name || item.content
         || item.kb_name || item.kbName || '',
     ).trim();
+    return { sourceKind, title, snippet, reference: namespace !== undefined,
+      ...sourceIdentityKeys(item, sourceKind, title, snippet) };
+  });
+  const records = [];
+  for (const [index, candidate] of candidates.entries()) {
+    const { sourceKind, title: rawTitle, snippet: rawSnippet, keys, identified, reference } = candidate;
+    if (sourceKind === 'unknown') {
+      observeNormalizationDiagnostic(options.onNormalizationDiagnostic, 'source_kind_unknown');
+      continue;
+    }
+    if (seenSources.size >= MAX_NORMALIZED_SOURCES) continue;
+    // Track both IDs and URLs so either event representation can arrive first.
+    const previous = keys.map(identity => aliases.get(identity)).find(identity => seenSources.has(identity))
+      ?? findSoleNamedSource(candidate, candidates.slice(index + 1), state);
+    const sourceKey = previous ?? keys[0];
+    for (const identity of keys) aliases.set(identity, sourceKey);
+    const known = counted.get(sourceKey);
+    if (known) {
+      // Keep the learned identity so a different ID with this name stays separate.
+      known.identified ||= identified;
+      known.reference ||= reference;
+      if (rawTitle && known.sourceKind === sourceKind) known.titles.add(rawTitle);
+    }
+    if (seenSources.has(sourceKey)) continue;
     if (Array.from(rawSnippet).length > MAX_SOURCE_SNIPPET_LENGTH) {
       observeNormalizationDiagnostic(
         options.onNormalizationDiagnostic,
         'source_snippet_truncated',
       );
     }
-    const title = normalizeSourceText(rawTitle, MAX_SOURCE_TITLE_LENGTH, '未命名资料');
-    const snippet = normalizeSourceText(rawSnippet, MAX_SOURCE_SNIPPET_LENGTH);
-    const sourceKey = String(
-      item.id
-        || item.media_id
-        || item.mediaId
-        || item.url
-        || item.href
-        || item.jumpUrl
-        || item.jump_url
-        || (referenceCandidate ? `reference:${candidate.referenceKey}` : '')
-        || (title || snippet ? `content:${title}\u0000${snippet}` : ''),
-    ).trim();
-    if (!sourceKey || seenSources.has(sourceKey)) continue;
     seenSources.add(sourceKey);
+    counted.set(sourceKey, { sourceKind, titles: new Set(rawTitle ? [rawTitle] : []), identified, reference });
     records.push({
       source: {
         index: seenSources.size,
-        title,
-        snippet,
+        title: normalizeSourceText(rawTitle, MAX_SOURCE_TITLE_LENGTH, '未命名资料'),
+        snippet: normalizeSourceText(rawSnippet, MAX_SOURCE_SNIPPET_LENGTH),
       },
-      sourceKind: provedKind ?? classifySourceKind(options.sourceClassifier, event, item),
+      sourceKind,
     });
   }
   return records;
 }
 
-function classifySourceKind(classifier, event, item) {
-  if (isProvedStructuredReferenceIndexesBlock(event?.data) && item?.sourceType === undefined
-      && [1, 2].includes(item?.type)) item = { ...item, sourceType: item.type === 1 ? 0 : 2 };
-  if (typeof classifier !== 'function') return sourceKindFromEvent(event, item);
+function classifySourceKind(classifier, event, item, namespace) {
+  if (namespace === 'index' && item.sourceType === undefined && [1, 2].includes(item.type)) {
+    item = { ...item, sourceType: item.type === 1 ? 0 : 2 };
+  }
+  const sourceType = normalizeIMASourceType(item.sourceType);
+  if (item.sourceType !== undefined && sourceType === undefined) return 'unknown';
+  if (typeof classifier !== 'function') {
+    if (sourceType === 0) return 'web';
+    return sourceType === 1 || sourceType === 2 ? 'knowledge' : 'unknown';
+  }
   let result;
   try {
     result = classifier(item, event);
@@ -1133,7 +1138,8 @@ function normalizeSourceText(value, maxLength, fallback = '') {
 }
 
 function extractSources(data, seenSources) {
-  return extractSourceRecords({ eventName: 'SEARCH_MEDIAS', data }, seenSources)
+  const entries = extractMediaEntries({ eventName: 'SEARCH_MEDIAS', data });
+  return extractSourceRecords(entries, seenSources, {})
     .map((record) => record.source);
 }
 
@@ -1259,6 +1265,7 @@ module.exports = {
   extractSources,
   mapIMAWebAgentEvent: normalizeIMAWebAgentEvent,
   normalizeIMAWebAgentEvent,
+  normalizeIMASourceType,
   parseIMAWebAgentEvent,
   parseIMAWebAgentStream,
   pickMessageChunk,

@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
-import { prepareOwnedLoginPage, LOGIN_PAGE_STATE, LOGIN_QR_STATE } from '../../packages/ima-runtime/src/login-page.mjs';
+import { prepareOwnedLoginPage, LOGIN_PAGE_STATE, LOGIN_QR_STATE } from '../../packages/ima-login/src/login-page.mjs';
 
 const main={targetId:'synthetic-main',type:'page',url:'about:blank'};
 const qr={targetId:'synthetic-qr',type:'iframe',url:'https://open.weixin.qq.com/connect/qrconnect?state=SYNTHETIC_SECRET'};

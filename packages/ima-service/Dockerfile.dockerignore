@@ -1,0 +1,19 @@
+# Used instead of a root .dockerignore when building with this Dockerfile (BuildKit).
+# Only the reviewed inputs enter the build context; everything else stays out.
+**
+!packages/ima-core
+!packages/ima-login
+!packages/ima-service/package.json
+!packages/ima-service/package-lock.json
+!packages/ima-service/provider-a-server.js
+!packages/ima-service/module.json
+!packages/ima-service/bin
+!packages/ima-service/public
+!packages/ima-service/src
+!packages/ima-service/scripts
+!packages/ima-service/eval/questions.jsonl
+**/.env
+**/.env.*
+**/.DS_Store
+**/node_modules
+**/runtime

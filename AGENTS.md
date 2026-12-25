@@ -1,23 +1,40 @@
 # IMApy development
 
-Use Node 22. The personal SDK is independent of Provider A. Keep protocol code in
-ima-core, personal state in ima-runtime and shared CLI/MCP workflows in ima-agent.
-Provider adapters are experimental trusted-host interfaces, not deployment tools.
+Use Node 22. IMApy is one product with two editions in this repository.
+The personal edition is ima-core, ima-login, ima-runtime and ima-agent; it must install and run
+without any service component. The service edition is packages/ima-service, brought in
+step by step from the former ima-qa-web-agent project; see docs/plans/one-product.md
+in the repository. ima-provider-adapter is an experimental trusted-host interface,
+not a deployment tool.
 
-Only the eight core capability groups in README/ACCEPTANCE are in the alpha's
+Dependency direction is enforced by tests/unit/package-boundaries.test.mjs. ima-core
+depends on nothing. Personal and service code never import each other. The service may
+use only ima-core and ima-login. The root package keeps zero runtime
+dependencies and no workspaces. A new package needs a rule there and an explicit entry
+in release/source-policy.json; the service is withheld from the personal export.
+
+Only the eight core capability groups in README/ACCEPTANCE are in the personal alpha's
 supported scope, limited to their recorded evidence. Do not promote roadmap,
 experimental interfaces or partial material mapping into supported features.
 Agent/Skill real use, cross-day maintenance and production migration have separate
 acceptance gates; future features are subject to web feasibility and validation.
 
+docs/ACCEPTANCE.md records every capability as really tested, only simulated or not
+tested, with evidence. Move an entry up only with new evidence for that exact scope.
+Records from the two former projects do not count as acceptance of the merged product.
+
 Run `npm ci --ignore-scripts`, then build, pack and the complete offline test suite.
+A change to the service also needs its own install, tests and production audit there.
 Tests must block real upstream access and use private temporary synthetic profiles.
 Import, local status and MCP startup must not log in, refresh, ask or open a browser.
+Starting the service on real state checks and may refresh accounts: never do it in tests.
 
 Real login, refresh, queries, original reads, host registration and deployment need
 the human's explicit scope. Never import another profile or production pool as a
 fallback. Preserve original request keys and uncertain-dispatch fences; no blind retry.
 Do not alter installed Agent configs or existing services during normal tests.
+Moving service code must not change its interfaces, environment variable names or
+stored data formats unless that change is the stated purpose.
 
 Keep MIT attribution, original-source hashes and separate implementation, synthetic,
 historical real, endurance and release evidence. Tool discovery is not QA acceptance.

@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "name": "imapy-service",
+  "title": "IMApy 服务版",
+  "version": "0.9.0-alpha.1",
+  "license": "MIT",
+  "runtime": { "node": ">=22", "platforms": ["darwin", "linux"], "process": "foreground", "instancesPerDataSet": 1 },
+  "placeholders": {
+    "stateDir": "数据目录，绝对路径，放在程序目录之外；恢复时是还不存在的临时目录",
+    "port": "服务监听的端口；安装时写进配置，启动时环境变量 PORT 必须与它一致",
+    "config": "配置文件，绝对路径；安装后是 {stateDir}/service.env",
+    "targetDir": "恢复用：临时目录改名后的最终数据目录，绝对路径，此时还不存在",
+    "backupDir": "绝对路径；备份时是还不存在的新目录，恢复时是已有的备份",
+    "otherVersion": "升级前或退回后的程序版本号"
+  },
+  "output": { "format": "json-line", "stream": "stdout", "successExitCode": 0, "failureField": "error" },
+  "entry": ["node", "bin/imapy-service.js"],
+  "actions": {
+    "install": { "args": ["init", "--state-dir", "{stateDir}", "--port", "{port}"], "programSetup": ["npm", "ci", "--omit=dev"] },
+    "start": { "args": ["start", "--config", "{config}"], "longRunning": true, "timeoutSeconds": 180, "readyWhen": { "state": "started" } },
+    "stop": { "args": ["stop", "--config", "{config}"], "retryable": true, "errors": ["drain_timeout", "storage_unavailable", "service_unreachable"] },
+    "status": { "args": ["status", "--config", "{config}"] },
+    "backup": { "args": ["backup", "--config", "{config}", "--out", "{backupDir}"], "requires": "stopped" },
+    "restore": { "args": ["restore", "--from", "{backupDir}", "--state-dir", "{stateDir}", "--target-dir", "{targetDir}", "--port", "{port}"] },
+    "upgrade": {
+      "check": ["upgrade", "--check", "--from", "{otherVersion}", "--config", "{config}"],
+      "steps": ["check", "stop", "backup", { "host": "replace-program-directory" }, "start", { "host": "wait-ready" }]
+    },
+    "rollback": {
+      "check": ["rollback", "--check", "--to", "{otherVersion}", "--config", "{config}"],
+      "steps": ["check", "stop", "backup", { "host": "restore-previous-program-directory" }, "start", { "host": "wait-ready" }],
+      "data": "current"
+    }
+  },
+  "maintenance": {
+    "adopt": ["adopt", "--config", "{config}", "--check"],
+    "drain": ["drain", "--config", "{config}"],
+    "resume": ["drain", "--config", "{config}", "--resume"],
+    "restore": ["restore", "--from", "{backupDir}", "--state-dir", "{stateDir}"],
+    "version": ["version"]
+  },
+  "health": {
+    "portSetting": "PORT",
+    "live": { "method": "GET", "path": "/healthz", "status": 200, "meaning": "进程活着，不代表能回答" },
+    "ready": { "method": "GET", "path": "/readyz", "status": 200, "notReadyStatus": 503, "reasons": ["draining", "storage_unavailable", "setup_required", "no_ready_account"], "unknownValue": "unknown" }
+  },
+  "listen": {
+    "setting": "IMA_QA_LISTEN_ADDRESS", "installed": "127.0.0.1", "whenUnset": "all-interfaces",
+    "covers": ["/", "/admin.html", "/api/", "/internal/", "/healthz", "/readyz"],
+    "control": { "address": "127.0.0.1", "port": "random" }
+  },
+  "credentials": {
+    "internalToken": { "setting": "LOCAL_MODULE_TOKEN", "from": "environment", "required": false, "secret": true, "scheme": "bearer", "paths": ["/internal/"] }
+  },
+  "setup": {
+    "version": 1, "optional": true, "credential": "internalToken", "basePath": "/internal/setup", "requires": "listen.setting=127.0.0.1",
+    "routes": ["GET /state", "PUT /knowledge", "POST /login", "GET /login/:attemptId", "GET /login/:attemptId/qr", "DELETE /login/:attemptId", "POST /test-question", "GET /test-question/:requestId"],
+    "stateFields": ["knowledge", "login", "scopeRef", "restartRequired", "knowledgeChangeable", "reason"],
+    "knowledgeRefusals": ["knowledge_id_invalid", "knowledge_already_set", "login_busy", "knowledge_in_use", "storage_unavailable", "config_unreadable", "config_not_writable", "disk_full"],
+    "stateReasons": ["setup_required", "restart_required", "login_required", "login_expired", "login_unknown", "qualification_required", "no_ready_account", "draining", "storage_unavailable", "config_unreadable"],
+    "loginStates": ["starting", "waiting_scan", "waiting_confirm", "checking", "done", "expired", "cancelled", "failed"],
+    "loginReasons": ["account_conflict", "browser_closed", "browser_not_found", "browser_start_failed", "cancelled", "device_info_failed", "device_info_not_saved", "ima_unreachable", "knowledge_access_denied", "knowledge_check_failed", "login_already_saved", "login_failed", "qr_expired", "qr_unavailable", "quick_login_blocked", "restart_required", "service_restarted", "service_stopping", "storage_unavailable"],
+    "questionStates": ["running", "passed", "failed", "unknown"],
+    "questionReasons": ["already_ready", "answer_unconfirmed", "cancelled", "connection_lost", "knowledge_access_denied", "login_expired", "quota_exceeded", "restart_required", "result_unconfirmed", "service_restarted", "storage_unavailable", "timeout", "upstream_error", "verification_busy"],
+    "questionRefusals": ["setup_required", "restart_required", "login_required", "login_expired", "login_unknown", "no_ready_account", "verification_busy", "account_busy", "account_cooling", "service_draining", "storage_unavailable", "config_unreadable"],
+    "asksQuestions": ["POST /test-question"]
+  },
+  "data": {
+    "formatVersion": 1,
+    "taskRecordFormat": "jsonl_v2",
+    "compatibleVersions": [
+      { "version": "0.9.0-alpha.1", "weReadTheirs": true, "readsOurs": true, "evidence": "same-version" },
+      { "version": "0.8.2", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" }
+    ],
+    "locations": [
+      { "role": "accountStore", "setting": "IMA_WEB_AGENT_ACCOUNT_STORE_PATH", "required": true, "secret": true },
+      { "role": "accountKey", "setting": "IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH", "required": true, "secret": true },
+      { "role": "refreshMarker", "besides": "accountStore", "suffix": ".pending-refresh.json", "secret": true },
+      { "role": "setupMarker", "besides": "accountStore", "suffix": ".setup-required" },
+      { "role": "conversations", "setting": "IMA_QA_CONVERSATION_STORE_PATH", "required": true, "secret": true },
+      { "role": "tasks", "besides": "conversations", "suffix": ".tasks", "directory": true, "secret": true },
+      { "role": "requestReceipts", "besides": "conversations", "suffix": ".internal-idempotency.json" },
+      { "role": "modelPolicy", "setting": "IMA_IMAPY_MODEL_POLICY_PATH", "besides": "conversations", "suffix": ".model-policy.json" },
+      { "role": "deviceContext", "setting": "IMA_IMAPY_DEVICE_CONTEXT_PATH", "secret": true },
+      { "role": "exerciseReports", "setting": "IMA_QA_EXERCISE_REPORT_STORE_PATH", "required": true }
+    ],
+    "backupWith": "backup"
+  },
+  "host": {
+    "contract": "local-module/1",
+    "compatibleContracts": ["local-module/1"],
+    "verifiedHostVersions": [],
+    "note": "还没有和任何主程序做过联调；主程序支持本约定即可配合，联调后再登记版本号"
+  }
+}

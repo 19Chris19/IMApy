@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 330" role="img" aria-labelledby="t d">
+<title id="t">断线了，也不重复提问</title>
+<desc id="d">先记下请求键，再发出问题。断线后用同一个请求键读回原来的任务，问题只发出一次。</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+.a{animation-duration:9s;animation-iteration-count:infinite;animation-timing-function:ease-in-out}
+.p1,.p2{transform-box:fill-box;transform-origin:left center}
+.p1{animation-name:p1}.p2{animation-name:p2}.s1{animation-name:s1}.s2{animation-name:s2}.s3{animation-name:s3}.s4{animation-name:s4}.cut{animation-name:cut}.once{animation-name:once}
+@keyframes p1{0%,6%{transform:scaleX(0)}36%,100%{transform:scaleX(1)}}
+@keyframes p2{0%,56%{transform:scaleX(0)}78%,100%{transform:scaleX(1)}}
+@keyframes s1{0%,2%{opacity:.25}7%,96%{opacity:1}100%{opacity:.25}}
+@keyframes s2{0%,18%{opacity:.25}23%,96%{opacity:1}100%{opacity:.25}}
+@keyframes s3{0%,36%{opacity:.25}41%,96%{opacity:1}100%{opacity:.25}}
+@keyframes s4{0%,76%{opacity:.25}81%,96%{opacity:1}100%{opacity:.25}}
+@keyframes cut{0%,38%{transform:none}40%{transform:translateX(-7px)}42%{transform:translateX(7px)}44%{transform:translateX(-4px)}46%,100%{transform:none}}
+@keyframes once{0%,80%{opacity:0}85%,96%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.a{animation:none}}
+</style>
+<rect x="1" y="1" width="1198" height="328" rx="24" fill="#f6faf8" stroke="#dbe7e3"/>
+<text x="56" y="62" font-size="26" font-weight="700" fill="#142d2a">断线了，也不重复提问</text>
+<g class="a once"><rect x="966" y="34" width="178" height="42" rx="21" fill="#087b62"/><text x="1055" y="61" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">只问了 1 次</text></g>
+<rect x="170" y="157" width="572" height="6" rx="3" fill="#d9e5e1"/><rect x="742" y="157" width="288" height="6" rx="3" fill="#d9e5e1"/>
+<rect class="a p1" x="170" y="157" width="572" height="6" rx="3" fill="#0aa37f"/>
+<rect class="a p2" x="742" y="157" width="288" height="6" rx="3" fill="#286ce2"/>
+<g class="a s1"><circle cx="170" cy="160" r="34" fill="#087b62"/><path d="M156 150h28M156 160h28M156 170h17" stroke="#fff" stroke-width="4" stroke-linecap="round"/><text x="170" y="234" text-anchor="middle" font-size="20" font-weight="700" fill="#142d2a">先记下</text><text x="170" y="264" text-anchor="middle" font-size="16" fill="#61736d">请求键存盘</text></g>
+<g class="a s2"><circle cx="456" cy="160" r="34" fill="#087b62"/><path d="M442 160h26m-10-11 11 11-11 11" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><text x="456" y="234" text-anchor="middle" font-size="20" font-weight="700" fill="#142d2a">再发出</text><text x="456" y="264" text-anchor="middle" font-size="16" fill="#61736d">问题送到 IMA</text></g>
+<g class="a s3"><g class="a cut"><circle cx="742" cy="160" r="34" fill="#d8573f"/><path d="M731 149l22 22m0-22-22 22" stroke="#fff" stroke-width="4" stroke-linecap="round"/></g><text x="742" y="234" text-anchor="middle" font-size="20" font-weight="700" fill="#142d2a">断线</text><text x="742" y="264" text-anchor="middle" font-size="16" fill="#61736d">不换键，不重问</text></g>
+<g class="a s4"><circle cx="1030" cy="160" r="34" fill="#286ce2"/><path d="M1015 161l10 10 20-22" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/><text x="1030" y="234" text-anchor="middle" font-size="20" font-weight="700" fill="#142d2a">接回原任务</text><text x="1030" y="264" text-anchor="middle" font-size="16" fill="#61736d">结果不明就停下，等人决定</text></g>
+<text x="56" y="306" font-size="14" fill="#8a9a95">示意动画，不是真实运行录像</text>
+</svg>

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" role="img" aria-labelledby="t d">
+<title id="t">IMApy</title>
+<desc id="d">把 IMA 接进你的工作流。示意动画：提问、流式回答、引用逐条对应。</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.a{animation-duration:10s;animation-iteration-count:infinite;animation-timing-function:ease-out}
+.line{transform-box:fill-box;transform-origin:left center;animation-name:grow}
+.q{animation-name:q}.l1{animation-name:l1}.l2{animation-name:l2}.l3{animation-name:l3}
+.c1{animation-name:c1}.c2{animation-name:c2}.done{animation-name:done}
+.dot{animation:blink 1.2s ease-in-out infinite}
+.drift{animation:drift 14s ease-in-out infinite alternate}
+@keyframes q{0%{opacity:0;transform:translateY(14px)}5%,94%{opacity:1;transform:none}100%{opacity:0}}
+@keyframes l1{0%,12%{transform:scaleX(0);opacity:1}26%,94%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}
+@keyframes l2{0%,26%{transform:scaleX(0);opacity:1}40%,94%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}
+@keyframes l3{0%,40%{transform:scaleX(0);opacity:1}51%,94%{transform:scaleX(1);opacity:1}100%{transform:scaleX(1);opacity:0}}
+@keyframes c1{0%,53%{opacity:0;transform:translateY(10px)}58%,94%{opacity:1;transform:none}100%{opacity:0}}
+@keyframes c2{0%,59%{opacity:0;transform:translateY(10px)}64%,94%{opacity:1;transform:none}100%{opacity:0}}
+@keyframes done{0%,68%{opacity:0}73%,94%{opacity:1}100%{opacity:0}}
+@keyframes blink{50%{opacity:.25}}
+@keyframes drift{to{transform:translate(-36px,22px)}}
+@media (prefers-reduced-motion:reduce){.a,.dot,.drift{animation:none}}
+</style>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0d2b27"/><stop offset="1" stop-color="#0a1f2b"/></linearGradient>
+<radialGradient id="g1"><stop stop-color="#1fc49b" stop-opacity=".34"/><stop offset="1" stop-color="#1fc49b" stop-opacity="0"/></radialGradient>
+<radialGradient id="g2"><stop stop-color="#3f7dff" stop-opacity=".3"/><stop offset="1" stop-color="#3f7dff" stop-opacity="0"/></radialGradient>
+<clipPath id="card"><rect width="1200" height="440" rx="24"/></clipPath>
+</defs>
+<g clip-path="url(#card)">
+<rect width="1200" height="440" fill="url(#bg)"/>
+<circle class="drift" cx="1080" cy="60" r="330" fill="url(#g1)"/>
+<circle class="drift" cx="560" cy="440" r="300" fill="url(#g2)"/>
+</g>
+<text x="64" y="150" font-size="84" font-weight="800" fill="#fff" letter-spacing="-2">IMApy</text>
+<text x="66" y="212" font-size="32" font-weight="600" fill="#eafff8">把 IMA 接进你的工作流</text>
+<text x="66" y="256" font-size="20" fill="#a9c9c1">自己扫码登录，然后用代码提问、追问、拿到引用</text>
+<g class="mono" font-size="17" fill="#d9fff2">
+<g><rect x="66" y="300" width="74" height="38" rx="19" fill="#ffffff14" stroke="#ffffff38"/><text x="103" y="325" text-anchor="middle" class="mono">SDK</text></g>
+<g><rect x="152" y="300" width="74" height="38" rx="19" fill="#ffffff14" stroke="#ffffff38"/><text x="189" y="325" text-anchor="middle" class="mono">CLI</text></g>
+<g><rect x="238" y="300" width="74" height="38" rx="19" fill="#ffffff14" stroke="#ffffff38"/><text x="275" y="325" text-anchor="middle" class="mono">MCP</text></g>
+<g><rect x="324" y="300" width="84" height="38" rx="19" fill="#ffffff14" stroke="#ffffff38"/><text x="366" y="325" text-anchor="middle" class="mono">Skill</text></g>
+</g>
+<text x="66" y="388" font-size="16" fill="#7fa39a">非官方项目 · 开发预览版 · Node.js 22</text>
+<rect x="640" y="52" width="500" height="336" rx="20" fill="#ffffff" fill-opacity=".97"/>
+<circle cx="668" cy="80" r="6" fill="#ffb4a6"/><circle cx="688" cy="80" r="6" fill="#ffd98a"/><circle cx="708" cy="80" r="6" fill="#9fe0c6"/>
+<text x="1112" y="86" text-anchor="end" font-size="14" fill="#7b8f8a">示意动画</text>
+<g class="a q"><rect x="812" y="106" width="300" height="48" rx="16" fill="#087b62"/><text x="962" y="136" text-anchor="middle" font-size="18" fill="#fff">这份资料的结论是什么？</text></g>
+<circle cx="684" cy="196" r="16" fill="#e3f6ef"/><circle class="dot" cx="684" cy="196" r="6" fill="#0aa37f"/>
+<rect class="a line l1" x="716" y="184" width="380" height="14" rx="7" fill="#c9d9d5"/>
+<rect class="a line l2" x="716" y="212" width="342" height="14" rx="7" fill="#c9d9d5"/>
+<rect class="a line l3" x="716" y="240" width="216" height="14" rx="7" fill="#c9d9d5"/>
+<g class="a c1"><rect x="716" y="278" width="182" height="40" rx="12" fill="#eef4ff" stroke="#b9cffb"/><text x="734" y="304" font-size="16" fill="#2458c5"><tspan font-weight="700">[1]</tspan> 知识库资料</text></g>
+<g class="a c2"><rect x="912" y="278" width="182" height="40" rx="12" fill="#eef4ff" stroke="#b9cffb"/><text x="930" y="304" font-size="16" fill="#2458c5"><tspan font-weight="700">[2]</tspan> 网页来源</text></g>
+<g class="a done"><path d="M718 352l7 7 13-15" fill="none" stroke="#0aa37f" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><text x="750" y="359" font-size="16" fill="#4c605b">回答完整，引用逐条对应</text></g>
+</svg>

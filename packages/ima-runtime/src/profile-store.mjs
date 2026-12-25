@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomUUID, createCipheriv, createDecipheriv, createHash } from 'node:crypto';
 import { fail, PersonalAuthError, publicError } from './errors.mjs';
-import { normalizeCredentials, principal, credentialDigest } from './credentials.mjs';
+import { normalizeCredentials, principal, credentialDigest } from '../../ima-login/src/credentials.mjs';
 import { assertPlatformPrivatePath, flushDirectory } from './platform-files.mjs';
 
 const MAX_FILE = 128 * 1024;

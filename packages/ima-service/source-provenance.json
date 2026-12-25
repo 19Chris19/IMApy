@@ -1,0 +1,2080 @@
+{
+ "schemaVersion": 1,
+ "source": {
+  "repository": "https://github.com/19Chris19/ima-qa-web-agent",
+  "commit": "480d7d39c979f8353ae7e0ad55db7436730d2fd9",
+  "version": "0.8.2",
+  "license": "MIT",
+  "files": 538
+ },
+ "moved": [
+  {
+   "path": ".env.example",
+   "sourceSha256": "5e18f53e20256c33dbd7bbc547115351b978a6bdcf57983b9e49bfcfe65eb469",
+   "changed": true,
+   "sha256": "7a70256bc096173e1bc6a19eb815b7d7bf50868890498294d29b5e8de914f225",
+   "reason": "数据路径改为绝对路径，去掉内部项目名；登记登录时保存设备信息的开关；登记 deep-ask 转任务的开关；登记续期先记录再发出的开关"
+  },
+  {
+   "path": ".env.provider-a.example",
+   "sourceSha256": "e048c432ec759f8fb688e5668590c9c629ee4e977101058078725693b74e602a",
+   "changed": true,
+   "sha256": "d55b5e93a9f8890a20b1e374acd8beccd26e789fdf1267cbe102fada15b2c9ea",
+   "reason": "数据路径改为绝对路径，去掉内部项目名"
+  },
+  {
+   "path": ".github/workflows/images.yml",
+   "sourceSha256": "0b68028e6db0b7c6cc862c5c2907458ed421b54d21f19bb6e5c5ef8ba2408cff",
+   "changed": true,
+   "sha256": "0270e4d280cbdfb7db2ac1e1fb868a72851bb85009f50cc90af901b3c7dadcf9",
+   "reason": "构建目录改为仓库根目录（存档，不执行）"
+  },
+  {
+   "path": ".gitignore",
+   "sourceSha256": "e02e45e6a03c28d7038393b93b219ee8da1a0154a013aad4a55ceaaa91c54c85"
+  },
+  {
+   "path": "CHANGELOG.md",
+   "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
+   "changed": true,
+   "sha256": "d68b69227a7038c1bd6c846535f8d7918e78c4b6bb470a6d7f7f2ac8d9740c16",
+   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口；版本号改为 0.9.0-alpha.1"
+  },
+  {
+   "path": "Dockerfile",
+   "sourceSha256": "e045f6f22252945cb0ec9ed35250dc1479776b96211500c556167e684e07e8cd",
+   "changed": true,
+   "sha256": "59e2aef382545004d399d17549f835b2ad745c512ec3da7e2da5d22055f019a7",
+   "reason": "从仓库根目录构建，带上 ima-core；补运维命令；带上 ima-login"
+  },
+  {
+   "path": "LICENSE",
+   "sourceSha256": "f53488aa11b5f4280a250af9d89786a0eadb9327d3f6a03d8233eb31e9def9e2"
+  },
+  {
+   "path": "README.md",
+   "sourceSha256": "f2523990a821d8054639d5d80682a956b554e2debdba907c41f89ae3f45137dd",
+   "changed": true,
+   "sha256": "b25903b3156c838609bb0ba835a49c0d3ef1d2b092ce9608b8355a3298c6b61f",
+   "reason": "加搬入说明，修正指向旧仓库历史记录的链接，去掉配套网站品牌名；更新打包说明；补运维命令；版本号改为 0.9.0-alpha.1"
+  },
+  {
+   "path": "assets/readme/ASSETS.md",
+   "sourceSha256": "ded208634a86ba0c2eeaff359dce9da0318b78a9df9108024aea0da6e72d445f"
+  },
+  {
+   "path": "assets/readme/entry-points.svg",
+   "sourceSha256": "5a5acc1fe8180929276ef455c0302a9a75dc28e5e40ff0a2db31430ee0aa4b46"
+  },
+  {
+   "path": "assets/readme/hero-v2.svg",
+   "sourceSha256": "8ac1220dc02aa3113b28fa06c96cf495d34ed9917b4d2757034bf1b878fb3e61"
+  },
+  {
+   "path": "assets/readme/hero.svg",
+   "sourceSha256": "c972f863f01b2ae92bf446020259f340659a3abcd2da7c7b1c21dee3ea492869"
+  },
+  {
+   "path": "assets/readme/screenshots/account-management.png",
+   "sourceSha256": "90c44025159b142c650a72350c36c2cb24be4c2ce9a8eea1d75d5cfa7c7bcd34"
+  },
+  {
+   "path": "assets/readme/screenshots/admin-desktop.png",
+   "sourceSha256": "3da03793e0a4efcfa71b24626dd5c3cc508f66c1722a330534dad9897e5fc04d"
+  },
+  {
+   "path": "assets/readme/screenshots/embed-page.png",
+   "sourceSha256": "eac1c8a5405effb221affa270e948753feceb769961281abcbe56ac43dd80e19"
+  },
+  {
+   "path": "assets/readme/screenshots/qa-desktop.png",
+   "sourceSha256": "3a5f81c15a23d3178eb0dd54852dcab5f27d06a7a8659ae1bbd5bab594667cd6"
+  },
+  {
+   "path": "assets/readme/screenshots/qa-page.png",
+   "sourceSha256": "d35b80e1860c2d8fde917d06afb015b35dd7e10358c1c3708019a7cb7607ceb0"
+  },
+  {
+   "path": "assets/readme/source/preview.mjs",
+   "sourceSha256": "32d6236796fc73298e381274fbf83ef0a6dd9c3c7bcef6a1c5f2fd5acbac5c33"
+  },
+  {
+   "path": "assets/readme/source/synthetic-http.json",
+   "sourceSha256": "1bdfb7602a611e3be9b8575ff27de48fa54d8e7b9693cdbbcac76be370d936c5"
+  },
+  {
+   "path": "assets/readme/workflow-v2.svg",
+   "sourceSha256": "7b3fb93f3668fec227aacf6f288485703011cb02d2f2865420499264a2020496"
+  },
+  {
+   "path": "assets/readme/workflow.svg",
+   "sourceSha256": "5d93d050010adaf403b6a77634cf322e8f1a92ab3683d863de8175d9b76826d3"
+  },
+  {
+   "path": "compose.images.yaml",
+   "sourceSha256": "4e06ea0d41d0207d228ee30531e7c9b4179bcc402dbae4bdee9b2bf7444440a3"
+  },
+  {
+   "path": "compose.yaml",
+   "sourceSha256": "93d41141d8ab672b7017ff1342cdf5351069d78cdb841f6cb0ea811fd9858cca",
+   "changed": true,
+   "sha256": "40586801fb343c13a9040779c03411edc32ba2f43e8ab55a6ff6c8dccb0c332b",
+   "reason": "从仓库根目录构建；停止时留够等待时间"
+  },
+  {
+   "path": "docs/ACCEPTANCE_TESTING.md",
+   "sourceSha256": "083f43cd2f8b9faa175ec9187870a7c8c5348ae2ab1ca23b469df25738345eed",
+   "changed": true,
+   "sha256": "7dce2f23f2c831dde8a7c2601818a241079c550c8279d940bae26d69c8f75375",
+   "reason": "更新 Node 安装命令；打包命令更新"
+  },
+  {
+   "path": "docs/ACCOUNT_ENROLLMENT.md",
+   "sourceSha256": "d0adcbf95587c48888245b5e756afc133a5bed4c61c050eea9eb757f401caa84"
+  },
+  {
+   "path": "docs/ACCOUNT_MAINTENANCE.md",
+   "sourceSha256": "6cdddda52a2a15c3daa789a13a7817e7291c413f39ffe9db68f995944e581bde",
+   "changed": true,
+   "sha256": "cba167de7fb2475dbb8c50dd7144b013824c0113aeaf20421c9189c2a729cd2a",
+   "reason": "说明续期先记录再发出"
+  },
+  {
+   "path": "docs/ACCOUNT_PERSISTENCE.md",
+   "sourceSha256": "b08ab3cebab4a8a1720ab57560b022d18e25543f2896f9c3c51aadc4e8137d7b",
+   "changed": true,
+   "sha256": "c5b65d57083f1e350f49a6e310d63056ccd04f2f9a4cd81bcaf6d3f110d50fb0",
+   "reason": "只修正链接或去掉品牌、内部项目名"
+  },
+  {
+   "path": "docs/ACCOUNT_TRANSFER.md",
+   "sourceSha256": "1fc5a42346bc3f1e91f9172a64c3d8b878be8f5de7dcc233925badcda9a272dc",
+   "changed": true,
+   "sha256": "5c690caf5f41e6492e6aea53f3b8e3ec84a32172388cc690c9b2161e3872cf44",
+   "reason": "只去掉文末空行"
+  },
+  {
+   "path": "docs/ADMIN_EXPERIENCE.md",
+   "sourceSha256": "c86f9668b6e25bbdbd3a8446db518f2345051370bffd235aa79c68ba861da2a5"
+  },
+  {
+   "path": "docs/ADMIN_OPERATIONS.md",
+   "sourceSha256": "074b0381b7813a490c28004bb7575834f0eae0c61360b001313c65b003cadb3e"
+  },
+  {
+   "path": "docs/AGENT_DEPLOYMENT.md",
+   "sourceSha256": "afc41e2905dfcd20d77879cc97a611a899eb1119749cf7ce9debbc797a37b038",
+   "changed": true,
+   "sha256": "406a310fb26bb17c5f96bca1d1a0cfd24da881142ebe91059c6b0c701ca292b6",
+   "reason": "只修正链接或去掉品牌、内部项目名"
+  },
+  {
+   "path": "docs/AIR_BOT_OVERLAY.md",
+   "sourceSha256": "81360123a8ca02d18b57440e124a1ddd29aa1f4712f2f280c4aaff0e165f96ac"
+  },
+  {
+   "path": "docs/AIR_QUEUE_CAPACITY.md",
+   "sourceSha256": "f43b42ef75902fab34b942d6fcbff3b82b15f562b76e5c5ca2899abd2706f992"
+  },
+  {
+   "path": "docs/APPLICATION_IDENTITY.md",
+   "sourceSha256": "02d1dca3284ca2eaa281cb7dc6e7f6839d645800bdbfd9133886f5c40c244113"
+  },
+  {
+   "path": "docs/BOT_ADAPTER.md",
+   "sourceSha256": "e377df47e82e8cc6cc353ea53a7130dee6cc2a7df82e7cf90a3090055860d9d7"
+  },
+  {
+   "path": "docs/BOT_COMPATIBILITY.md",
+   "sourceSha256": "63e688ef474b84924d6a7deec8421193d65ffba8a5f1e5224f786b6910f11772"
+  },
+  {
+   "path": "docs/BOT_MOUNTING.md",
+   "sourceSha256": "fa73ca527639f49c51776232e3959317e8a240c9e9df536a8e9a31b447793b0a"
+  },
+  {
+   "path": "docs/CONVERSATION_ARCHITECTURE.md",
+   "sourceSha256": "3e573a5fdf24efd4b8b50421890fb11f7c8edbc0941ae1cda506c253c8075989"
+  },
+  {
+   "path": "docs/DEPLOYMENT.md",
+   "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
+   "changed": true,
+   "sha256": "87d93680303be306fae0f41661af8b107f62307837dedefc32e08d07f53a513f",
+   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌；说明监听地址"
+  },
+  {
+   "path": "docs/DOCKER_BROWSER_ENROLLMENT.md",
+   "sourceSha256": "ef00c787c3d7d38bb9dc7605db01a2a1d756caf2784a19cf1dc17910a58e4b7e"
+  },
+  {
+   "path": "docs/DURABLE_QA_TASKS.md",
+   "sourceSha256": "b6f4034419e975fc056e6b8db93b0f71bca252e324f6c68f7f92ed0503eb19d7",
+   "changed": true,
+   "sha256": "b4f57c584c28584218ee0d8603a041e071281a0f19c38d6400eec9e48963cf53",
+   "reason": "说明 deep-ask 转任务"
+  },
+  {
+   "path": "docs/ELASTIC_ACCOUNT_SCHEDULING.md",
+   "sourceSha256": "5744abbbc4a16d553c36d7295289b188aa822a8a3167da5261dc7f30a8d9b795",
+   "changed": true,
+   "sha256": "0289321aca71238f4f47db8b64960b696be8bca9840479774fc2f85fbe4f903b",
+   "reason": "只修正链接或去掉品牌、内部项目名"
+  },
+  {
+   "path": "docs/HOST_MIGRATION.md",
+   "sourceSha256": "4e15ecad18b4e146bb42d8233406f5481c14eff4d60829aae268a99f806545ea"
+  },
+  {
+   "path": "docs/IMAPY_BOT_TWO_LIBRARY_ACCEPTANCE.md",
+   "sourceSha256": "bea003cb2a60d5c9eb6d7ea0da63f01418ff0156eebe28963b4c782f4ca346d4"
+  },
+  {
+   "path": "docs/IMAPY_KERNEL_INTEGRATION.md",
+   "sourceSha256": "ea3d8f00d61842bd06149dd9279c950928c7b61f8a01508c18a78bdec77afd9a",
+   "changed": true,
+   "sha256": "c472694838ead7ea8d0a7c1646f7f014a3937ea1755502791957d34d7cdecaec",
+   "reason": "只修正链接或去掉品牌、内部项目名；内核改用 packages/ima-core；设备信息可在登录时保存"
+  },
+  {
+   "path": "docs/MANUAL_EXPERIENCE_SCENARIOS.md",
+   "sourceSha256": "b823a07a03ae5a2d66cd374624519e1ae5e06ea28bb240889c3c16839e530915",
+   "changed": true,
+   "sha256": "3e572296f6027eeb45e472ec204cde20be8ebb977ee2fab3a3ab11d79d657c10",
+   "reason": "说明并发脚本要写明地址"
+  },
+  {
+   "path": "docs/MESSAGE_ACTIONS.md",
+   "sourceSha256": "6a694d6381036cdc5649b97a117a77f82637a205fe12b23c238d95408f5317af"
+  },
+  {
+   "path": "docs/MOBILE_INTERACTIONS.md",
+   "sourceSha256": "dbe3113d2e7ff599bcce4f8f3946fad1c97ec24d8c17a7dc8d16aa77c73a6d4b"
+  },
+  {
+   "path": "docs/PRERELEASE_UPGRADES.md",
+   "sourceSha256": "5dc4dd9e939bebeab9ba77497a980caf30eb831c26057b4af03e569f6250c526"
+  },
+  {
+   "path": "docs/QA_EXPERIENCE.md",
+   "sourceSha256": "35e07c3090bb2f06aec15d34be4c5cdb6413022e00be466aabad35dfa5f67174"
+  },
+  {
+   "path": "docs/SESSION_POOL_OPERATING_MODEL.md",
+   "sourceSha256": "e6fedc1f77027d7e5c4528ffd3b80c733ec0709bb86d420dbb423de7551b27d3"
+  },
+  {
+   "path": "docs/SOURCE_RETIREMENT.md",
+   "sourceSha256": "d45116aef6873745c5730391971a48dc4c81319145efc3cc8cd5ba865e6e36aa"
+  },
+  {
+   "path": "docs/TASK_JOURNAL_JSONL.md",
+   "sourceSha256": "ea7cff1207c2d3c2b3f6e3c02aa4e845a17e2764d66e81ae0457eb5b6a71dfca"
+  },
+  {
+   "path": "docs/TASK_SCHEDULER_INTEGRATION.md",
+   "sourceSha256": "2c300bd39db45a6264d07a1645ec45ead01d34a173b315f8ad60fb597b5638b9"
+  },
+  {
+   "path": "docs/VERSIONED_IMAGES.md",
+   "sourceSha256": "819f1adc65250daf1a436ba684f44eed3c5be54e8aa7b138a9d02ead11b9cc6d",
+   "changed": true,
+   "sha256": "edb6f54362909c45709141c92e1653791a6a78f97e94eda5c4186d2cb93123fb",
+   "reason": "更新 Node 安装命令；增加单独打包说明；带上 ima-login；单独安装包根目录带 module.json"
+  },
+  {
+   "path": "docs/WEB_AGENT_POOL_STRATEGY.md",
+   "sourceSha256": "60807ec72b184c54d971e6132a6caec69088961280f54d9ec5d3f175cbe01f37"
+  },
+  {
+   "path": "docs/WEB_BFF_CONTRACT.md",
+   "sourceSha256": "414aaeca17350b9ce9adab9f999bba08bf1bf3e644add2dd4f8d3125d226f094"
+  },
+  {
+   "path": "docs/chat-presentation-v1.md",
+   "sourceSha256": "44a4cc99ce46f2b7df684dfe4ebc9b68970eff7550459065e8cb2041abc9dc90"
+  },
+  {
+   "path": "docs/operations/README.md",
+   "sourceSha256": "7e07bdac2eb063d2cfb4fbcfcac978cf031019baa7e42aa962fc26d3399f23c9",
+   "changed": true,
+   "sha256": "2592389db61fb14825e2c3ec84c29682a29850f141eae16788df2cc7eb7b9c87",
+   "reason": "只修正链接或去掉品牌、内部项目名"
+  },
+  {
+   "path": "docs/plans/provider-a-bot-default-imapy.md",
+   "sourceSha256": "bb160c38cb35815e6e27039e046b1479809b62994e4f17103b4970f52466ff90"
+  },
+  {
+   "path": "docs/source-preview.md",
+   "sourceSha256": "f216695e88bdcc7d205e656275e892fccb4b0b169ba521f93fcc57a6e7034a1e"
+  },
+  {
+   "path": "eval/questions.jsonl",
+   "sourceSha256": "e9353b32e5caf4845673d88e26b5fb2343bc67909d9563323b5d86382717c56b"
+  },
+  {
+   "path": "examples/bot-adapter/README.md",
+   "sourceSha256": "279aae55a48935e4335da1268235769c3ca2c875f17a3e716f534bfd00dc0415"
+  },
+  {
+   "path": "examples/bot-adapter/adapter.mjs",
+   "sourceSha256": "dbde3c293a37e71ddea6d40ad216e7f140705be5fe1d3dc34b8c1972ff5b4392"
+  },
+  {
+   "path": "examples/bot-adapter/run.mjs",
+   "sourceSha256": "449d3c6bd08546d64cf3dde1b41a7085a92b0ef08aa07704f1e01d60acb69853"
+  },
+  {
+   "path": "examples/web-bff/README.md",
+   "sourceSha256": "2a8e9556b4bfe4bd43163504e86b80d35189365948fcdc34ad8cf351a67af0fa",
+   "changed": true,
+   "sha256": "4d935125eb61edf747332b7f68101d2a88d4e5f2d2acc459b1a1e328bb0b7bc5",
+   "reason": "只修正链接或去掉品牌、内部项目名"
+  },
+  {
+   "path": "examples/web-bff/client.js",
+   "sourceSha256": "f971401995a2e68c8938408aa5ed4f5b8207673a1ad14ee768cacfb3bc8d90c0"
+  },
+  {
+   "path": "examples/web-bff/index.html",
+   "sourceSha256": "edbeb78b480d9bc059b00dd04f42869331cab234c9dac9e424381bdd3079dfc1"
+  },
+  {
+   "path": "examples/web-bff/server.mjs",
+   "sourceSha256": "0b64ea2e6d85302d567e258108c029eb58d4197bea049bfc3e5b2416aca9ec3c"
+  },
+  {
+   "path": "examples/web-bff/sse.mjs",
+   "sourceSha256": "e4beffe41973f253ff209f948ddc1132aec38803dba151d6df8e9eef157bf9bc"
+  },
+  {
+   "path": "examples/web-bff/style.css",
+   "sourceSha256": "e05b11743512c360ff2d2e4eb17f11ed90538b9f74e590f64e3228a40a987441"
+  },
+  {
+   "path": "onboard.ps1",
+   "sourceSha256": "3342644c83cdb0adef8a6516361265d7b7b289c0412ce70fd5aff967be520535"
+  },
+  {
+   "path": "onboard.sh",
+   "sourceSha256": "162721e7d8f75d17cf2442976aecd6d578a2ae70d37b1c3eb80bc6de320fffe4"
+  },
+  {
+   "path": "package-lock.json",
+   "sourceSha256": "150176abc15e34dd831b3e15e5aff30386782b2c7c9644726e89e981e5c139cf",
+   "changed": true,
+   "sha256": "b36d92aa29e175bac42fcab195ba81ed8e5e510661d5f59021898f26c3700999",
+   "reason": "随 pdf-parse 移除其专用依赖，其余版本不变；补运维命令；版本号改为 0.9.0-alpha.1"
+  },
+  {
+   "path": "package.json",
+   "sourceSha256": "106841d1031acd73095b92b9abcb222dca634637ecc0fbbcca84f6acf563f2ca",
+   "changed": true,
+   "sha256": "c41e87020505716a5452ef8c5f94c2a2ff6a31aebb41af1bcd5cdad63b267a8b",
+   "reason": "去掉旧检索的依赖和命令，禁止误发布到 npm，更新仓库地址；去掉内核副本，增加单独打包命令；补运维命令；版本号改为 0.9.0-alpha.1"
+  },
+  {
+   "path": "provider-a-server.js",
+   "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
+   "changed": true,
+   "sha256": "6187bf9d118678cc29af39ce376f872137d9f0bad58c0894a02d3ac3314b2a34",
+   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录"
+  },
+  {
+   "path": "public/admin-legacy.css",
+   "sourceSha256": "c334774771d4aa550061ed1dd10720f5a3a896e73aedbb93a139913108be651f"
+  },
+  {
+   "path": "public/admin-legacy.html",
+   "sourceSha256": "88e087aeca515265df75ac42295192ed7e8b30b26f6e51cabecc19ab9ae94dc3"
+  },
+  {
+   "path": "public/admin-legacy.js",
+   "sourceSha256": "11e84115ef8b082623de166c362506f4cc91a94a4d15a1088f89eb187032f4ab"
+  },
+  {
+   "path": "public/admin-poller.js",
+   "sourceSha256": "e3cb9282dc5ee372b5883b4aefbfb5418704b18e6a4f018c75f8d3ab3014d9a7"
+  },
+  {
+   "path": "public/admin-refined.css",
+   "sourceSha256": "1a45738f0bfa9d9c7078263913b23de06593b2f45a35dfe3c260e55a2b9d23ea"
+  },
+  {
+   "path": "public/admin.css",
+   "sourceSha256": "95ce3cd2ef6b44d30201ecb09c8366393c156fbdbee2c16bfdf9297f06491c36"
+  },
+  {
+   "path": "public/admin.html",
+   "sourceSha256": "e6ec0fb9c4c94df1e7e18d45c6be94817a619da9ca19b95f213bc414845a6d4b"
+  },
+  {
+   "path": "public/admin.js",
+   "sourceSha256": "24efa2326c871ee7056d1e3650801822afec107a62e4634480c15bf80199aad1",
+   "changed": true,
+   "sha256": "d91db1328d52240b12e444e39fde96e45edd9007b148c324a6de1bc9410ba2cd",
+   "reason": "显示续期未确认并给出重新登录"
+  },
+  {
+   "path": "public/answer-markdown.js",
+   "sourceSha256": "a39ae12c5e37a1ce59ea0decc0912441a94b4ad7ea9987f7ee7d4ca252b24fae"
+  },
+  {
+   "path": "public/answer-renderer.js",
+   "sourceSha256": "518d39ad3842bfc0efc7ad4168be79ed99f66908d7491524412f57f81d7ddbfe"
+  },
+  {
+   "path": "public/chat-controls.css",
+   "sourceSha256": "b28ef91a99a9d618d0b7d795f2c5af53131f18dff31552a73c131ec63bb3cdc9"
+  },
+  {
+   "path": "public/chat-controls.js",
+   "sourceSha256": "ef5f25b953612a779e56700782c567b9928c2f86c62048bedc491cf61b09e105"
+  },
+  {
+   "path": "public/chat-presentation.css",
+   "sourceSha256": "71a942fd2ef0cf1e06203584f4be74900ddebb4c3985a111f6f65b357a589ec5"
+  },
+  {
+   "path": "public/chat-presentation.js",
+   "sourceSha256": "bcb44ee0384e78ecdb8cd80dc042a2c26774a3d3ce10eb10532682f04e0a074e"
+  },
+  {
+   "path": "public/client.js",
+   "sourceSha256": "f93d7feee63699a6759072bcb4c22679dbfdaf6359e418d357f17295c619c4ca"
+  },
+  {
+   "path": "public/embed.html",
+   "sourceSha256": "af9ef78ce35d9a406b1cda83fa1d7b31bbe2c8862da62c3f0631d6fe13244995"
+  },
+  {
+   "path": "public/index.html",
+   "sourceSha256": "85ab76b0afc048732c649bca4604da9e0256e305ea44ac34cd9b2d96e89ea6c4"
+  },
+  {
+   "path": "public/model-picker.css",
+   "sourceSha256": "5c64ec9be79fe6ff7bcb7f937c7f9e7be06fb934601ee94a860bb03b17dc9bf4"
+  },
+  {
+   "path": "public/model-picker.js",
+   "sourceSha256": "ea255b0a79e5447a1eb095efbcc50b508ca897092b7157cc342629c3e29767db"
+  },
+  {
+   "path": "public/model-policy-admin.js",
+   "sourceSha256": "8cf5337fd4beb685de1a226c2a0060e1d4206bfa907131bd8001a375163c0af9"
+  },
+  {
+   "path": "public/operations/recent-status.css",
+   "sourceSha256": "140aa09b43b1f3cbb251812dceb500ae1caa4e21bd0c5f053a941ce3df6c4cfc"
+  },
+  {
+   "path": "public/operations/recent-status.js",
+   "sourceSha256": "330443fd4ac743690658c9bd1bc4df9309887a6d6cd4ed8c108ad4291d7eb748"
+  },
+  {
+   "path": "public/operations/status.css",
+   "sourceSha256": "b85429738d6ce2c35430ceecb5cfd84b7eaa7c6727944387ccb34e9df1b466b9"
+  },
+  {
+   "path": "public/operations/status.html",
+   "sourceSha256": "0f55dff21d56f32c21e0c65fdc6d9235203d05175806af074ee02a9d926b675d"
+  },
+  {
+   "path": "public/operations/status.js",
+   "sourceSha256": "8d480416fd1ab9dd1eedf96ae158270b9b2d25c62ada533971dd72fa70f692f3"
+  },
+  {
+   "path": "public/qa-experience.js",
+   "sourceSha256": "016d83c143580f13c095ebcd73e34ec82af8170692ec75ce79e5c4225417497a"
+  },
+  {
+   "path": "public/qa-tasks.js",
+   "sourceSha256": "5ed34177506245e7d9e231d0ff1af6bce077f098594651552dda5f7eaec72294"
+  },
+  {
+   "path": "public/styles.css",
+   "sourceSha256": "20c8993f12e2e17ee6c8ee47786c563163c61a048c68993e4e44917c6e2b5c71"
+  },
+  {
+   "path": "public/vendor/README.md",
+   "sourceSha256": "67d7fbd6f38c3a64353843bd96fc024153965b5c016270dfe924b3079de0c15b"
+  },
+  {
+   "path": "public/vendor/dompurify.LICENSE",
+   "sourceSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  {
+   "path": "public/vendor/marked.LICENSE.md",
+   "sourceSha256": "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c"
+  },
+  {
+   "path": "public/vendor/marked.umd.js",
+   "sourceSha256": "d7931d1cd7bf727dd756c871637edcc9e0f8538003b927368400ec1ee47a9dd9"
+  },
+  {
+   "path": "public/vendor/purify.min.js",
+   "sourceSha256": "2c90a9b46d6463f26038a29b686e82bc91de01fdac9d5229e7cfe3b360134ea2"
+  },
+  {
+   "path": "scripts/acceptance-imapy-bot-two-libraries.mjs",
+   "sourceSha256": "f8d06b38d3d8bcb119233a55af7f2ce26f270e29dbbec024164e16268d73c6ba"
+  },
+  {
+   "path": "scripts/bench-account-persistence.cjs",
+   "sourceSha256": "f99ff027b9afa2d41929a17380710b3e36eaf8a3290a27fcb57480cbfc37f88e"
+  },
+  {
+   "path": "scripts/benchmark-elastic-scheduling.cjs",
+   "sourceSha256": "a0fe5c9a31654f7661aaacf963a91c11348c6b9d310a0ce32e55d2d9733f1c72"
+  },
+  {
+   "path": "scripts/benchmark-imapy-kernel.mjs",
+   "sourceSha256": "cc28258517856e825d329b754ec792d1dcedea6434c8fc8d64b88d5a63e0fa7c"
+  },
+  {
+   "path": "scripts/benchmark-paired.mjs",
+   "sourceSha256": "30e231864057965cb76bb9a4f63a3e0ade565f1a89c94b883140ac717b02d5e8"
+  },
+  {
+   "path": "scripts/benchmark-source-preview.mjs",
+   "sourceSha256": "615714a4101d19e38d8de44e7fe6f1de9b9417c33f21a553be0b69695a0a730e"
+  },
+  {
+   "path": "scripts/benchmark-task-journal.cjs",
+   "sourceSha256": "a4726cb036f8fa5b207c65bb64ccdabf7e2358a0168af489f9c61b2d275132db"
+  },
+  {
+   "path": "scripts/build-web-renderer-vendor.mjs",
+   "sourceSha256": "3949536b955d5f02893df77aadde3d4e888936fe9e21e1b639c8bcfdc154f154"
+  },
+  {
+   "path": "scripts/check-mobile-ui.mjs",
+   "sourceSha256": "a6ac165e331de4227ac70630f4f21c53b2dae73a7b316b90f56a7624f8736890"
+  },
+  {
+   "path": "scripts/check-onboarding-helper.mjs",
+   "sourceSha256": "361de95031fa5571a0abfbe4150300ae9b70f6d5c21c83ca44b1d52d4f8ac37c"
+  },
+  {
+   "path": "scripts/enroll-web-agent-account.mjs",
+   "sourceSha256": "0bca68771e9609f2a23bf40bf760068463d1188d9fa3c0ff2cebf677fc07d7f2",
+   "changed": true,
+   "sha256": "40c1767646097a3a3961165f54cfb96a758b05bae055642f55eead176d775422",
+   "reason": "直接写本地账号库时，路径须为绝对路径且账号库已存在"
+  },
+  {
+   "path": "scripts/enrollment-browser-helper.mjs",
+   "sourceSha256": "729406c057825f6fdec65f2ecb2c4c3b7fc61298d55d983534d9ea7293e6a9bb"
+  },
+  {
+   "path": "scripts/finalize-account-statistics.cjs",
+   "sourceSha256": "1de5d3961bf83f55e8653be59e6c3e204300baee858c5d7892c77ef32c2b1b12"
+  },
+  {
+   "path": "scripts/image-smoke.cjs",
+   "sourceSha256": "2d3dfe922eab8babe8d97b7b428c281e5209abeb97e660874ed5c828749b5bd0",
+   "changed": true,
+   "sha256": "944a8d4d6a92c6be6b0495e4f72127f8b03b25e371777797a2ca6fa8183c3f6b",
+   "reason": "空容器先登记新安装再启动"
+  },
+  {
+   "path": "scripts/lockholder-process.cjs",
+   "sourceSha256": "2668e38184e17882bdabf277f89d7e5139187c4c6fbf7f09fa1a8df07efbf725"
+  },
+  {
+   "path": "scripts/onboard.mjs",
+   "sourceSha256": "b850ee097c41445927f35588f0d9ba8fc353b3c9ba19ce8fb929c35bc0af3e57"
+  },
+  {
+   "path": "scripts/operations/benchmark.js",
+   "sourceSha256": "61929c1193dd9bdbeb1c78cd0cdd54b77b3af35ed97179f8bc45b6d5ac12a076"
+  },
+  {
+   "path": "scripts/operations/preview.js",
+   "sourceSha256": "d07ad4897e6407c77502f65a9e7fd1489d980f5fcb1a92e1c44ab619ba0cfbfd"
+  },
+  {
+   "path": "scripts/operations/status-server.js",
+   "sourceSha256": "68aee215d1ae6578bd3afc1f1931765f431ce25f5ec935d24a57451e0eae54aa"
+  },
+  {
+   "path": "scripts/prepare-account-transfer.mjs",
+   "sourceSha256": "93a5858680a8cc24f68cf4f4c439bed3912073f793edb38a4bd59363e1f9f5a0"
+  },
+  {
+   "path": "scripts/preview-imapy-kernel.mjs",
+   "sourceSha256": "91388e749862f1b5eaca718f014f054b2ec338c812563fa1d17aa0993cc69d3c"
+  },
+  {
+   "path": "scripts/preview-paired.mjs",
+   "sourceSha256": "5192bbaba5068e6a64ff2d39a239d278f501180743b910ae852d7f46e90f0329"
+  },
+  {
+   "path": "scripts/release-version.cjs",
+   "sourceSha256": "ef00a18a8d7f005b8d29a2cacd1fbf7642f85a0fa53b627fb933f9db44ec4793"
+  },
+  {
+   "path": "scripts/seal-legacy-runtime-exports.mjs",
+   "sourceSha256": "d35156519d2ad3b4fbb986fe471c3d533ecdbd081f79b7155887eefcbcbafe58",
+   "changed": true,
+   "sha256": "d6bb9c2c768f213f7c597c63ec7cf714b60a7dfad5e945ec29bc9182c8d38c39",
+   "reason": "账号库缺失时拒绝，不再顺手建空库"
+  },
+  {
+   "path": "scripts/setup-provider-a.mjs",
+   "sourceSha256": "0936785ea35e274664860ffd120f02bc51d6a09dd583a0c54f2f68967692a22e",
+   "changed": true,
+   "sha256": "193ec77a8f9c73372d345375a4ebcc241d4d81a07381f58539dd8bc4d3eafb66",
+   "reason": "区分 Docker 与 Node 安装，写绝对路径并登记新安装"
+  },
+  {
+   "path": "scripts/soak-provider-a.mjs",
+   "sourceSha256": "e8a177c75f27f22a4620c58643b998e5973d603c81c928f05237c8ed7774ea9d"
+  },
+  {
+   "path": "scripts/soak-web.mjs",
+   "sourceSha256": "19a33d3cc1e35e10788e46ef555bd4ecd4b61ee089662228eefdfed972c09210"
+  },
+  {
+   "path": "scripts/storewriter-process.cjs",
+   "sourceSha256": "29f28e4e1517f6177750e79290aaa483e02adc3febb71aaa88501dc375c83174"
+  },
+  {
+   "path": "scripts/test-concurrency.mjs",
+   "sourceSha256": "2c80cb30b3dc22c379df64b1dacd65c5d93f037ebdcd35ec074af13fe7ba32a1",
+   "changed": true,
+   "sha256": "a20bd2a1855bafb97d9f7b4926192bf167c9c11e54b31c9d876e678a30e06642",
+   "reason": "必须写明服务地址才运行"
+  },
+  {
+   "path": "scripts/test-fixtures/account-persistence-fault-worker.cjs",
+   "sourceSha256": "943a884b0f288af7904ccba64a998f01f5115b9d34965258b2eb54be67eab7a2"
+  },
+  {
+   "path": "scripts/test-fixtures/persistence-bench-server.cjs",
+   "sourceSha256": "028b8a6eb453a20cee9f83cde40fd2a850fa10c82761d5f0ca177e05cb5f7638"
+  },
+  {
+   "path": "scripts/test-fixtures/persistence-v060/generation-store.cjs",
+   "sourceSha256": "63fcce4daf2daaae771c7aec287fc93d4332963355c69d51999bb71587cdd47c"
+  },
+  {
+   "path": "scripts/test-fixtures/persistence-v060/store-commit-worker.js",
+   "sourceSha256": "b627c1f4c908cc63f19b76f72b5530d93c5287b4f4807fb0d1b8e60ca1dcd557"
+  },
+  {
+   "path": "scripts/verify-onboarding-container.mjs",
+   "sourceSha256": "d84b3e17d7f1ca2de67e35a724aa458452a9ca12c09b126e1df0fa10086be7b8",
+   "changed": true,
+   "sha256": "a842270bd492e2a4548a9f6553f1af2ddd5ad3981deb13955d7eddbe1c92d41c",
+   "reason": "空容器先登记新安装再启动"
+  },
+  {
+   "path": "scripts/verify-web-ui.cjs",
+   "sourceSha256": "00f9ec758a4b5c8eeabe4b9550166925c4b34b1c2f23b12c58c713c0be30c4d3"
+  },
+  {
+   "path": "src/account-health.js",
+   "sourceSha256": "c9038e8c2cfee47cb8703ba3135a4785d00e9c17584790ef13dc38cdd2e6df3c",
+   "changed": true,
+   "sha256": "86ff0da1af4805b7e403305b1ada958c98e556a104531e0b5f7292d41001f693",
+   "reason": "新增续期未确认的代码和说明"
+  },
+  {
+   "path": "src/account-management-view.js",
+   "sourceSha256": "eb5bd8ba002385d6c2b063301e84875382cb94463ec44c08d5d5410fd0ca717b"
+  },
+  {
+   "path": "src/account-persistence-diagnostic.js",
+   "sourceSha256": "52a1505dde6e50f234693bb07a91c933628f23ef373544ea4d68d1d62ba9d341"
+  },
+  {
+   "path": "src/account-persistence-worker.js",
+   "sourceSha256": "15362efd3fd5cd59a1822d319c749f7dff0de98629778394a9a47eb53eefc739"
+  },
+  {
+   "path": "src/account-pool-exercise.js",
+   "sourceSha256": "b7d3f234aafa47a99050ef7669ba2507dd9f5af1bdc8338774c00b8bb5294a7e"
+  },
+  {
+   "path": "src/account-store-fence.js",
+   "sourceSha256": "d9392d6ee487098e51040600dec8ae7334b1214bf0691cc62c8c5adc4b56a275",
+   "changed": true,
+   "sha256": "a168c8df5784a20e5170094c3bf11eb9078b600842fe9e638fab19cde553c714",
+   "reason": "持锁时记下持有者"
+  },
+  {
+   "path": "src/account-transfer.js",
+   "sourceSha256": "97016c25183ebd2a956c4e58d347a23b854b86f8caa3374092ad04e7b41b2c1e",
+   "changed": true,
+   "sha256": "6c0cea4e5951ef32408c9a762062c4526fdfc73ccd8f7c528d48c661aa64e3e5",
+   "reason": "续期未确认的账号不转移"
+  },
+  {
+   "path": "src/admin-routes.js",
+   "sourceSha256": "05bb1ab1d36a30957e12106c3a5e0bec3a013a0d662e2e79a96f865988a840f2",
+   "changed": true,
+   "sha256": "295b257c2dfe061ab73fa88789bc2d478df2516e073f33f05628e7d2ec2caadd",
+   "reason": "开关打开时，删除账号一并删除它的设备信息；续期未确认只看标记，不写进账号库"
+  },
+  {
+   "path": "src/air/account-directory.js",
+   "sourceSha256": "6f92e498f9011687a038cf4d7544c1b4a04c1c818e1b58fb8a4aa063db97babd"
+  },
+  {
+   "path": "src/air/admin-eligibility.js",
+   "sourceSha256": "0ac491d1788f9d77b6965113c5468f07df94819fa8daf7acca85e674fe6c4d57"
+  },
+  {
+   "path": "src/air/admin.js",
+   "sourceSha256": "69c5e810c5538100f3d84374cac465b3f51da09b9bf54a3ee811b9a70910a8b5"
+  },
+  {
+   "path": "src/air/classic-knowledge-contract-proof.js",
+   "sourceSha256": "3dba493405a53e06335ba5b0e412bb69da3fb4c67718707e81bba8fe84d7495b"
+  },
+  {
+   "path": "src/air/config.js",
+   "sourceSha256": "6ff2587633c361a20e94202e191b55ccfceae977f1d9712ba735da03601e492c"
+  },
+  {
+   "path": "src/air/enrollment-hooks.js",
+   "sourceSha256": "b315f7f53b482d69729f363885492a1d4ef782a8e91258982ac4fc823bc837aa"
+  },
+  {
+   "path": "src/air/ima-client-identity.js",
+   "sourceSha256": "dc8f72c1d34e340e1b4315c82d4b583c14fa24ad7d39e8080bf96f1d0fd8ff75"
+  },
+  {
+   "path": "src/air/ima-first-party-client-context.js",
+   "sourceSha256": "165a74bb43ffeef57b3ee4c07986205595dffd3d17ab61a664660fb661112806"
+  },
+  {
+   "path": "src/air/ima-web-agent-client.js",
+   "sourceSha256": "f552e0619717c9042d8f88f16cf58a52a985f0376746b42a449f1c6d8ce66bf5"
+  },
+  {
+   "path": "src/air/knowledge-agent-qualification-job.js",
+   "sourceSha256": "da1ee00ddd146182e52a53978c1e21993442d1756bc3fbcf609f4e78f571820d"
+  },
+  {
+   "path": "src/air/knowledge-agent-qualification.js",
+   "sourceSha256": "4891f18cf109dac3d1f74c5ef70c51282fc52a4ff78152cd66254c9b26cac2b9"
+  },
+  {
+   "path": "src/air/observability/exporter.js",
+   "sourceSha256": "cd5499ff9436d68378cb110d461568ee91db0711bd81d653e7378d941352177d"
+  },
+  {
+   "path": "src/air/observability/socket-transport.js",
+   "sourceSha256": "21c0c7827f1f7c124018d436f252bb2aed4a0ea1e4aed4cdfb4eb3d7958e1f42"
+  },
+  {
+   "path": "src/air/policy-capacity.js",
+   "sourceSha256": "3267c036bfab5dfa598fab44c3d1fb2bd7dce6597a56fcdd487eff99c33d4a90"
+  },
+  {
+   "path": "src/air/protocol-diagnostic-recorder.js",
+   "sourceSha256": "ca2b42081e99b78a0f019173e3a9d8f1d5354be3fb8de4c89809b5a3c5b6aadb"
+  },
+  {
+   "path": "src/air/qualification-monitor.js",
+   "sourceSha256": "0290a9dc3ebaf80d14f85d59212892cd0dfc8c6482498c4f511cc1ebb4aca97b"
+  },
+  {
+   "path": "src/air/startup.js",
+   "sourceSha256": "b71d5eccba8770aff833f16678851e3b7b322df5d4e121304f7d5d6ccb08eaca"
+  },
+  {
+   "path": "src/air/web-readiness.js",
+   "sourceSha256": "2a876f424b2d5e9a0e0409d0873aeb17a8a24bf2544385803c364ce9d4b755e2",
+   "changed": true,
+   "sha256": "3f719a27af66671ab85402a757a65f4e32efd8c7c0d81c77e2b9e67ca669029a",
+   "reason": "续期未确认的账号不可用"
+  },
+  {
+   "path": "src/answer-text-stream.js",
+   "sourceSha256": "bab202998e5a85eef29104fc113b19818c7e03ae4b45870f946b589c12549d99"
+  },
+  {
+   "path": "src/app.js",
+   "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
+   "changed": true,
+   "sha256": "c0d6d0e85a9d4cb543f4f50ee5c9b58f73f44b4e3d323ab12c88d071d11ad904",
+   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号"
+  },
+  {
+   "path": "src/application-identity.js",
+   "sourceSha256": "229bf5fc3143021d1e9be425cd3108a451470b668cbcd3a2e84c4d270e6bc078"
+  },
+  {
+   "path": "src/application-scheduling.js",
+   "sourceSha256": "80ef8bcddc1bde8bcde1d1bf33799ea9d36e9986fa861b8fed0acfa0fcf8dc42"
+  },
+  {
+   "path": "src/ask-queue.js",
+   "sourceSha256": "4b42df42dd96fa683d745255ac41a6ac3c5d711edb7e553a695faeac91bba4fb"
+  },
+  {
+   "path": "src/async-account-directory.js",
+   "sourceSha256": "1f2282366728acaa2815bc45ca99321a228fae4f25b914438dae542322021e7b",
+   "changed": true,
+   "sha256": "51f68dc0b8308283ded576e6102a4189cc12568a92b99045707747c7d643f220",
+   "reason": "账号列表显示续期未确认；知识库 ID 改正后、重启之前不再写入新账号"
+  },
+  {
+   "path": "src/auth-maintenance.js",
+   "sourceSha256": "11a118480d26cb9c63c7f733abb62ae11fc8d09ece914f9d653587f1429c2e44"
+  },
+  {
+   "path": "src/bot-compat.js",
+   "sourceSha256": "eaec9b80e211e7bfb6fa2b474421a96c76f1dd47ea247276944d4d369155cf2b"
+  },
+  {
+   "path": "src/bot-pair-routing.js",
+   "sourceSha256": "eab832156f1e77b0984b8cf73a34fb650dcbf9043d7c1db5180f9addeff46bef"
+  },
+  {
+   "path": "src/bot-recent-context.js",
+   "sourceSha256": "8fe4b9d9507ccb83f5cbcf5420a16432f9652bf61db880f3360dffacc64603e7"
+  },
+  {
+   "path": "src/bot-server-glue.js",
+   "sourceSha256": "870cfaf66d66c006740cd08f91ef255a6fbf0f657a5805688d240decbd97884c"
+  },
+  {
+   "path": "src/chat-presentation.js",
+   "sourceSha256": "3776a7ebf33375bb6eb332a7992e4d27d1ebc241dc7d5b1a6f343611eaaeb7da"
+  },
+  {
+   "path": "src/config.js",
+   "sourceSha256": "8f821357be449629927cf98498dd31a7b053d690d675941b5710df1e00eebf5c",
+   "changed": true,
+   "sha256": "2f3acc3fdb234298c97f43dc3075ee8398abb65f3485e11793bcc002e0414187",
+   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关；内部令牌可由启动环境给出；新增监听地址设置"
+  },
+  {
+   "path": "src/conversation-store.js",
+   "sourceSha256": "65400619d9b1e07fd55ce07371c4a997a790c92d8e176129de98926bfc1f30e7",
+   "changed": true,
+   "sha256": "994cddb27af5ff1e27e45947237fe24c1df775b66e19b9ae98352f2b268d501c",
+   "reason": "改用 packages/ima-core"
+  },
+  {
+   "path": "src/durable-qa-failure.js",
+   "sourceSha256": "df9d83630d18c33ee1aef1e197edff84147f7861ffc2a3c27aa3c1b8c5a184e7"
+  },
+  {
+   "path": "src/durable-qa-jsonl.js",
+   "sourceSha256": "33765bfb513d7c27004faabd18907201249b618000617c1f80db2701ca47dc6e",
+   "changed": true,
+   "sha256": "c82b4a0aaed8934b2c66104790143760d4f2c6d91018dcad047a4edf9dcd4df9",
+   "reason": "导出目录落盘函数"
+  },
+  {
+   "path": "src/durable-qa-routes.js",
+   "sourceSha256": "0ac6ac69079c7ea423ee7d8896936e69ebd86fb7be35c615ed8b2388d974eb5c",
+   "changed": true,
+   "sha256": "6a4d733a2098943781c23519fb9e7996bb945fdbeadef5d710c46a096a9180bc",
+   "reason": "补运维命令；任务列表不列正在进行的直接提问"
+  },
+  {
+   "path": "src/durable-qa-store.js",
+   "sourceSha256": "c36a052df0edc6bd8319ee75aa0b1378316f66be02d5f6cd41a2d2f4b675f123",
+   "changed": true,
+   "sha256": "eef5c64b3b51f6399329c4c303e72a84f2b751a09cd9011bb2f805d195290fe8",
+   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者；可一次写成已发出的记录，做完即删；持锁时记下持有者；结束任务的写法供恢复共用"
+  },
+  {
+   "path": "src/durable-qa-stream-buffer.js",
+   "sourceSha256": "32483dbde60a055d9093e3c2098427304e51bd3a389380cd28fb07e839971e60"
+  },
+  {
+   "path": "src/durable-qa-tasks.js",
+   "sourceSha256": "d4d781e7c40d210504c4b0f6558cfc06c7b25cf132f1767109113f1c131d5f9b",
+   "changed": true,
+   "sha256": "70d0266ba1a160bf76c51ee04b11dda7dce72d5e2da76c969d506c4c1579d15a",
+   "reason": "改用 packages/ima-core；补运维命令；直接提问也能作为任务记录：发出前落盘，答案先存再写历史"
+  },
+  {
+   "path": "src/elastic-account-scheduler.js",
+   "sourceSha256": "803883f9720223af2db503576ace4dc4d4990f3422a04e0f579003ed52679a0c"
+  },
+  {
+   "path": "src/elastic-validation.js",
+   "sourceSha256": "9c5898c50439fa880c4035a8cc868c2e6f252bb322f7359ccb33bceec2b93341"
+  },
+  {
+   "path": "src/enrollment-browser-bridge.js",
+   "sourceSha256": "53b3f13e284b9fc711a7fb35d9701ebb9bdb35bd36132231388573b51b3e8d23"
+  },
+  {
+   "path": "src/generation-store.js",
+   "sourceSha256": "bd59644ad54cdd39f88102b18421ea3b203a541d2cb2c1aba44c8cc4e6548b11"
+  },
+  {
+   "path": "src/guided-deployment.js",
+   "sourceSha256": "4a0753637df7b2f8c058a353b9c0eb8f27ed77e096c5fa354f03f1156550de95",
+   "changed": true,
+   "sha256": "d82f3d2d0b8a0538527b507b567dc71c838d0123062e9fc3a6f75e062795c48b",
+   "reason": "确认数据卷不存在的新安装，首次启动前登记一次"
+  },
+  {
+   "path": "src/history-export-preflight.js",
+   "sourceSha256": "83960a7fcfb69e537f38c4ff6054f79870402240f3a10d8e1b9fd5485220d71d"
+  },
+  {
+   "path": "src/ima-answer-profile.js",
+   "sourceSha256": "2c50ee51585661896040469522e24e4e3d6bad13bc969bc5eac5c21568c18ee9"
+  },
+  {
+   "path": "src/ima-knowledge-agent-contract.js",
+   "sourceSha256": "e172a192f36155c8aad2a8e3f4b3894c6c71f15a0fe7d50f2ef760fa7f36fa29"
+  },
+  {
+   "path": "src/ima-upstream-protocol.js",
+   "sourceSha256": "90a887371ca905586fa52a818a0757956bdfbf0bcf9c667486e3554a1cbfafe8",
+   "changed": true,
+   "sha256": "231d9e5fbaa566ea22b82e7f79148bb5d972d6b498d0da25d49fac2ce6415daa",
+   "reason": "修复同名来源漏计"
+  },
+  {
+   "path": "src/ima-web-agent-client.js",
+   "sourceSha256": "989baeba9391d21a837cc70f6e04bcaf6f6dc4ba70c2a4cb8fd3758f84042630",
+   "changed": true,
+   "sha256": "5f8fd8a2b6cfd32a0bac88fa0800c72ac51969309fc0db6547aa96ee7b5a52bd",
+   "reason": "续期先记录再发出；区分明确拒绝和结果不明"
+  },
+  {
+   "path": "src/ima-web-agent-pool.js",
+   "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703",
+   "changed": true,
+   "sha256": "7ca3213382e95e7f4e6cfa35d303c9c3de73f2a7b4bf3417b099430580c0ef33",
+   "reason": "续期未确认的账号不再调度"
+  },
+  {
+   "path": "src/imapy-kernel.js",
+   "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
+   "changed": true,
+   "sha256": "0cd361357a14da02202415f00217ad9e86d2de2a099101b7b114dd93aad0d403",
+   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取"
+  },
+  {
+   "path": "src/internal-ask-idempotency.js",
+   "sourceSha256": "ff6a4efc8060bd95c4b43117cdf0ff183f1598360cc11ebdb38018aa59905428"
+  },
+  {
+   "path": "src/offline-transfer-apply.js",
+   "sourceSha256": "0ef543b3b0eaa2d1fdd56288d7b48f2f5c15bafb61cbbb4dee8687f65e32def1",
+   "changed": true,
+   "sha256": "b331473db3c86db4f41e2af1688f6e5ae93c0e93387e6e309c8f978eab51dc99",
+   "reason": "续期未确认的账号不转移"
+  },
+  {
+   "path": "src/operations-metrics.js",
+   "sourceSha256": "bb04d396a7ee58bfc190a3a2e45a52f1c616dbdd611f7af87a4bf6722430ab48",
+   "changed": true,
+   "sha256": "5a0193688ceadf452dd86439162768d60a45331b25eda21ac4d8f26df842d17f",
+   "reason": "补运维命令；新增未填知识库 ID 的拒绝原因"
+  },
+  {
+   "path": "src/operations-overview.js",
+   "sourceSha256": "12bac6a55d99729ccbea30b1e600f20b483ede6372c2baa20f823b4dd1c67d67"
+  },
+  {
+   "path": "src/operations/actions.js",
+   "sourceSha256": "01487220bb6c81c444aa6d56d3f1d98f2993cf54240b4c9fda6092a292109ad0"
+  },
+  {
+   "path": "src/operations/history.js",
+   "sourceSha256": "43d8a272f82ed2d91a982f4ace4e1cf6d9cde93b604844b74a0207f51e87d7cf"
+  },
+  {
+   "path": "src/operations/recent.js",
+   "sourceSha256": "c8b3b823c4de7c814090f54af3e6284f1c34997d2c6a8d313a2a9ce738ba9b6d"
+  },
+  {
+   "path": "src/operations/runtime-view.js",
+   "sourceSha256": "576cf1e1f36c08c92c4362c1a5ebe4a9501a853f6fae3fad363bb65ad4fe1f2f"
+  },
+  {
+   "path": "src/operations/status-proxy.js",
+   "sourceSha256": "6a0d4addb238104f6418d92f1ce6124b0bd082ac776a5e9f36339c72266e1ec0"
+  },
+  {
+   "path": "src/operations/status.js",
+   "sourceSha256": "2298f91ed78b417e555f096b5f07ee9d5e6503eb1683cda0b73ca9512ff95123"
+  },
+  {
+   "path": "src/prompt.js",
+   "sourceSha256": "01450f7855e232b6a030d953139eef620a436c1c321be2ef5e1cc1ef68457f34"
+  },
+  {
+   "path": "src/provider-a-capacity.js",
+   "sourceSha256": "ebb659a026c9c01cab9fee5d4039208105fc72fac5021c1b6895a9584f89a26a"
+  },
+  {
+   "path": "src/provider-a-release.js",
+   "sourceSha256": "4cb73fe92956fb78ccd0b710625684b0de111b7718721e09aaec6859f4ad2f65",
+   "changed": true,
+   "sha256": "f0812fc1efbf667166d70666ab0fc5e376fc1082996fff0bbaee406b62d53a6c",
+   "reason": "生成的数据路径改为绝对路径，并写出演练报告路径；新装配置可写入监听地址"
+  },
+  {
+   "path": "src/rate-limit.js",
+   "sourceSha256": "4d91ae6a32c5de33011c1131f82342b4c9886aed4478ebb3db137228146b57f3"
+  },
+  {
+   "path": "src/release-metadata.js",
+   "sourceSha256": "572bc8747822053f405821dc69f94146a5c65f045cf623c35bc967a45504360c",
+   "changed": true,
+   "sha256": "a9352e365804064e818c086494eb7264062b022cfcf7ecf06cf985e143a86a51",
+   "reason": "单独包里也能给出提交号"
+  },
+  {
+   "path": "src/runtime-env.js",
+   "sourceSha256": "4a3d7980da35a80ea38f8952849c8ebff8c5a1e90b116a24b00e886f2a734084"
+  },
+  {
+   "path": "src/shared-kb-target.js",
+   "sourceSha256": "6830857ac9561b1d1e874036f665ba38bf35217a7a3c9cf72acbfeda03665818"
+  },
+  {
+   "path": "src/source-preview-network.js",
+   "sourceSha256": "ebd40f01b8c60d7a67a3394813c2b2c1bea0cf84ed6b535f18e3180fd0af054e"
+  },
+  {
+   "path": "src/source-preview-routes.js",
+   "sourceSha256": "ffe72546eca12fff275211887f7ad5e06aa1449b82d5c794f984b5210baf6690"
+  },
+  {
+   "path": "src/source-preview-worker.js",
+   "sourceSha256": "757a1780907b8e2d333573b7f4148655191c58a83e999a08472c53925d0bff3f"
+  },
+  {
+   "path": "src/source-preview.js",
+   "sourceSha256": "7a45719612f57cf5d8ae4053ec6fdce16f52ab95fef707aff61d2cf1e25027a4"
+  },
+  {
+   "path": "src/source-retirement.js",
+   "sourceSha256": "a31c8a48c984b2a91df24f9b4756ea8b7d00b3696af2ecdfe7ef6a8004feb446"
+  },
+  {
+   "path": "src/store-commit-worker.js",
+   "sourceSha256": "9e3b41a6f7eee215bbaec7b209d37057af1e601dff9072d67b10a644c34c502c"
+  },
+  {
+   "path": "src/task-transport.js",
+   "sourceSha256": "6c711ae982fb8b0085f613244839ca63988888775c8d443174338c381751e136"
+  },
+  {
+   "path": "src/web-agent-account-directory.js",
+   "sourceSha256": "295bd0b4041cc45fbe8788bd1bdbd0ba3d39de1ebf4c56b8962fdb9e028158c4"
+  },
+  {
+   "path": "src/web-agent-enrollment.js",
+   "sourceSha256": "278ec1d5e4587ff4398066a3b3c00982e4c7413158df57f883a38a98e0dca26b",
+   "changed": true,
+   "sha256": "bd00412ad76811cf69864fc15413a63fb4ebde1aaebd57e59fcce278e75156b0",
+   "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；新登录可保存设备信息；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；引导接口可跟随进度、不发起测试提问，并等浏览器收干净"
+  },
+  {
+   "path": "src/web-readiness.js",
+   "sourceSha256": "412607906da152143c38a5e56dadc297bfc3b9cf88bc0d746564b88e882852ff",
+   "changed": true,
+   "sha256": "6d3e0cf1b85d8c83f48c8a6ffab1fa9690391657057056fb3096b3c69fea8702",
+   "reason": "续期未确认算需要重新登录；验证时可告知问题是否已发出、因何结束，供引导接口判断，返回不变"
+  },
+  {
+   "path": "test-support/benchmark-source-preview-worker.cjs",
+   "sourceSha256": "7e00c21e4d666c710e7220fc9cbd763e98a2b5866958ff845c6f0440ac46dbf1"
+  },
+  {
+   "path": "test-support/block-real-ima.cjs",
+   "sourceSha256": "f546dfff50db04d831afde80e3c5cc9da1aaec67b1ec3162e9de260b75313310"
+  },
+  {
+   "path": "test-support/imapy-fixtures/bound-session-history.json",
+   "sourceSha256": "c949d4c8e8b0b5fcd067d954a23f95494b6b59cc5a21c0d6c2735d4efc34fe05"
+  },
+  {
+   "path": "test-support/imapy-fixtures/general-chat.json",
+   "sourceSha256": "50c68aae3378ee5ac5db7d596f19af40ab8f566cd7fe2770544f7efbe407a40f"
+  },
+  {
+   "path": "test-support/imapy-fixtures/knowledge-sessions.json",
+   "sourceSha256": "ae9ddbaf0d65b437ba6872708eb9fe02657b7dc51869f369cc15c94a0e1c8456"
+  },
+  {
+   "path": "test-support/imapy-fixtures/library-selection.json",
+   "sourceSha256": "266c5038e9aa95d75956c9cb581a77e1e2ab899c017cfea2004bed1c771c89c8"
+  },
+  {
+   "path": "test-support/imapy-fixtures/scoped-agent-session-history.json",
+   "sourceSha256": "87f17ee2da44ec7655438082b3be49d1504e1d9c700d861a2f49dbf48620a0f9"
+  },
+  {
+   "path": "test-support/imapy-fixtures/wire.json",
+   "sourceSha256": "a1ab2129003ef2e8ed602c673f3b7bc7d7c383cac283c1bc8ff8ce2e02c7fbc4"
+  },
+  {
+   "path": "test-support/imapy-sandbox.mjs",
+   "sourceSha256": "1e36628624e7445d0b4868b3afd27dd01e1bde4bda741337f453022efbb05096"
+  },
+  {
+   "path": "test-support/imapy-upstream.mjs",
+   "sourceSha256": "367b4aea1b00245afb5c2285ea981e4c8bc9ff00c16cba4db5c6150983c1b752"
+  },
+  {
+   "path": "test-support/mobile-ui-checks.mjs",
+   "sourceSha256": "a60d146a7aad8c378c0aeb5f2c1fb2da64d96cc37c3143346a975d9791143b39"
+  },
+  {
+   "path": "test-support/mobile-ui-fixture.mjs",
+   "sourceSha256": "0e2bc2b7365c24a0f21990a3d05d8aa292b3a525d5d9e753b4272626f71415fc"
+  },
+  {
+   "path": "test-support/mobile-ui-page.js",
+   "sourceSha256": "15d395bdc03b1fa5fee2dadead3ad5b19342907a44dc4adaa5710cc08967b314"
+  },
+  {
+   "path": "test-support/operations-fixture.js",
+   "sourceSha256": "dc42e0786156b8fa98e031b68aa15589aa9f605e25b6184f41a7ed99e3b2054a"
+  },
+  {
+   "path": "test-support/paired-sandbox.mjs",
+   "sourceSha256": "9c7b3e9909a47dab35e50f817d88b5b16ac4ff0f5c0eb46fe19e3aa617f3abe7"
+  },
+  {
+   "path": "test-support/recovery-ui-checks.mjs",
+   "sourceSha256": "67bcb3f5e08bc04747b95bdc2a1a3b5c70b1c38502fc3c2c170018a2ab023886"
+  },
+  {
+   "path": "test-support/recovery-ui-fixture.mjs",
+   "sourceSha256": "c418856f6886ee139c39b4950048213abd20e0aff3068aad044adad0546ee333"
+  },
+  {
+   "path": "test-support/source-preview-ui-worker.cjs",
+   "sourceSha256": "1d5315d5a0bf26644a8fb95dd465b3e9e123bdbad7956d5e80ef0cf73519c7f8"
+  },
+  {
+   "path": "test-support/source-preview-worker.cjs",
+   "sourceSha256": "6937d1c90e29f224a18978397add9c5dd335f369f557c0e7176b941cbcda01a6"
+  },
+  {
+   "path": "test/account-health.test.js",
+   "sourceSha256": "58e1a9ff3fe01762caef327469d1c9a275f96143e653f7e924043b51d902ffbc"
+  },
+  {
+   "path": "test/account-management-view.test.js",
+   "sourceSha256": "c2cda0275241aea0746c970350f319978aaf826b2e73cdda1d32ccbb142d800b"
+  },
+  {
+   "path": "test/account-persistence-diagnostic.test.js",
+   "sourceSha256": "c8e4965592db73b8d9171c92e06ab36f90b04b81cd01176cbce7c28da52693cc"
+  },
+  {
+   "path": "test/account-pool-exercise.test.js",
+   "sourceSha256": "fc66fd45fb6f86c830bed946f2a3865f0aabd9b0623f938840ca5698cfa1c049"
+  },
+  {
+   "path": "test/account-transfer.test.js",
+   "sourceSha256": "369ca262193caf1a2fd401a1dcf3a722f5999a4f6dd748b41b135ee537a125bd",
+   "changed": true,
+   "sha256": "33da1032f5afaf6f404f035c135d8c6d00e40a291f8ed10e4d7f8dc3a96d99e6",
+   "reason": "续期未确认时拒绝转移"
+  },
+  {
+   "path": "test/admin-backend-contract.test.js",
+   "sourceSha256": "eedfe8cd1a630dad1c9741b353cb26245ea8c21698a300a2f1e48838b51c5633"
+  },
+  {
+   "path": "test/admin-experience.test.js",
+   "sourceSha256": "67666008b6ad2c7474b910227cfa79c5fffebd69af3b16d5981d2c8994a64eb3"
+  },
+  {
+   "path": "test/admin-ui.test.js",
+   "sourceSha256": "98975df94b8140007bac22ef9a19afd3e7ab338f721a5ec1d98981482693c2b0"
+  },
+  {
+   "path": "test/air-admin-consent.test.js",
+   "sourceSha256": "4797e448931261bd0ff7c8f71f5f280b61a42f4adfad5606d694c76733e25991"
+  },
+  {
+   "path": "test/air-classic-knowledge-contract-proof.test.js",
+   "sourceSha256": "2b0c2c8f8642a4bc9a061573a654923cfa2cda5da36c8e2b2a721d893a3f2ac0"
+  },
+  {
+   "path": "test/air-client.test.js",
+   "sourceSha256": "a30c732f95ca4fc8cd6442f1bce0dd0e9208b06dd5fe7784ca9a2a75f9154162"
+  },
+  {
+   "path": "test/air-ima-client-identity.test.js",
+   "sourceSha256": "4da16e44f947c066688f9be929211017f43c88baf78dde50ea75f0562ed9a6dd"
+  },
+  {
+   "path": "test/air-ima-first-party-client-context.test.js",
+   "sourceSha256": "a5fa3eac736af20347b6fb31fb880cfb1acf8fc1793dca4bde8d8ae096587a7c"
+  },
+  {
+   "path": "test/air-knowledge-agent-qualification-job.test.js",
+   "sourceSha256": "3e5edb7874fa1666c037cccc7452929c5299a15c3d72f809f84643c3c5e054ff"
+  },
+  {
+   "path": "test/air-protocol-diagnostic-recorder.test.js",
+   "sourceSha256": "aceae1bd4df6f22ae7d259b906f1d34e370bb4b675c2b3d48d23ff0f4ea5fdbd"
+  },
+  {
+   "path": "test/air-qualification-monitor.test.js",
+   "sourceSha256": "3f0ef92a863877071521943a5f23da1b8ed9b65b94ded579afd74a5d3ab4ad92"
+  },
+  {
+   "path": "test/air-queue-capacity.test.js",
+   "sourceSha256": "0444ae6891d7d2d5250b30a0adcf1bbd40d448e34b7f387100930a3255ef8bf1"
+  },
+  {
+   "path": "test/air-runtime.test.js",
+   "sourceSha256": "cefae1daa14fdcab1661d97d74a8c8458536f3ac206a898ee69e2a1e439e99f0"
+  },
+  {
+   "path": "test/air-startup-acceptance.test.js",
+   "sourceSha256": "fddf5e17779c43bf954a328c6e1b7a809531ca95b0ba1bc8f28e139f75c91e34",
+   "changed": true,
+   "sha256": "b72e6022df209f32e6fe7f227a02cd5e50667ced8bfd1ba5bea323bb785a9cd6",
+   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口；镜像与单独安装的布局带上 ima-login"
+  },
+  {
+   "path": "test/answer-markdown.test.js",
+   "sourceSha256": "7cdaa15adf14ff13cf040d71537a469668511830ec4e2bcea2c9713eed2e96b6"
+  },
+  {
+   "path": "test/answer-renderer.test.js",
+   "sourceSha256": "9a02c8e02aff93230c8785c03a627954164fab625828ddb2406cfa85849622a1"
+  },
+  {
+   "path": "test/answer-text-stream.test.js",
+   "sourceSha256": "0b7d5eae035308a8bdb1f04774edc25431fc5d03a0c03944377e77b2b1fdc1df"
+  },
+  {
+   "path": "test/app.test.js",
+   "sourceSha256": "106b6b9bafd8abbe605d03f6e073c904ae2c8f51173248193eadc63b907c083e",
+   "changed": true,
+   "sha256": "ab94850ff1b2683b002727558239580ff5a05fa69e98c42a5ae9567ca12a44d9",
+   "reason": "只改额度错误类的引用路径"
+  },
+  {
+   "path": "test/application-identity.test.js",
+   "sourceSha256": "ad971510ed2809a5b196c3a41c635511212f75444c139d80a0e2e204ab6ca7a9"
+  },
+  {
+   "path": "test/application-scheduling.test.js",
+   "sourceSha256": "61e6e7159d62b5a0fb9b6748a08d6dc20dc31a75f7e7101bdb2caead84dbc396"
+  },
+  {
+   "path": "test/ask-queue.test.js",
+   "sourceSha256": "d730a947e003e64ee1a4ea48e94caac1cdfe942802fe2800986e19c4ae4e58f8"
+  },
+  {
+   "path": "test/async-account-directory.test.js",
+   "sourceSha256": "21ef1db00c6a2c70be1b1730fbd796a57041d25595a42da673b4b37fb231f88b"
+  },
+  {
+   "path": "test/auth-maintenance.test.js",
+   "sourceSha256": "851178be4ed60b3cc73841eb460d7e4170dd8b0128f2a841a5b36428b8ec5515"
+  },
+  {
+   "path": "test/bot-adapter.test.js",
+   "sourceSha256": "44a82a9e34afc818926b4e3444a585dae5f3f42d85def60ff9b002a0844a0acb"
+  },
+  {
+   "path": "test/bot-compat.test.js",
+   "sourceSha256": "415b679d401f62153f0bfdcf022193fbc4affbc2bddc3fd6f090fef56256a920"
+  },
+  {
+   "path": "test/bot-default-imapy.test.js",
+   "sourceSha256": "ea3820aa62b56c1366491e64719ed5f6ccf2c49c4b40de80832059a7fd1bdbfc"
+  },
+  {
+   "path": "test/bot-knowledge-imapy.test.js",
+   "sourceSha256": "e99b46829b4ce636a96ffea0da0c3103f813610670f76faa71445ba53d12a8cc"
+  },
+  {
+   "path": "test/bot-mount.test.js",
+   "sourceSha256": "522a07ede7070a2e4f6c673c92eb7013da06bc3f20be4e3ff459a8ed4bdd778d",
+   "changed": true,
+   "sha256": "24c1e98eb35c330ea1a748c082f65affbdceb52d96314ebdfceef118177ebbc2",
+   "reason": "可在打开开关后整份重跑"
+  },
+  {
+   "path": "test/bot-recent-context.test.js",
+   "sourceSha256": "cd581e50507ec575a09d59575f8966156e074f1997a0e30fb5ddc226a33446f4"
+  },
+  {
+   "path": "test/bot-server-glue.test.js",
+   "sourceSha256": "0e6e0e1e5874422bb2f2f331d761b4570fe35bba349a7d50cd42d3699644f223"
+  },
+  {
+   "path": "test/chat-controls.test.js",
+   "sourceSha256": "09ddd44fe79abaf67497b0c83b508eeff9b146d4ccb7e11d29ec3384f03dc6fc"
+  },
+  {
+   "path": "test/chat-cover-deadline.test.cjs",
+   "sourceSha256": "bcd3075ac2b739af7f4c31249c50ba0fcf64c3e3a5233741c066de7e0f162d7b"
+  },
+  {
+   "path": "test/chat-presentation-ui.test.js",
+   "sourceSha256": "0ed8c0394231b9ab792126c4ac19cf4b3ed8dbddaa04a82602242100fbc911ae"
+  },
+  {
+   "path": "test/chat-presentation.test.js",
+   "sourceSha256": "838e534ccdd46537b0df26598179d050624ca4942089417c2ee73658c29ab18c"
+  },
+  {
+   "path": "test/client-answer-flow.test.js",
+   "sourceSha256": "fc27f13e34ce23bc8aedc46baf6706122b86a999c03fd7d3590fd3f013f23e97"
+  },
+  {
+   "path": "test/client-durable-tasks.test.js",
+   "sourceSha256": "9b27cdf77fa64afde532531e2ab89783f21a3d2fdb8c39e643ffe887e10c31c7"
+  },
+  {
+   "path": "test/concurrency-probe.test.js",
+   "sourceSha256": "b22549d7e79d5120d88b9052de68011ed9d70e978ab781dcc43971c5e3380080",
+   "changed": true,
+   "sha256": "e6c509f9d97ce2374b85cf3f01490fc5300ee4b9983ad2699df8e5c0d2f35bc9",
+   "reason": "不写地址就不提问"
+  },
+  {
+   "path": "test/config.test.js",
+   "sourceSha256": "398b4981503803d6b566f41479b879cfb5dbda5345306992426dcd127d99565b"
+  },
+  {
+   "path": "test/context-reference-sources.test.js",
+   "sourceSha256": "b4ac1b42538f2ed8a393ffa52e2f3c28d843a8ba6ce7d38a752822b32a51e72e",
+   "changed": true,
+   "sha256": "e7e1cb5fab0a3e664077c7b65e1e822dbabc982e5b9d7a95a0719bc086b82dc5",
+   "reason": "改用 packages/ima-core"
+  },
+  {
+   "path": "test/conversation-store.test.js",
+   "sourceSha256": "ecf98474845e3441415a25b8c93f34d5f9b57907e2b85033102590a48afb7470"
+  },
+  {
+   "path": "test/credential-generation.test.js",
+   "sourceSha256": "bd0cba5c66af87349f751c6cdb30ca26fdf5f9c7428f6738a1f6afafd3f154a4"
+  },
+  {
+   "path": "test/durable-pair-retention.test.js",
+   "sourceSha256": "91fc17bc4afdb109be12d0d2c693813feddb441c3ab6c670cb533e7a8aa60006"
+  },
+  {
+   "path": "test/durable-qa-jsonl.test.js",
+   "sourceSha256": "13a800eeaed3b6f045f758132fe2bf1e34f1ee88dec46357245df2fc7abde0be"
+  },
+  {
+   "path": "test/durable-qa-soak.test.js",
+   "sourceSha256": "f3f4d84789f648d8646c401345a80d8f72aefc20c3524f61ffc31061ff62060e"
+  },
+  {
+   "path": "test/durable-qa-stream-buffer.test.js",
+   "sourceSha256": "c000e0b2627d03a8e21909b4188fcf82189d7a04dbb435fe957808c87873c68b"
+  },
+  {
+   "path": "test/durable-qa-tasks.test.js",
+   "sourceSha256": "cd11301c92b2be65762b515e810db45cf8b7fb305a530bf51bb4f32c34cc83aa"
+  },
+  {
+   "path": "test/elastic-account-scheduling.test.js",
+   "sourceSha256": "6062d71418b3672cba9777658b55f3d6061cda7939b6c844b972de6f50660004"
+  },
+  {
+   "path": "test/enrollment-activation.test.js",
+   "sourceSha256": "dc12bc1bfbbe18e65437df01b0d53360b2269d6159f3a0995edd51f9a97ef242"
+  },
+  {
+   "path": "test/enrollment-browser-bridge.test.js",
+   "sourceSha256": "f3ecc26e0238f0784c1ce522375af3a1353e59d43413db099a9d82cecdf4e0cf"
+  },
+  {
+   "path": "test/enrollment-browser-helper.test.js",
+   "sourceSha256": "d13a9e0303238dc12fe15a8793e0ff94da03a38b7d6f07ecf4c17c8a56d23f49"
+  },
+  {
+   "path": "test/enrollment-cancellation.test.js",
+   "sourceSha256": "13f106b36dfec4ce29a7c7b65e1e4dd69a48eedf2efdd668b16eaa37e84fa6de"
+  },
+  {
+   "path": "test/enrollment-management.test.js",
+   "sourceSha256": "2a1bafd3ae51e2056d00fa40391b96f78662798b135be51a6e8fcc48e27ee391"
+  },
+  {
+   "path": "test/enrollment-name-ui.test.js",
+   "sourceSha256": "988c7b5829c5ad35547ec552c306a1aad36bff6a3e735a834bb707ef7064ed43"
+  },
+  {
+   "path": "test/fixtures/elastic-five-session-observation.json",
+   "sourceSha256": "1ad5cf6085a2f9053dd0097cddfedf1dce33e76785d122ef57085f828851142f"
+  },
+  {
+   "path": "test/generation-store.test.js",
+   "sourceSha256": "0e17a5defcba3c49101a7ac2326c16085f12ce5dd33a7dff447230480d90fb25"
+  },
+  {
+   "path": "test/guided-deployment.test.js",
+   "sourceSha256": "c6f2e599a89a830f6826309c1b208c36bab04a63ab5c0937bc4d77462c57a4d0",
+   "changed": true,
+   "sha256": "d5453344668824a4441f25c308c7a7a9412ae98e919bd1e8a7ed05d163b6ca7d",
+   "reason": "增加新安装只登记一次的断言"
+  },
+  {
+   "path": "test/helpers/share-metadata.js",
+   "sourceSha256": "637113c9ca2a5d19df53d1a4d4c4197c4bd0c58f67589537518c0e2be9588474"
+  },
+  {
+   "path": "test/history-export-preflight.test.js",
+   "sourceSha256": "ae5d898acad562f60d80829a4e487ac9e74a9bee0e9915b08759af3ec3809eca"
+  },
+  {
+   "path": "test/history-native-adapter.test.js",
+   "sourceSha256": "cd01b49f70436177bfce3ad2037d0cfc01199b03c19ea2ee56d5828cba3d6db1"
+  },
+  {
+   "path": "test/ima-web-agent-client.test.js",
+   "sourceSha256": "a7f81705b11641bf7c0fdfafb8ab228ab3e0b1645891852dddfbae4b5a8df9b5"
+  },
+  {
+   "path": "test/ima-web-agent-pool.test.js",
+   "sourceSha256": "5534f654b9f45d490229a9c8a89ef35ab21a5207d4ae7648766539814feb0994"
+  },
+  {
+   "path": "test/image-release.test.js",
+   "sourceSha256": "c868b2ceee16f323519671eb0687fae0732470bb96855a8a0a67c75ee63bd70f",
+   "changed": true,
+   "sha256": "deed34c93308d9cdf96349c0badd696f7c2fb265430ef927301d885c45e9f5c8",
+   "reason": "镜像从仓库根目录构建；测试名称改为共用包；合并版没有发布镜像，默认镜像仍是原项目最后发布的版本"
+  },
+  {
+   "path": "test/imapy-kernel.test.js",
+   "sourceSha256": "05b10a8d4db6686d55eeb3fabde2c9d08e0d886d4256c6f719b5758138e16d61"
+  },
+  {
+   "path": "test/internal-ask-idempotency.test.js",
+   "sourceSha256": "ede9db0711f950279f802ed07b5f1077d8b4e4c58b0c3414a57853111a760788"
+  },
+  {
+   "path": "test/knowledge-agent-version.test.js",
+   "sourceSha256": "f5883bb56db5e81cb991a4b9c5ebda87a521e76f4a16e8a4ced92d21aed67000"
+  },
+  {
+   "path": "test/mobile-ui-launcher.test.js",
+   "sourceSha256": "dc56426c5f4f335bf8d54ade0d309d90ad319cd7234bf0988e734f2d8e0d499d"
+  },
+  {
+   "path": "test/model-picker.test.js",
+   "sourceSha256": "7b68abda4299afae709028707c652272a08ff0798e23b405822a7a59c3546a08"
+  },
+  {
+   "path": "test/model-policy-paired.test.js",
+   "sourceSha256": "efb0c1d47b10611c2d97296f07ee9df952556b9694d1601cedf16b56ef04e8d3"
+  },
+  {
+   "path": "test/native-web-contract.test.js",
+   "sourceSha256": "852c18f28eb8647c1c90ba095b18de8c00240d63d268cb1d18bc51d3c255bbe7"
+  },
+  {
+   "path": "test/offline-transfer-apply.test.js",
+   "sourceSha256": "635b4303eb526851bb670a3955a8350dc8a946b677895fc7793e29ac0ff9a0e0",
+   "changed": true,
+   "sha256": "4a5c3265208cb60f9fc1c7fcc18a62873270582751df118b38916d4fcfd41725",
+   "reason": "第二入口 server.js 未搬入，改为断言它不存在"
+  },
+  {
+   "path": "test/onboard-environment.test.js",
+   "sourceSha256": "9f9b0be5e6af838edf1612479cd4948799bb33f9547ce2ad3f51e751ce864fb8"
+  },
+  {
+   "path": "test/onboarding-verifier.test.js",
+   "sourceSha256": "ab6460439fa4197a6855a2b6b603e5eafd7294c204192cee33c8ac9a2f789550"
+  },
+  {
+   "path": "test/operations/admin-ui.test.js",
+   "sourceSha256": "e47a7a80d5b188cdf8de4d590b750fc67c1bac6ead4698c96e3ecba9033a3388"
+  },
+  {
+   "path": "test/operations/history.test.js",
+   "sourceSha256": "bc6ebf6d702eafe133d362b0c5b4bfa99b1b60297c14418e7ee80d0263b12729"
+  },
+  {
+   "path": "test/operations/overview.test.js",
+   "sourceSha256": "890161e1e5e779d39ad2b75f6cb8e29913564cc8c60e7c3c6f7281182eeb8888"
+  },
+  {
+   "path": "test/operations/poller.test.js",
+   "sourceSha256": "6a771b81e3a3f69a08d73a4f2cbc58501fe31ae95e65c9a661f12e5c60178e06"
+  },
+  {
+   "path": "test/operations/recent.test.js",
+   "sourceSha256": "1b0184e6e32eee8ea20b48f4fad7762e643bf0830078ad111ce9f8e4c3343d65"
+  },
+  {
+   "path": "test/operations/routes.test.js",
+   "sourceSha256": "9abef64265c4c823d63741bb078d25b0f96942a2d9f6cf937dc6a451204db30d"
+  },
+  {
+   "path": "test/paired-bff.test.js",
+   "sourceSha256": "60ed01e6913b2ffda7125487d79c7da077999c77e9ea3885eb04c3e71cbd910d"
+  },
+  {
+   "path": "test/paired-runtime.test.js",
+   "sourceSha256": "73849fef4ace881c240b4530c8c7c105ad4ba9b7aa2fe6b0eb26287b9a3ff9b9"
+  },
+  {
+   "path": "test/parallel-pairs.test.js",
+   "sourceSha256": "de8bd079b1cd7174bc39590a4bfda3c9d8b511c482baf93d3b17e111e577de84"
+  },
+  {
+   "path": "test/policy-slots.test.js",
+   "sourceSha256": "e05ecc53221ebb7992b8a678b04cc52599b8361351dc5c2ceead7914ba44a266"
+  },
+  {
+   "path": "test/production-admin-compat.test.js",
+   "sourceSha256": "5174eb1a08f9bfd036710643aca2504bc005822130d1aa704df4dfbc6d4698d7"
+  },
+  {
+   "path": "test/prompt.test.js",
+   "sourceSha256": "48f79045238a858c875733a1a9467fb5ef905b8226602c5e3b693f93df4e4aed"
+  },
+  {
+   "path": "test/provider-a-capacity.test.js",
+   "sourceSha256": "f3e7991729b432615e3fe4abec49bdc823e635496d540cd0d5ca92e10e524ca2"
+  },
+  {
+   "path": "test/provider-a-release.test.js",
+   "sourceSha256": "a7cdd6383363db7c13e4de83f33c8a362d4f024813bea7397b2903f9179b9d5a",
+   "changed": true,
+   "sha256": "2cb5315276aadf68f9633ad51721cd2864d19044cce1f277f6d228f6d554228a",
+   "reason": "期望值改为绝对路径，并新增绝对路径测试"
+  },
+  {
+   "path": "test/provider-a-server.test.js",
+   "sourceSha256": "beabd61e9d051fc012bb2d3c804422a897caea80a1d0af9776a332979d9d95c7"
+  },
+  {
+   "path": "test/qa-composer-layout.test.js",
+   "sourceSha256": "c0fb1bba004e9cb9b840d002c48d67f4af42d51838b1af2bfa08c2b6b3d058fb"
+  },
+  {
+   "path": "test/qa-experience.test.js",
+   "sourceSha256": "d95de53d09fe46cade937bfa8650b1fc5401d6df30947a97ca600212e8928cd0"
+  },
+  {
+   "path": "test/qa-failure-reason.test.js",
+   "sourceSha256": "2e20ef13bbc810f258ecf97a3897e125eb61e626f6728a77d66fd77a59036a14"
+  },
+  {
+   "path": "test/qa-task-observation.test.js",
+   "sourceSha256": "ef8f887a25e6a6d116a196a06aec9f2bf6a9f82e6318ee8e7bea6a8183cab94e"
+  },
+  {
+   "path": "test/readme-preview.test.mjs",
+   "sourceSha256": "c6499a5bae86e0693455fd2d17989f5f1ff5601f223d89dae372c6633700c6cd"
+  },
+  {
+   "path": "test/readme-story.test.js",
+   "sourceSha256": "1050fcb48f6f5320541d6456d9b82f2028ea0ac72b11758493e451a6121dd77a"
+  },
+  {
+   "path": "test/release-metadata.test.js",
+   "sourceSha256": "aa4acd94c4813d411457a2a757001b185b3119f236d4c72b201b936545afb42d"
+  },
+  {
+   "path": "test/release-version.test.js",
+   "sourceSha256": "8e2bdfd14670029ff901ed9bfaca00233e4962e792afaaacd4d2c94cb1de7fed"
+  },
+  {
+   "path": "test/runnable-slots.test.js",
+   "sourceSha256": "03480a660eaf0f95127aceae620e9a4acfec5229e44f689b281daa3664a43654"
+  },
+  {
+   "path": "test/session-affinity.test.js",
+   "sourceSha256": "c78d69cca086d12da50c7accf722195dbf2125a7288997f111ed75b2a8f53d28"
+  },
+  {
+   "path": "test/setup-port.test.js",
+   "sourceSha256": "edfc204ce94019a56f40a53247a6fe9910bae6cc07280e77496ef429d4c1da4f",
+   "changed": true,
+   "sha256": "6ed6c7f9860f0a9d179706fee2f99e8b1a7df1fa5773c723124a4303d40026a8",
+   "reason": "使用临时数据目录，不写源码目录"
+  },
+  {
+   "path": "test/shared-kb-target.test.js",
+   "sourceSha256": "3e333f4cb8e0b5d9da2b588790ba2f542899cf2e30609fa95ee0b992fe239e15"
+  },
+  {
+   "path": "test/slot-finalizers.test.js",
+   "sourceSha256": "9d3a2f898c3017aacf1348f315c834daa176055c57f8dbe260ec04d761ba9018"
+  },
+  {
+   "path": "test/source-preview.test.js",
+   "sourceSha256": "537b26909dd4bab5e0274ad9957e2804f84deef01c9d7d3ac0af43efa334fc45"
+  },
+  {
+   "path": "test/task-native-long-clock.test.js",
+   "sourceSha256": "a2686fdbae509af5529dce38c277703cd8606a21ffbc209581224aa2df7fb17c"
+  },
+  {
+   "path": "test/task-scheduler.test.js",
+   "sourceSha256": "b76562d4abb4a3fb0a92ab8d7f86029221bff290640d91c4a5115e1c52661f5a"
+  },
+  {
+   "path": "test/task-transport.test.js",
+   "sourceSha256": "1f31cbeacdd0de703b449d81c943edeca68f8e224b36ce5a140d23d504ca5697"
+  },
+  {
+   "path": "test/upstream-release.test.js",
+   "sourceSha256": "63c430384618d6c1185bd8530246431f20b2355f5dca3a7f66d77d045b821860"
+  },
+  {
+   "path": "test/upstream-stream-yield.test.js",
+   "sourceSha256": "77a7fd83fdae53408c656053f72d5039ba3b78499bff87659cb1f4ae19271ecc",
+   "changed": true,
+   "sha256": "faf576e9d48b47ff657965aefecbe6df40a903a20bf2489711b2707c794b17b9",
+   "reason": "只去掉文末空行"
+  },
+  {
+   "path": "test/web-agent-account-directory.test.js",
+   "sourceSha256": "39f174a64fdd6467b7a02f29f1b6e5a30ecb5cd5ced4392baf33cacbd5aed7fd"
+  },
+  {
+   "path": "test/web-agent-enrollment.test.js",
+   "sourceSha256": "722e7f377e73aea18a7c3c6804ac0af0f95c2f632847ed535644c597dd3053ff"
+  },
+  {
+   "path": "test/web-bff-example.test.js",
+   "sourceSha256": "0365cc0a2de4638c0f3c669f2d380dccbcd498ba1c971fde8fbaef900815e56b"
+  },
+  {
+   "path": "test/web-readiness.test.js",
+   "sourceSha256": "5f2f31af7b9628fb3e3dda3414afbb030d1f81482b73a93eaa3c12426aec8333"
+  }
+ ],
+ "added": [
+  {
+   "path": "src/startup-state-guard.js",
+   "reason": "启动防护"
+  },
+  {
+   "path": "src/openapi-quota-error.js",
+   "reason": "从旧检索客户端保留的错误分类"
+  },
+  {
+   "path": "scripts/init-state.mjs",
+   "reason": "登记新安装"
+  },
+  {
+   "path": "test/startup-state-guard.test.js",
+   "reason": "启动防护测试"
+  },
+  {
+   "path": "test/source-provenance.test.js",
+   "reason": "搬入清单测试"
+  },
+  {
+   "path": "source-provenance.json",
+   "reason": "本清单"
+  },
+  {
+   "path": "Dockerfile.dockerignore",
+   "reason": "镜像构建输入白名单，替代 .dockerignore"
+  },
+  {
+   "path": "scripts/pack-standalone.mjs",
+   "reason": "带 ima-core 的单独打包"
+  },
+  {
+   "path": "test/core-replacement.test.js",
+   "reason": "换用 ima-core 的逐字段对照"
+  },
+  {
+   "path": "test-support/core-replacement-record.mjs",
+   "reason": "对照用的合成输入和记录器"
+  },
+  {
+   "path": "test-support/core-replacement-baseline.json.gz",
+   "reason": "原服务对同一输入的输出记录"
+  },
+  {
+   "path": "bin/imapy-service.js",
+   "reason": "运维命令入口"
+  },
+  {
+   "path": "module.json",
+   "reason": "机器可读的模块说明"
+  },
+  {
+   "path": "docs/MANAGEMENT.md",
+   "reason": "运维命令说明"
+  },
+  {
+   "path": "src/ops/lifecycle.js",
+   "reason": "停止接单与等待任务"
+  },
+  {
+   "path": "src/ops/readiness.js",
+   "reason": "能不能答"
+  },
+  {
+   "path": "src/ops/control-channel.js",
+   "reason": "本机控制口"
+  },
+  {
+   "path": "src/ops/state-files.js",
+   "reason": "数据清单与只读核对"
+  },
+  {
+   "path": "src/ops/service-config.js",
+   "reason": "配置读写"
+  },
+  {
+   "path": "src/ops/backup.js",
+   "reason": "备份与恢复"
+  },
+  {
+   "path": "src/ops/fence.js",
+   "reason": "数据占用锁"
+  },
+  {
+   "path": "test-support/synthetic-ima.cjs",
+   "reason": "进程测试用的合成 IMA"
+  },
+  {
+   "path": "test-support/service-process.mjs",
+   "reason": "启动合成服务进程"
+  },
+  {
+   "path": "test-support/disk-fault.cjs",
+   "reason": "磁盘写满与中途被杀"
+  },
+  {
+   "path": "test/service-commands.test.mjs",
+   "reason": "运维命令测试"
+  },
+  {
+   "path": "test/service-process.test.mjs",
+   "reason": "启停与断电测试"
+  },
+  {
+   "path": "test/service-disk-full.test.mjs",
+   "reason": "磁盘写满测试"
+  },
+  {
+   "path": "test/service-readiness.test.mjs",
+   "reason": "能不能答的单元测试"
+  },
+  {
+   "path": "test/data-round-trip.test.mjs",
+   "reason": "与原服务的数据往返演练"
+  },
+  {
+   "path": "test-support/crash-point.cjs",
+   "reason": "在指定位置中断进程"
+  },
+  {
+   "path": "src/device-context-store.js",
+   "reason": "设备信息文件的核对、读取和原子写入"
+  },
+  {
+   "path": "src/enrollment-device-login.js",
+   "reason": "用 ima-login 在接入浏览器里抓取登录与设备信息"
+  },
+  {
+   "path": "test/enrollment-device-login.test.mjs",
+   "reason": "新旧两条登录路径的合成测试"
+  },
+  {
+   "path": "test/enrollment-device-login-browser.test.js",
+   "reason": "可选：本机 Chromium 打开合成登录页"
+  },
+  {
+   "path": "test/deep-ask-task.test.mjs",
+   "reason": "deep-ask 新旧两路对照、崩溃和切换开关"
+  },
+  {
+   "path": "test/deep-ask-task-contract.test.js",
+   "reason": "打开开关后重跑整份机器人合同测试"
+  },
+  {
+   "path": "src/refresh-journal.js",
+   "reason": "续期标记的写入、核对和清除"
+  },
+  {
+   "path": "test/refresh-journal.test.mjs",
+   "reason": "续期先记录再发出：各处崩溃、开关切换、退回检查、备份恢复"
+  },
+  {
+   "path": "src/ops/install.js",
+   "reason": "安装：可中断、可重跑，不动已装好的和别人的目录"
+  },
+  {
+   "path": "test/local-module.test.mjs",
+   "reason": "安装重跑、端口、令牌、安装包根目录说明和依赖链接"
+  },
+  {
+   "path": "test/first-run.test.mjs",
+   "reason": "新安装的监听范围，以及未填知识库 ID 时的启动和拒绝"
+  },
+  {
+   "path": "src/ops/lock-owner.js",
+   "reason": "锁的持有者记录与核对，以及只有一个能成功的接管"
+  },
+  {
+   "path": "src/ops/starting.js",
+   "reason": "还在启动的进程可以被看到和停下"
+  },
+  {
+   "path": "test/takeover.test.mjs",
+   "reason": "强杀后的接管"
+  },
+  {
+   "path": "test/takeover-elsewhere.test.mjs",
+   "reason": "重启后的接管，与原项目轮换"
+  },
+  {
+   "path": "test/starting.test.mjs",
+   "reason": "等待中的状态和停止"
+  },
+  {
+   "path": "test-support/killed-service.mjs",
+   "reason": "被强杀的合成服务"
+  },
+  {
+   "path": "src/ops/restored-work.js",
+   "reason": "恢复时把没做完的任务和回执标成结果未知"
+  },
+  {
+   "path": "test/restore-instance.test.mjs",
+   "reason": "恢复成新实例：路径、端口、令牌、不重问、中断重来、原项目可读"
+  },
+  {
+   "path": "src/ops/setup.js",
+   "reason": "装机引导接口：填知识库 ID、扫码登录、测试提问、进度和结局"
+  },
+  {
+   "path": "test/setup-api.test.mjs",
+   "reason": "装机引导接口：令牌、原子写、登录各种结局、测试提问、强杀和停止、真实 Chromium"
+  },
+  {
+   "path": "test-support/synthetic-login.cjs",
+   "reason": "合成的 IMA 登录页和代替浏览器的进程"
+  },
+  {
+   "path": "src/ops/setup-question.js",
+   "reason": "装机引导接口里由人点一次才发的测试提问"
+  }
+ ],
+ "leftBehind": [
+  {
+   "reason": "旧本地检索与 OpenAPI + MIMO，不进入新产品",
+   "paths": [
+    "docs/OPENAPI_RAG_STRATEGY.md",
+    "eval/README.md",
+    "eval/run-eval.mjs",
+    "scripts/build-local-rag-index.mjs",
+    "server.js",
+    "src/evidence-pack.js",
+    "src/ima-client.js",
+    "src/local-rag-client.js",
+    "src/local-rag-indexer.js",
+    "src/local-rag-planner.js",
+    "src/mimo-client.js",
+    "test/eval-runner.test.js",
+    "test/evidence-pack.test.js",
+    "test/ima-client.test.js",
+    "test/local-rag.test.js",
+    "test/mimo-client.test.js"
+   ]
+  },
+  {
+   "reason": "历史报告、旧验收记录和过程记录，留在旧仓库",
+   "paths": [
+    ".planning/STATE.md",
+    ".planning/changes/DOC-20261004-PROVIDER-AGENT-DEPLOYMENT.md",
+    ".planning/changes/DOC-20261005-PROVIDER-DEPLOYMENT-ENTRY.md",
+    ".planning/changes/DOC-20261006-PUBLIC-DEPLOY-ACCEPTANCE.md",
+    ".planning/changes/DOC-20261006-PUBLIC-ENROLLMENT-CONSISTENCY.md",
+    ".planning/changes/DOC-20261007-PROVIDER-RELEASE-ENTRY.md",
+    ".planning/changes/DOCS-20261015-PROVIDER-README.md",
+    ".planning/changes/DOCS-20261016-README-MAIN-SYNC.md",
+    ".planning/changes/FEAT-20261002-PROVIDER-DOCKER-LAB.md",
+    ".planning/changes/FEAT-20261003-DOCKER-BROWSER-ENROLLMENT.md",
+    ".planning/changes/FEAT-20261004-PROVIDER-GUIDED-DEPLOY.md",
+    ".planning/changes/FEAT-20261004-PROVIDER-KB-AUTHORIZATION.md",
+    ".planning/changes/FEAT-20261006-PROVIDER-ENROLLMENT.md",
+    ".planning/changes/FEAT-20261006-PROVIDER-MAINTENANCE.md",
+    ".planning/changes/FEAT-20261006-PROVIDER-MIGRATION.md",
+    ".planning/changes/FEAT-20261006-PROVIDER-SOURCE-RETIREMENT.md",
+    ".planning/changes/FEAT-20261009-PROVIDER-APPLICATION-IDENTITY.md",
+    ".planning/changes/FEAT-20261009-PROVIDER-DURABLE-TASKS.md",
+    ".planning/changes/FEAT-20261009-PROVIDER-TASK-SLOTS.md",
+    ".planning/changes/FEAT-20261009-PROVIDER-TASK-UI.md",
+    ".planning/changes/FIX-20261003-ENROLLMENT-CLIENT-VERSION.md",
+    ".planning/changes/FIX-20261004-IMAGE-ARCH-GATE.md",
+    ".planning/changes/FIX-20261004-PROVIDER-DOCKER-ONBOARDING.md",
+    ".planning/changes/FIX-20261004-PROVIDER-INSTALL-REHEARSAL.md",
+    ".planning/changes/FIX-20261004-PROVIDER-ONBOARDING-GATES.md",
+    ".planning/changes/FIX-20261006-PROVIDER-PROXY-ADDR.md",
+    ".planning/changes/FIX-20261006-PUBLIC-ARCHIVE-CONTRACT.md",
+    ".planning/changes/FIX-20261006-PUBLIC-BASIC-ADMISSION.md",
+    ".planning/changes/FIX-20261006-PUBLIC-CREDENTIAL-GENERATION.md",
+    ".planning/changes/FIX-20261006-PUBLIC-ENROLL-ACTIVATION.md",
+    ".planning/changes/FIX-20261006-PUBLIC-ENROLL-CANCELLATION.md",
+    ".planning/changes/FIX-20261006-PUBLIC-ENROLL-RECEIPT.md",
+    ".planning/changes/FIX-20261006-PUBLIC-ENROLL-SYNC-FAULTS.md",
+    ".planning/changes/FIX-20261006-PUBLIC-MANAGEMENT-EVIDENCE.md",
+    ".planning/changes/FIX-20261006-PUBLIC-RELEASE-GUARDS.md",
+    ".planning/changes/FIX-20261009-AIR-ADMIN-CONSENT.md",
+    ".planning/changes/FIX-20261009-PAIR-RETENTION.md",
+    ".planning/changes/FIX-20261009-PROVIDER-AIR-OVERLAY.md",
+    ".planning/changes/FIX-20261009-PROVIDER-AIR-QUEUE-CAPACITY.md",
+    ".planning/changes/FIX-20261009-PROVIDER-BOT-COMPAT.md",
+    ".planning/changes/FIX-20261009-PROVIDER-BOT-INTEGRATION.md",
+    ".planning/changes/FIX-20261009-PROVIDER-BOT-MOUNT.md",
+    ".planning/changes/FIX-20261009-PROVIDER-CAPABILITY-SUPPORT.md",
+    ".planning/changes/FIX-20261009-PROVIDER-POLICY-SLOTS.md",
+    ".planning/changes/FIX-20261009-PROVIDER-RUNNABLE-SLOTS.md",
+    ".planning/changes/FIX-20261009-PROVIDER-SESSION-AFFINITY.md",
+    ".planning/changes/FIX-20261009-PROVIDER-SLOT-FINALIZERS.md",
+    ".planning/changes/FIX-20261009-PROVIDER-TASK-LIFECYCLE.md",
+    ".planning/changes/FIX-20261009-PROVIDER-TASK-ORDINARY-AUTH.md",
+    ".planning/changes/FIX-20261009-PROVIDER-TASK-SCOPE-ADMISSION.md",
+    ".planning/changes/FIX-20261010-PROVIDER-AIR-ADMISSION.md",
+    ".planning/changes/FIX-20261010-PROVIDER-EXERCISE-COMPAT.md",
+    ".planning/changes/FIX-20261010-PROVIDER-STABLE-GUIDE.md",
+    ".planning/changes/FIX-20261010-PROVIDER-STREAM-YIELD.md",
+    ".planning/changes/INT-20261006-PROVIDER-MANAGEMENT.md",
+    ".planning/changes/INT-20261009-PROVIDER-DURABLE.md",
+    ".planning/changes/OPS-20261010-PROVIDER-DURABLE-PREVIEW.md",
+    ".planning/changes/OPS-20261010-PROVIDER-RC-PUBLISHED.md",
+    ".planning/changes/REL-20261004-PROVIDER-V041.md",
+    ".planning/changes/REL-20261004-PROVIDER-V042.md",
+    ".planning/changes/REL-20261006-PROVIDER-V042-ALIGNED.md",
+    ".planning/changes/REL-20261010-PROVIDER-DURABLE.md",
+    ".planning/changes/REL-20261010-PROVIDER-STABLE.md",
+    ".planning/changes/TEST-20261009-AIR-STARTUP.md",
+    ".planning/changes/UI-20261006-PROVIDER-ADMIN.md",
+    ".planning/changes/UI-20261006-PROVIDER-QA.md",
+    ".planning/changes/UI-20261006-PUBLIC-QA-SAFE-AREA.md",
+    ".planning/changes/UI-20261006-PUBLIC-QA-SINGLE-SEND.md",
+    "docs/DOCKER_REHEARSAL.md",
+    "docs/DURABLE_TASK_ACCEPTANCE_20261009.md",
+    "docs/MANAGEMENT_CANDIDATE_ACCEPTANCE.md",
+    "docs/ONBOARDING_ACCEPTANCE.md",
+    "docs/PAIRED_ACCEPTANCE_20261014.md",
+    "docs/PAIRED_CANDIDATE_20261111.md",
+    "docs/PAIRED_RELEASES.md",
+    "docs/PAIRED_RELEASE_20261124.md",
+    "docs/PUBLIC_DEPLOYMENT_ACCEPTANCE_20261006.md",
+    "docs/QA_COMPOSER_SAFE_AREA_20261006.md",
+    "docs/QA_SINGLE_SEND_20261006.md",
+    "docs/RELEASE_ACCEPTANCE_20261010.md",
+    "docs/RELIABILITY_ACCEPTANCE_20261014.md",
+    "docs/RELIABILITY_AUDIT_20261014.md",
+    "docs/V0.3.1_CHANGE_PLAN.md",
+    "docs/V0.4.0_CHANGE_PLAN.md",
+    "docs/WEB_BFF_CHANGE_PLAN.md",
+    "docs/changes/REL-20260914-PROVIDER-A-WEB.md",
+    "docs/chat-ui-acceptance.md",
+    "docs/operations/VALIDATION.md",
+    "docs/operations/candidate-manifest.json",
+    "docs/operations/health-monitor.patch",
+    "docs/operations/refined-20261111/README.md",
+    "docs/operations/refined-20261111/VALIDATION.md",
+    "docs/operations/refined-20261111/accounts.png",
+    "docs/operations/refined-20261111/audit.json",
+    "docs/operations/refined-20261111/home.png",
+    "docs/operations/refined-20261111/mobile-detail.png",
+    "docs/operations/refined-20261111/mobile-home.png",
+    "docs/operations/refined-20261111/performance-after.json",
+    "docs/operations/refined-20261111/performance-before.json",
+    "docs/operations/refined-20261111/performance-stability.json",
+    "docs/operations/refined-20261111/source-manifest.json",
+    "docs/operations/refined-20261111/status-dark.png",
+    "docs/operations/refined-20261111/validation.json",
+    "docs/operations/validation.json",
+    "docs/plans/2026-10-09-provider-bot-compat.md",
+    "docs/plans/2026-10-09-provider-bot-mount.md",
+    "docs/releases/v0.3.0-preparation.md",
+    "docs/releases/v0.4.2.md",
+    "docs/releases/v0.5.0.md",
+    "docs/releases/v0.5.1.md",
+    "docs/releases/v0.6.0-rc.1.md",
+    "docs/releases/v0.6.0.md",
+    "docs/releases/v0.6.1.md",
+    "docs/releases/v0.6.2.md",
+    "docs/releases/v0.6.3.md",
+    "docs/releases/v0.6.4.md",
+    "docs/releases/v0.7.0.md",
+    "docs/reliability/benchmark-20261014.json",
+    "docs/reliability/elastic-scheduling-20261019.json",
+    "docs/reliability/elastic-scheduling-acceptance-20261019.json",
+    "docs/reliability/elastic-scoped-paired-20261019.json",
+    "reports/IMAPY_KERNEL_ACCEPTANCE.md",
+    "reports/IMAPY_KERNEL_REAL_MODEL_SWITCH_20261109.md",
+    "reports/IMAPY_WEB_MODEL_MAPPING_20261109.md",
+    "reports/imapy-kernel-acceptance.json",
+    "reports/imapy-kernel-performance.json",
+    "reports/imapy-kernel-real-model-switch-20261109.json",
+    "reports/imapy-web-model-mapping-20261109.json",
+    "reports/paired-20261111/acceptance.json",
+    "reports/paired-20261111/performance-30.json",
+    "reports/paired-20261111/resources-300.json",
+    "reports/paired-20261111/running-source-comparison.json"
+   ]
+  },
+  {
+   "reason": "只适用于旧仓库的持续集成和发布说明",
+   "paths": [
+    ".github/workflows/ci.yml",
+    "docs/GITHUB_RELEASE.md"
+   ]
+  }
+ ],
+ "removed": [
+  {
+   "reason": "内核副本，改用 packages/ima-core",
+   "paths": [
+    "vendor/imapy-core-provenance.json",
+    "vendor/imapy-core/LICENSE",
+    "vendor/imapy-core/README.md",
+    "vendor/imapy-core/extraction-baseline.json",
+    "vendor/imapy-core/index.js",
+    "vendor/imapy-core/package.json",
+    "vendor/imapy-core/src/auth-refresh.js",
+    "vendor/imapy-core/src/chat-presentation.js",
+    "vendor/imapy-core/src/general-session-checkpoint.js",
+    "vendor/imapy-core/src/ima-answer-profile.js",
+    "vendor/imapy-core/src/ima-knowledge-agent-contract.js",
+    "vendor/imapy-core/src/ima-upstream-protocol.js",
+    "vendor/imapy-core/src/ima-web-protocol-client.js",
+    "vendor/imapy-core/src/knowledge-evidence.js",
+    "vendor/imapy-core/src/material-web-access.js",
+    "vendor/imapy-core/src/node-http-transport.js",
+    "vendor/imapy-core/src/operation-deadline.js",
+    "vendor/imapy-core/src/refresh-diagnostics.js",
+    "vendor/imapy-core/src/scoped-agent-checkpoint.js",
+    "vendor/imapy-core/src/session-checkpoint.js",
+    "vendor/imapy-core/src/source-evidence-contract.js",
+    "vendor/imapy-core/src/task-result-contract.js",
+    "vendor/imapy-core/src/upload-contract.mjs",
+    "vendor/imapy-core/src/web-login-context.js"
+   ]
+  },
+  {
+   "reason": "由 Dockerfile.dockerignore 替代",
+   "paths": [
+    ".dockerignore"
+   ]
+  }
+ ]
+}

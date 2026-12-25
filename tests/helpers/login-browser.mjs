@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { runInNewContext } from 'node:vm';
-import { LOGIN_SNAPSHOT_EXPRESSION } from '../../packages/ima-runtime/src/login-device-context.mjs';
-import { LOGIN_PAGE_STATE, LOGIN_QR_STATE } from '../../packages/ima-runtime/src/login-page.mjs';
+import { LOGIN_SNAPSHOT_EXPRESSION } from '../../packages/ima-login/src/login-device-context.mjs';
+import { LOGIN_PAGE_STATE, LOGIN_QR_STATE } from '../../packages/ima-login/src/login-page.mjs';
 
 export const userAgent = 'SyntheticBrowser/1 (Device; Test)';
 export const accountInfo = { userId: 'SYNTHETIC_PERSON', token: 'SYNTHETIC_ACCESS', refreshToken: 'SYNTHETIC_REFRESH', tokenType: 0, idType: 1 };
