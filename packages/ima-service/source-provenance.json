@@ -37,7 +37,7 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "0c13b8d639d665f6d3f4ca6449ac8711cd520707dd6bb11689100d8cd7a8a82c",
+   "sha256": "9bb03dc20cc5974a5244bc05946c13f59728f9a9f4b848e4227c2f1295d8adb1",
    "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录"
   },
   {
@@ -1705,6 +1705,14 @@
   {
    "path": "test/service-readiness.test.mjs",
    "reason": "能不能答的单元测试"
+  },
+  {
+   "path": "test/data-round-trip.test.mjs",
+   "reason": "与原服务的数据往返演练"
+  },
+  {
+   "path": "test-support/crash-point.cjs",
+   "reason": "在指定位置中断进程"
   }
  ],
  "leftBehind": [

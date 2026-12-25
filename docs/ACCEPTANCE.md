@@ -67,6 +67,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 接管旧安装 | 服务版：只读核对，算出绝对路径，明确要求才改配置并留原件 | `packages/ima-service/test/service-commands.test.mjs` |
 | 备份与恢复 | 服务版：逐个核对摘要；写满、中途被杀后原数据不变 | 同上 |
 | 能不能答 | 服务版 `/readyz`：没核对过的账号写“未知”，不当成 0 | `packages/ima-service/test/service-readiness.test.mjs` |
+| 升级与退回的数据 | 原项目 `480d7d3` 与服务版轮流接手同一份合成数据，六种没做完的情形，两个方向；不含真实切换 | `packages/ima-service/test/data-round-trip.test.mjs` |
 | 退回 | 服务版早期版本，合成账号库演练 | [v0.3.0 准备记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/releases/v0.3.0-preparation.md) |
 
 ### 没测过
@@ -77,8 +78,8 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 账号过期提醒 | 主动通知到人；目前没有这个功能 | [后台说明](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/ADMIN_OPERATIONS.md)写明不具备 |
 | 管家接入 | 按 `module.json` 由主程序装、启、停、升级；没有和任何主程序联调过 | 没有 |
 | 运维命令 | 真实账号、Docker、Linux、Windows 上运行 | 没有 |
-| 升级 | 从原项目换到合并版 | 没有 |
-| 退回 | 从合并版退回原项目 | 没有 |
+| 升级 | 真实账号和真实数据从原项目换到合并版 | 没有 |
+| 退回 | 真实账号和真实数据从合并版退回原项目 | 没有 |
 
 更新规则：只有拿到新依据才能升档；换了版本、平台或路径，要另加一行，不能沿用旧记录。
 

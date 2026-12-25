@@ -45,7 +45,7 @@
     "formatVersion": 1,
     "taskRecordFormat": "jsonl_v2",
     "compatibleVersions": [
-      { "version": "0.8.2", "weReadTheirs": true, "readsOurs": true, "evidence": "format-unchanged" }
+      { "version": "0.8.2", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" }
     ],
     "locations": [
       { "role": "accountStore", "setting": "IMA_WEB_AGENT_ACCOUNT_STORE_PATH", "required": true, "secret": true },
