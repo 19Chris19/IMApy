@@ -67,6 +67,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 断线恢复 | 问题已发出后进程崩溃，不重复提问 | [持久任务测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/durable-qa-tasks.test.js) |
 | 账号过期提醒 | 后台标出“需要重新登录”，容量接口给出过期数 | [接口测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/app.test.js)（`expiredAccounts`） |
 | 停止 | 服务版：停止接单、等任务做完、超时报剩余数量；进程被杀和磁盘写满后不重复提问 | `packages/ima-service/test/service-process.test.mjs`、`service-disk-full.test.mjs` |
+| 安装 | 服务版：中途被杀或写满后重跑能装完；装好后重跑不改数据；端口不一致拒绝启动；启动方给的令牌不留在配置、日志和备份里；单独安装包根目录的 `module.json` 可用 | `packages/ima-service/test/local-module.test.mjs` |
 | 接管旧安装 | 服务版：只读核对，算出绝对路径，明确要求才改配置并留原件 | `packages/ima-service/test/service-commands.test.mjs` |
 | 备份与恢复 | 服务版：逐个核对摘要；写满、中途被杀后原数据不变 | 同上 |
 | 能不能答 | 服务版 `/readyz`：没核对过的账号写“未知”，不当成 0 | `packages/ima-service/test/service-readiness.test.mjs` |

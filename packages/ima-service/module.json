@@ -7,6 +7,7 @@
   "runtime": { "node": ">=22", "platforms": ["darwin", "linux"], "process": "foreground", "instancesPerDataSet": 1 },
   "placeholders": {
     "stateDir": "数据目录，绝对路径，放在程序目录之外",
+    "port": "服务监听的端口；安装时写进配置，启动时环境变量 PORT 必须与它一致",
     "config": "配置文件，绝对路径；安装后是 {stateDir}/service.env",
     "backupDir": "还不存在的新目录，绝对路径",
     "otherVersion": "升级前或退回后的程序版本号"
@@ -14,7 +15,7 @@
   "output": { "format": "json-line", "stream": "stdout", "successExitCode": 0, "failureField": "error" },
   "entry": ["node", "bin/imapy-service.js"],
   "actions": {
-    "install": { "args": ["init", "--state-dir", "{stateDir}"], "programSetup": ["npm", "ci", "--omit=dev"] },
+    "install": { "args": ["init", "--state-dir", "{stateDir}", "--port", "{port}"], "programSetup": ["npm", "ci", "--omit=dev"] },
     "start": { "args": ["start", "--config", "{config}"], "longRunning": true, "readyWhen": { "state": "started" } },
     "stop": { "args": ["stop", "--config", "{config}"], "retryable": true, "errors": ["drain_timeout", "storage_unavailable", "service_unreachable"] },
     "status": { "args": ["status", "--config", "{config}"] },
@@ -41,6 +42,9 @@
     "live": { "method": "GET", "path": "/healthz", "status": 200, "meaning": "进程活着，不代表能回答" },
     "ready": { "method": "GET", "path": "/readyz", "status": 200, "notReadyStatus": 503, "reasons": ["draining", "storage_unavailable", "no_ready_account"], "unknownValue": "unknown" }
   },
+  "credentials": {
+    "internalToken": { "setting": "LOCAL_MODULE_TOKEN", "from": "environment", "required": false, "secret": true, "scheme": "bearer", "paths": ["/internal/"] }
+  },
   "data": {
     "formatVersion": 1,
     "taskRecordFormat": "jsonl_v2",
@@ -61,8 +65,8 @@
     "backupWith": "backup"
   },
   "host": {
-    "contract": "imapy-module/1",
-    "compatibleContracts": ["imapy-module/1"],
+    "contract": "local-module/1",
+    "compatibleContracts": ["local-module/1"],
     "verifiedHostVersions": [],
     "note": "还没有和任何主程序做过联调；主程序支持本约定即可配合，联调后再登记版本号"
   }

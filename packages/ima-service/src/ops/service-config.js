@@ -27,7 +27,9 @@ const owned = env => Object.fromEntries(Object.entries(env).filter(([name, value
 // The file is the whole configuration: leftovers from the calling shell must not redirect it.
 function applyConfig(values) {
   for (const name of Object.keys(process.env)) if (OWNED.test(name)) delete process.env[name];
-  Object.assign(process.env, values);
+  // This token only ever comes from whoever starts the service, never from a file.
+  const { LOCAL_MODULE_TOKEN: _ignored, ...settings } = values;
+  Object.assign(process.env, settings);
 }
 
 // What the former service resolved these settings to, and what must be written instead.

@@ -12,7 +12,7 @@
 
 | 动作 | 命令 | 说明 |
 | --- | --- | --- |
-| 安装 | `init --state-dir <绝对路径> [--knowledge-base-id <ID>] [--port <端口>]` | 只接受空目录。写出 `service.env`，登记为新安装 |
+| 安装 | `init --state-dir <绝对路径> [--knowledge-base-id <ID>] [--port <端口>]` | 写出 `service.env`，登记为新安装。可以重跑，见[安装](#安装) |
 | 启动 | `start --config <文件>` | 前台运行，能接请求后才打印 `started` |
 | 停止 | `stop --config <文件> [--timeout <秒>]` | 停止接单，等任务做完，再退出。默认最多等 900 秒 |
 | 看状态 | `status --config <文件>` | `running`、`draining` 或 `stopped`，带剩余任务数和账号情况 |
@@ -23,6 +23,31 @@
 另有 `adopt`（接管旧安装）、`drain`（只停止接单）、`restore`（恢复到空目录）和 `version`。
 
 换程序目录由管家做，`imapy-service` 不下载、不替换自己。
+
+## 安装
+
+`init` 中途断掉，再跑一次同样的命令就行。
+
+| 目录里有什么 | 结果 |
+| --- | --- |
+| 空的，或还不存在 | 安装 |
+| 上次没装完，留有 `.imapy-service-installing` | 接着装完，用这次给的参数 |
+| 已经装好，给出的端口、知识库都相同 | 成功，带 `alreadyInstalled: true`，不改任何文件 |
+| 已经装好，给出的端口或知识库不同 | 拒绝：`install_settings_conflict` |
+| 别的文件，或装好后账号库丢了 | 拒绝：`existing_installation_protected` |
+
+只比较这次给出的参数：没给 `--port` 或 `--knowledge-base-id`，就不算不同。
+
+端口以配置文件为准。启动环境里也有 `PORT` 时，两者必须一致，否则返回 `port_conflict`，不启动。要换端口，先停止服务，再改配置里的 `PORT`。
+
+## 内部接口的令牌
+
+启动方可以用环境变量 `LOCAL_MODULE_TOKEN` 给出令牌，调用 `/internal/` 接口时放在 `Authorization: Bearer` 里。
+
+- 给了就只认它，配置里的 `IMA_QA_INTERNAL_SERVICE_TOKEN` 这次不生效；没给就照旧用配置里的。
+- 它不写进配置、日志和备份，每次启动都要重新给。写在配置文件里不起作用。
+- 换令牌要重启服务。已有会话和请求键不受影响。
+- 只能是不含空格的可见 ASCII 字符，否则返回 `config_invalid`。
 
 ## 停止
 
@@ -127,8 +152,12 @@ ROUND_TRIP_SWITCHES=on IMA_FORMER_SERVICE_ROOT=<原项目目录> node --test tes
 
 ## 给管家的约定
 
-[module.json](../module.json) 写明名字、版本、启动方式、健康检查、数据位置、数据格式版本和兼容的程序版本。
+[module.json](../module.json) 写明名字、版本、启动方式、健康检查、数据位置、数据格式版本和兼容的程序版本。约定名是 `local-module/1`，不绑定任何一个主程序。
 
+- 单独安装包的根目录有一份 `module.json`，打包时由服务自己的那份生成，只有入口和装依赖的命令多了目录。解开、装好依赖后，把整个 `package` 目录交给管家。
+- 端口由管家定：安装时替换 `{port}`，启动时用 `health.portSetting` 写的变量名给同一个端口。
+- `credentials.internalToken` 写明令牌的变量名、用法和适用路径。
+- 装好的依赖里只有指向包内的相对链接，服务运行时不往程序目录写东西。
 - `actions` 正好是上面七件事；`{config}` 这类占位符在 `placeholders` 里说明。
 - `upgrade` 和 `rollback` 的 `steps` 按顺序执行，任一步失败就停下。带 `host` 的步骤由管家完成。
 - `host.verifiedHostVersions` 现在是空的：还没有和任何主程序联调过。
@@ -142,6 +171,8 @@ ROUND_TRIP_SWITCHES=on IMA_FORMER_SERVICE_ROOT=<原项目目录> node --test tes
 | `config_missing`、`config_invalid` | 配置文件不存在、内容不对 |
 | `config_edit_unsafe`、`config_not_representable`、`config_backup_failed` | 无法只改路径、有值写不进配置文件、原配置没留好；配置没有改动 |
 | `existing_installation_protected`、`target_not_empty`、`output_exists` | 目标已有内容，没有改动 |
+| `install_settings_conflict` | 已经装好，端口或知识库与这次给的不同，没有改动 |
+| `port_conflict` | 启动环境里的 `PORT` 与配置不一致，没有启动 |
 | `account_store_missing`、`account_store_invalid`、`account_store_retired` | 账号库不在、损坏、已迁往别处 |
 | `account_key_missing`、`account_key_mismatch` | 密钥不在、与账号库不配对 |
 | `conversation_store_invalid`、`request_receipts_invalid`、`state_file_unsafe` | 会话或回执损坏、数据文件是链接 |

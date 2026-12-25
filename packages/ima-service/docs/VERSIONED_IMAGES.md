@@ -37,10 +37,11 @@ docker compose -f compose.yaml -f compose.images.yaml up -d --no-build
 
 | 目的 | 命令 | 说明 |
 | --- | --- | --- |
-| 单独安装 | 在本目录运行 `npm run pack:standalone -- --out <目录>` | 生成 `imapy-service-<版本>.tgz`，含服务、`ima-core`、`ima-login`、锁文件和逐文件摘要 `standalone.json` |
+| 单独安装 | 在本目录运行 `npm run pack:standalone -- --out <目录>` | 生成 `imapy-service-<版本>.tgz`，含服务、`ima-core`、`ima-login`、锁文件、根目录的 `module.json` 和逐文件摘要 `standalone.json` |
 | 自建镜像 | 在仓库根目录运行 `docker build -f packages/ima-service/Dockerfile .` | 解开单独包后，在 `package` 目录用同一条命令也可以 |
 
-单独包的安装：解压，进入 `package/packages/ima-service`，运行 `npm ci --omit=dev`。
+单独包的安装：解压，进入 `package`，运行 `npm ci --omit=dev --prefix packages/ima-service`。
+根目录的 `module.json` 供管家读取，整个 `package` 目录可以直接交给它，见[运维命令](MANAGEMENT.md#给管家的约定)。
 直接 `npm pack` 会被拒绝（`service_pack_incomplete`），因为它带不上这两个包。
 单独包已在仓库外安装并启动过；镜像只核对过复制后的目录能启动，没有实际构建。
 

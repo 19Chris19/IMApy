@@ -83,4 +83,4 @@ function completeNewInstall(accountStorePath) {
   if (present(accountStorePath)) fs.rmSync(markerPath(accountStorePath), { force: true });
 }
 
-module.exports = { assertAbsoluteStatePaths, assertExistingAccountStore, assertStartupState, authorizeNewInstall, completeNewInstall };
+module.exports = { assertAbsoluteStatePaths, assertExistingAccountStore, assertStartupState, authorizeNewInstall, completeNewInstall, markerPath };

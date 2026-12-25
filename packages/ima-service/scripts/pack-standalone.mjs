@@ -47,9 +47,16 @@ function main() {
         files[relative] = createHash('sha256').update(fs.readFileSync(to)).digest('hex');
       }
     }
+    // Whoever manages the unpacked directory reads the description at its root. Only the two places that name a location differ.
+    const description = JSON.parse(fs.readFileSync(path.join(stage, 'packages/ima-service/module.json'), 'utf8'));
+    description.entry = ['node', `packages/ima-service/${description.entry[1]}`];
+    description.actions.install.programSetup.push('--prefix', 'packages/ima-service');
+    const text = JSON.stringify(description, null, 2) + '\n';
+    fs.writeFileSync(path.join(stage, 'module.json'), text);
+    files['module.json'] = createHash('sha256').update(text).digest('hex');
     const revision = commit();
     fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify({ name: 'imapy-service', version, private: true, license: 'MIT',
-      description: 'IMApy service edition with its protocol core and login', files: ['packages', 'standalone.json'] }, null, 2) + '\n');
+      description: 'IMApy service edition with its protocol core and login', files: ['packages', 'standalone.json', 'module.json'] }, null, 2) + '\n');
     fs.writeFileSync(path.join(stage, 'standalone.json'), JSON.stringify({ schemaVersion: 1, name: 'imapy-service', version, revision, files }, null, 1) + '\n');
     if (!dryRun) fs.mkdirSync(destination, { recursive: true });
     const packed = npm(dryRun ? ['--dry-run'] : ['--pack-destination', destination], stage);

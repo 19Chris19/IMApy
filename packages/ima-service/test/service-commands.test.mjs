@@ -33,7 +33,8 @@ test('init prepares an empty directory once and says what is still missing', asy
   assert.deepEqual(first.value, { ok: true, command: 'init', state: 'initialized', config: path.join(state, 'service.env'), needs: ['IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID'] });
   assert.equal(mode(state), 0o700); assert.equal(mode(first.value.config), 0o600);
   const before = tree(state);
-  assert.equal((await command(['init', '--state-dir', state])).value.error, 'existing_installation_protected');
+  const again = await command(['init', '--state-dir', state]);
+  assert.deepEqual(again.value, { ...first.value, alreadyInstalled: true });
   assert.deepEqual(tree(state), before);
   assert.equal((await command(['init', '--state-dir', 'relative'])).value.error, 'arguments_invalid');
   assert.equal((await command(['start', '--config', first.value.config])).value.error, 'config_invalid');
@@ -265,7 +266,9 @@ test('module.json describes the commands, settings, health and data as they are'
   }
   assert.equal(module.data.formatVersion, DATA_FORMAT.version); assert.equal(module.data.taskRecordFormat, DATA_FORMAT.taskRecordWritten);
   assert.ok(module.data.compatibleVersions.some(entry => entry.version === module.version));
-  assert.deepEqual(module.host.verifiedHostVersions, [], 'only a real joint test may add a host version');
+  assert.deepEqual(module.host, { ...module.host, contract: 'local-module/1', compatibleContracts: ['local-module/1'], verifiedHostVersions: [] }, 'only a real joint test may add a host version');
+  assert.ok(module.actions.install.args.join(' ').endsWith('--port {port}')); assert.equal(module.health.portSetting, 'PORT');
+  assert.equal(module.credentials.internalToken.setting, 'LOCAL_MODULE_TOKEN');
   const settings = Object.fromEntries(['IMA_WEB_AGENT_ACCOUNT_STORE_PATH', 'IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH', 'IMA_QA_CONVERSATION_STORE_PATH', 'IMA_QA_EXERCISE_REPORT_STORE_PATH', 'IMA_IMAPY_DEVICE_CONTEXT_PATH'].map(name => [name, `/x/${name}`]));
   const files = stateFiles(settings);
   for (const location of module.data.locations) {

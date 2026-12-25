@@ -37,8 +37,8 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "b4e9f3e98c06ed9509c03d161d530161d49278b7f639d003dce1c376739afb85",
-   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录"
+   "sha256": "9bfad59d636d50f11a033d7a375262ae59fb018edfc52b0fdd5dfe0663688018",
+   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名"
   },
   {
    "path": "Dockerfile",
@@ -200,8 +200,8 @@
    "path": "docs/DEPLOYMENT.md",
    "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
    "changed": true,
-   "sha256": "bf77cc7d6b1bb50ba169dbf289897873ba01551412b3cfd6c30c0c266ffbff47",
-   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关"
+   "sha256": "6a4929976d65fd95c9ef691a33d310a54d86e735b717805b8ff58b2e903465d6",
+   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌"
   },
   {
    "path": "docs/DOCKER_BROWSER_ENROLLMENT.md",
@@ -276,8 +276,8 @@
    "path": "docs/VERSIONED_IMAGES.md",
    "sourceSha256": "819f1adc65250daf1a436ba684f44eed3c5be54e8aa7b138a9d02ead11b9cc6d",
    "changed": true,
-   "sha256": "58de070341245788e51ba3d69f2707cdb7b8d9b82dae00d481843978985e305c",
-   "reason": "更新 Node 安装命令；增加单独打包说明；带上 ima-login"
+   "sha256": "edb6f54362909c45709141c92e1653791a6a78f97e94eda5c4186d2cb93123fb",
+   "reason": "更新 Node 安装命令；增加单独打包说明；带上 ima-login；单独安装包根目录带 module.json"
   },
   {
    "path": "docs/WEB_AGENT_POOL_STRATEGY.md",
@@ -842,8 +842,8 @@
    "path": "src/config.js",
    "sourceSha256": "8f821357be449629927cf98498dd31a7b053d690d675941b5710df1e00eebf5c",
    "changed": true,
-   "sha256": "278e3ddfd94b891f9c5a8e06d516bc038faabd948acdc7b8096c2d1d1e79f683",
-   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关"
+   "sha256": "bb118fc2fcc99ab1b02cb57fb203714032bd87ea8fa610eeea6561dd7f2c2b92",
+   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关；内部令牌可由启动环境给出"
   },
   {
    "path": "src/conversation-store.js",
@@ -1799,6 +1799,14 @@
   {
    "path": "test/refresh-journal.test.mjs",
    "reason": "续期先记录再发出：各处崩溃、开关切换、退回检查、备份恢复"
+  },
+  {
+   "path": "src/ops/install.js",
+   "reason": "安装：可中断、可重跑，不动已装好的和别人的目录"
+  },
+  {
+   "path": "test/local-module.test.mjs",
+   "reason": "安装重跑、端口、令牌、安装包根目录说明和依赖链接"
   }
  ],
  "leftBehind": [

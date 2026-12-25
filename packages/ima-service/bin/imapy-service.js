@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DATA_FORMAT, inspectState, unlisted, fail, read, stat } = require('../src/ops/state-files');
-const { readConfigFile, applyConfig, owned, pathChanges, rewriteConfig, writeDurably, quote } = require('../src/ops/service-config');
+const { readConfigFile, applyConfig, owned, pathChanges, rewriteConfig, quote } = require('../src/ops/service-config');
 const { readControl, callControl } = require('../src/ops/control-channel');
 const { releaseMetadata } = require('../src/release-metadata');
 
@@ -69,22 +69,7 @@ function configure(options) {
 
 function init(options) {
   const directory = absolute(options['state-dir'], 'state-dir');
-  const { buildProviderAEnv } = require('../src/provider-a-release');
-  const { authorizeNewInstall } = require('../src/startup-state-guard');
-  const found = stat(directory);
-  if (found && (!found.isDirectory() || fs.readdirSync(directory).length)) throw fail('existing_installation_protected', '目录里已有内容，不能当作新安装');
-  const library = options['knowledge-base-id'] || '';
-  let text;
-  try { text = buildProviderAEnv({ stateDirectory: directory, sharedKnowledgeBaseId: library || 'not-set', ...(options.port ? { port: options.port } : {}) }); }
-  catch { throw fail('arguments_invalid', '端口或知识库 ID 不正确'); }
-  if (!library) text = text.replace(/^(IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID=).*$/mu, '$1');
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  fs.chmodSync(directory, 0o700);
-  const config = path.join(directory, 'service.env');
-  writeDurably(config, text);
-  applyConfig(readConfigFile(config));
-  authorizeNewInstall(process.env);
-  return { state: 'initialized', config, ...(library ? {} : { needs: ['IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID'] }) };
+  return require('../src/ops/install').install({ directory, port: options.port, library: options['knowledge-base-id'] });
 }
 
 function adopt(options) {
@@ -113,12 +98,17 @@ function checkConfig(values) {
 async function start(options) {
   // Nothing but the one result line may reach stdout, whatever a library prints.
   console.log = (...values) => note(values.join(' '));
+  const givenPort = options.config ? read(process.env, 'PORT') : '';
   const { store, envLoad } = configure(options);
   if (options.config && read(process.env, 'IMA_WEB_AGENT_RUNTIME_ENV_PATH')) {
     const runtime = read(process.env, 'IMA_WEB_AGENT_RUNTIME_ENV_PATH');
     if (stat(runtime)) for (const [name, value] of Object.entries(readConfigFile(runtime))) if (!Object.hasOwn(process.env, name)) process.env[name] = value;
   }
   const config = checkConfig({ ...process.env });
+  // Whoever starts the service looks for it on the port it gave.
+  if (givenPort && Number(givenPort) !== config.port) throw fail('port_conflict', '启动环境里的 PORT 与配置文件不一致，没有启动；请改成同一个端口');
+  // Already part of the configuration object; browsers started later must not inherit it.
+  delete process.env.LOCAL_MODULE_TOKEN;
   const { assertStartupState } = require('../src/startup-state-guard');
   assertStartupState({ env: process.env, envLoad });
   if (stat(path.dirname(store))) await require('../src/ops/fence').waitForAbandonedFence(store, { onWait: () => note('上次没有正常退出，正在等数据锁过期，最多两分钟') });

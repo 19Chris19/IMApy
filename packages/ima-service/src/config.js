@@ -350,6 +350,12 @@ function getWebAgentSharedKnowledgeBaseId(env) {
 }
 
 function getConfig(env = process.env) {
+  // A token given by whoever starts this service replaces the configured internal one.
+  const moduleToken = readEnv(env, 'LOCAL_MODULE_TOKEN');
+  if (moduleToken) {
+    if (!/^[\x21-\x7e]{1,4096}$/u.test(moduleToken)) throw new ConfigError('LOCAL_MODULE_TOKEN must be printable text without spaces');
+    env = { ...env, IMA_QA_INTERNAL_SERVICE_TOKEN: moduleToken };
+  }
   const applicationSecurity = {
     apiToken: readEnv(env, 'IMA_QA_API_TOKEN'),
     internalServiceToken: readEnv(env, 'IMA_QA_INTERNAL_SERVICE_TOKEN'),
