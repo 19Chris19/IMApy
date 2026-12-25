@@ -48,7 +48,7 @@ const diskFailure = (error, code, message) => error.code && !/^E[A-Z]+$/u.test(e
   : fail(error.code === 'ENOSPC' || error.code === 'EDQUOT' ? 'disk_full' : code, error.code === 'ENOSPC' || error.code === 'EDQUOT' ? '磁盘已满，没有留下半份结果' : message);
 
 // The caller holds the account-store fence, so no service can start or write meanwhile.
-function createBackup({ env, configText, out, version, now = new Date() }) {
+function createBackup({ env, configFile, configText, out, version, now = new Date() }) {
   out = path.resolve(out);
   if (stat(out)) throw fail('output_exists', '目标已存在，请换一个新目录');
   const files = presentFiles(env), counts = inspectState(env, { now: now.getTime() });
@@ -80,7 +80,7 @@ function createBackup({ env, configText, out, version, now = new Date() }) {
     if (stat(out)) throw fail('output_exists', '目标已存在，请换一个新目录');
     fs.renameSync(stage, out);
     syncDirectory(path.dirname(out));
-    return { files: listed.length, bytes: listed.reduce((sum, entry) => sum + entry.bytes, 0), manifestSha256: digestText(manifest), counts, notIncluded: unlisted(env) };
+    return { files: listed.length, bytes: listed.reduce((sum, entry) => sum + entry.bytes, 0), manifestSha256: digestText(manifest), counts, notIncluded: unlisted(env, configFile) };
   } catch (error) { throw diskFailure(error, 'backup_write_failed', '备份没有写完，没有留下半份结果'); }
   finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }

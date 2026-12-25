@@ -279,3 +279,14 @@ test('module.json describes the commands, settings, health and data as they are'
   const service = await startService(await createState(t));
   for (const probe of [module.health.live, module.health.ready]) await until(async () => (await service.api(probe.path)).status === probe.status, probe.path);
 });
+
+test('the configuration in use is not reported as left out, other files are', async t => {
+  const fixture = await used(t), config = path.join(fixture.state, 'service.env'), out = path.join(fixture.directory, 'backup');
+  fs.renameSync(fixture.config, config);
+  fs.writeFileSync(path.join(fixture.state, 'older.env'), 'PORT=1\n');
+  const adopted = (await command(['adopt', '--config', config])).value, made = (await command(['backup', '--config', config, '--out', out])).value;
+  for (const { notIncluded } of [adopted, made]) {
+    assert.equal(notIncluded.includes('service.env'), false); assert.equal(notIncluded.includes('older.env'), true);
+  }
+  assert.deepEqual(fs.readFileSync(path.join(out, 'service.env')), fs.readFileSync(config));
+});

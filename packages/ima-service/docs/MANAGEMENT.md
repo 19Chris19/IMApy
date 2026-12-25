@@ -48,7 +48,7 @@ node bin/imapy-service.js adopt --config /原安装/.env --check
 - 相对路径按配置文件所在目录计算。旧程序当时在别的目录启动，就加 `--working-dir`；程序放在别处，再加 `--program-dir`。
 - `account_store_missing` 多半是算错了目录，**不要当成新安装**。
 - 确认无误后加 `--write`。只改这些路径，先把原文件一字不动地留成 `<配置>.before-adopt-<时间>`。
-- `notIncluded` 是数据目录里不认识的文件，备份不会带上。
+- `notIncluded` 是数据目录里不认识的文件，备份不会带上。当前使用的配置文件会进备份，不列在这里。
 
 ## 能不能答
 

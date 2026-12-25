@@ -64,7 +64,7 @@ function configure(options) {
   } else envLoad = loadRuntimeEnv();
   assertAbsoluteStatePaths(process.env);
   const store = read(process.env, 'IMA_WEB_AGENT_ACCOUNT_STORE_PATH');
-  return { store, envLoad, configText: () => text ?? Object.entries(owned(process.env)).map(([name, value]) => `${name}=${quote(value)}\n`).join('') };
+  return { store, envLoad, configFile: options.config && path.resolve(options.config), configText: () => text ?? Object.entries(owned(process.env)).map(([name, value]) => `${name}=${quote(value)}\n`).join('') };
 }
 
 function init(options) {
@@ -97,7 +97,7 @@ function adopt(options) {
     state = inspectState(next);
   } catch (error) { throw Object.assign(error, { details: { writes: 0, changes } }); }
   const running = require('../src/ops/fence').fenceFile(next.IMA_WEB_AGENT_ACCOUNT_STORE_PATH);
-  const result = { ...state, notIncluded: unlisted(next), serviceLockPresent: Boolean(stat(running)), changes };
+  const result = { ...state, notIncluded: unlisted(next, file), serviceLockPresent: Boolean(stat(running)), changes };
   if (!options.write || options.check || !changes.length) return { state: changes.length ? 'changes_needed' : 'ready', writes: 0, ...result };
   return { state: 'config_updated', writes: 1, originalConfig: rewriteConfig(file, changes), ...result };
 }
@@ -197,7 +197,7 @@ function compatibility(options, other) {
 }
 
 async function backup(options) {
-  const out = absolute(options.out, 'out'), { store, configText } = configure(options);
+  const out = absolute(options.out, 'out'), { store, configFile, configText } = configure(options);
   if (stat(out)) throw fail('output_exists', '目标已存在，请换一个新目录');
   if (!stat(store)) throw fail('account_store_missing', '账号库不存在，请核对路径');
   const { holdFence } = require('../src/ops/fence');
@@ -206,7 +206,7 @@ async function backup(options) {
   catch (error) { throw error.code === 'account_store_in_use' ? fail('service_running', '服务还在运行，请先停止') : error; }
   try {
     const { version, revision } = versionOf();
-    return { state: 'backed_up', out, ...require('../src/ops/backup').createBackup({ env: process.env, configText: configText(), out, version: { version, revision } }) };
+    return { state: 'backed_up', out, ...require('../src/ops/backup').createBackup({ env: process.env, configFile, configText: configText(), out, version: { version, revision } }) };
   } finally { await release(); }
 }
 

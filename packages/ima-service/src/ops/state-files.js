@@ -67,8 +67,10 @@ function presentFiles(env) {
     : regular(entry.file) ? [entry] : []);
 }
 
-function unlisted(env) {
+// `configFile` is the configuration in use; a backup carries its content under its own name.
+function unlisted(env, configFile) {
   const known = new Set(stateFiles(env).map(entry => entry.file)), directories = new Set([...known].map(file => path.dirname(file)));
+  if (configFile) known.add(path.resolve(configFile));
   const names = [];
   for (const directory of directories) {
     if (!stat(directory)) continue;
