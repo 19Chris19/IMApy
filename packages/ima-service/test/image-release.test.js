@@ -5,8 +5,9 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 
 const root = path.join(__dirname, '..');
-test('default published image matches the source package version', () => {
-  const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+// No image of the merged service has been published, so the default stays the last one that exists.
+test('default image is the last published one', () => {
+  const { version } = JSON.parse(fs.readFileSync(path.join(root, 'source-provenance.json'), 'utf8')).source;
   const compose = fs.readFileSync(path.join(root, 'compose.images.yaml'), 'utf8');
   assert.ok(compose.includes(`ghcr.io/19chris19/ima-qa-web-agent:v${version}`));
 });

@@ -1451,8 +1451,8 @@
    "path": "test/image-release.test.js",
    "sourceSha256": "c868b2ceee16f323519671eb0687fae0732470bb96855a8a0a67c75ee63bd70f",
    "changed": true,
-   "sha256": "dcbbd6d0894db22e20b93ad970ad92e896dc99767e0afbd92fb82e7ccc84d1ad",
-   "reason": "镜像从仓库根目录构建；测试名称改为共用包"
+   "sha256": "deed34c93308d9cdf96349c0badd696f7c2fb265430ef927301d885c45e9f5c8",
+   "reason": "镜像从仓库根目录构建；测试名称改为共用包；合并版没有发布镜像，默认镜像仍是原项目最后发布的版本"
   },
   {
    "path": "test/imapy-kernel.test.js",
