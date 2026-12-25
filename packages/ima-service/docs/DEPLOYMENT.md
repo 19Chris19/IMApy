@@ -104,6 +104,8 @@ docker compose logs -f ima-qa-web
 
 调用方在自己的私有配置中保存同一个值，并只通过容器私网地址请求该入口。不要用 `IMA_QA_API_TOKEN` 或 `IMA_QA_ADMIN_TOKEN` 代替它。Nginx 必须对 `/internal/` 返回 404，不能将此路径暴露到互联网。
 
+`IMA_QA_DEEP_ASK_AS_TASK=1` 让这个入口的问题在发出前先落盘，默认关闭，调用方不用改。做法和限制见 [持久任务](DURABLE_QA_TASKS.md)。
+
 ### 按请求号排查问答
 
 使用响应 JSON 或 SSE 里的 `requestId`，也可取响应头 `X-Request-Id`。任务使用 `task.id`。在收到请求的实例上，通过管理凭证访问 `GET /api/admin/ask-traces/<requestId>`。记录按进入顺序保留最近 512 条，达到上限覆盖最早的记录，进程重启后内存记录清空。

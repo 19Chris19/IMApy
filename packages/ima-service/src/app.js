@@ -196,6 +196,7 @@ function createApp({
     }
   }
   app.locals.durableQATasks = durableTasks;
+  const deepAskAsTask = config.durableTasks?.deepAsk === true;
   lifecycle.tasks = durableTasks;
   lifecycle.tasksConfigured = durableTasksConfigured;
   lifecycle.maintenance = () => Number(qualificationMaintenanceActive())
@@ -467,8 +468,7 @@ function createApp({
     });
 
     try {
-      await askQueue.run(
-        accountLease =>
+      const run = ({ accountLease, onDispatch, conversationStore = conversations }) =>
           dispatchAsk({
             config,
             history: conversations.getHistory(conversationId, ownerKey),
@@ -490,16 +490,21 @@ function createApp({
               validation.retrievalPolicy || conversations.require(conversationId, ownerKey).mode || webReadiness?.mode,
             isTimedOut,
             conversationId,
-            conversationStore: conversations,
+            conversationStore,
             ownerKey,
-            accountLease,
-          }),
-        { signal, applicationKey: req.applicationKey, visitorKey: ownerKey, laneKey: conversationId,
+            accountLease, onDispatch,
+          });
+      const options = { signal, applicationKey: req.applicationKey, visitorKey: ownerKey, laneKey: conversationId,
           ...(config.qaProvider === 'ima-web-agent' && imaWebAgentClient?.tryAcquireSlot ? {
           isRunnable: () => imaWebAgentClient.canAcquireSlot({ ...botRoutingOptions(validation.botContract, req.applicationKey, ownerKey), ...conversations.getUpstream(conversationId, ownerKey), mode: validation.botContract ? conversations.require(conversationId, ownerKey).mode : validation.retrievalPolicy || conversations.require(conversationId, ownerKey).mode || webReadiness?.mode || config.webAgent?.mode }),
           tryAcquire: () => imaWebAgentClient.tryAcquireSlot({ ...botRoutingOptions(validation.botContract, req.applicationKey, ownerKey), ...conversations.getUpstream(conversationId, ownerKey), mode: validation.botContract ? conversations.require(conversationId, ownerKey).mode : validation.retrievalPolicy || conversations.require(conversationId, ownerKey).mode || webReadiness?.mode || config.webAgent?.mode, signal }),
-        } : {}) },
-      );
+        } : {}) };
+      if (req.isInternalProviderADeepAsk && deepAskAsTask) {
+        await durableTasks.runDirect({ ownerKey, applicationKey: req.applicationKey, key: String(req.get('Idempotency-Key') || '').trim(), options, run,
+          input: { question: validation.question, conversationId, retrieval_policy: validation.retrievalPolicy,
+            knowledge_scope_ref: validation.knowledgeScopeRef, source_intent: validation.sourceIntent,
+            ...(validation.botContract ? { botContract: validation.botContract } : {}) } });
+      } else await askQueue.run(accountLease => run({ accountLease }), options);
     } catch (error) {
       if (error instanceof QueueFullError) operationsMetrics.failAsk(askTrace, 'queue_full');
       else if (isTimedOut()) operationsMetrics.failAsk(askTrace, 'timeout');
@@ -547,6 +552,11 @@ function createApp({
       operationsMetrics.failAsk(req.askTrace, 'service_draining');
       return rejectAskRequest({ req, res, requestId: req.askRequestId, statusCode: 503,
         message: '服务正在停止接单，请稍后再试', failureReason: 'service_draining' });
+    }
+    if (req.isInternalProviderADeepAsk && deepAskAsTask && !durableTasks?.available) {
+      operationsMetrics.failAsk(req.askTrace, 'task_store_unavailable');
+      return rejectAskRequest({ req, res, requestId: req.askRequestId, statusCode: 503,
+        message: '任务存储不可用，未发出提问', failureReason: 'task_store_unavailable' });
     }
     const finished = lifecycle.track();
     req.askFinished = finished;

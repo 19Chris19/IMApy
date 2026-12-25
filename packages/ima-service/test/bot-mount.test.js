@@ -50,7 +50,9 @@ async function fixture(t, options = {}) {
     ...(options.defaultImapy ? { imapy: { enabled: true, defaultTasksEnabled: true, defaultTaskApplications: ['bot'] } } : {}),
     conversations: { storePath: store.storePath }, limits: { maxQuestionLength: 2000 },
     concurrency: { maxConcurrentAsk: 1, queueLimit: options.queueLimit ?? 10, requestTimeoutMs: 10000 },
-    rateLimit: { windowMs: 0, max: 0 } };
+    rateLimit: { windowMs: 0, max: 0 },
+    // deep-ask-task-contract.test.js runs this whole file again with the switch on.
+    durableTasks: { deepAsk: process.env.SYNTHETIC_DEEP_ASK_AS_TASK === '1' } };
   const pool = {
     now: Date.now,
     canAcquireSlot(args) { routing.push(args); return true; },

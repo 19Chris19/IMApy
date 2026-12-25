@@ -143,7 +143,8 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
       const { requestKey, conversationId } = req.query;
       if (requestKey !== undefined && (typeof requestKey !== 'string' || !/^[a-f0-9]{64}$/u.test(requestKey))) throw fault('invalid_request_key', 400);
       if (conversationId !== undefined && (typeof conversationId !== 'string' || !/^[a-z0-9-]{1,100}$/iu.test(conversationId))) throw fault('invalid_conversation_id', 400);
-      res.json({ tasks: tasks.store.list(req.taskOwner, scope, requestKey, conversationId, req.applicationKey || scope) });
+      res.json({ tasks: tasks.store.list(req.taskOwner, scope, requestKey, conversationId, req.applicationKey || scope)
+        .filter(task => !tasks.direct.has(task.id)) });
     }));
     router.get('/:id', route((req, res) => {
       const task = tasks.store.owned(req.params.id, req.taskOwner, scope, req.applicationKey || scope);

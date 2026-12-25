@@ -1,5 +1,6 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const { DurableQATaskStore, TERMINAL, fault, isImplicitModelTask } = require('./durable-qa-store');
 const { safeTaskFailureReason } = require('./durable-qa-failure');
 const { DurableQAStreamBuffer } = require('./durable-qa-stream-buffer');
@@ -21,6 +22,7 @@ class DurableQATasks {
     this.subscribers = new Map();
     this.streamBuffers = new Map();
     this.closed = false;
+    this.direct = new Set();
     this.draining = false; this.holding = false; this.executing = new Set();
     this.heartbeatMs = heartbeatMs;
     this.rotationMs = rotationMs;
@@ -113,6 +115,48 @@ class DurableQATasks {
     return { task: this.store.publicTask(claim.task), isNew: true };
   }
 
+  // One direct question: same contract as queue.run(), and what the caller sees is up to `run`. Added here:
+  // it is on disk as sent before it leaves, and its answer is on disk before the history is written. A restart
+  // with any switch setting therefore finishes the history or reports "unknown", and never sends it again.
+  // While it waits in the queue nothing is stored: if the process ends then, it was never sent and never will be.
+  async runDirect({ ownerKey, applicationKey = 'internal', key, input, options, run }) {
+    this.ensure();
+    let id, upstream = {};
+    const conversationStore = {
+      getUpstream: (...args) => this.conversations.getUpstream(...args),
+      setUpstream: (_id, value) => { upstream = value; },
+      appendTurn: (conversationId, question, answer, metadata, owner) => {
+        if (!id) throw fault('task_dispatch_marker_missing');
+        // Another task's storage fault must not cost this answer; the record stays "running", so it is not sent again.
+        if (!this.available) {
+          this.conversations.setUpstream(conversationId, upstream, owner);
+          return this.conversations.appendTurn(conversationId, question, answer, metadata, owner);
+        }
+        const completion = { question, answer, metadata, upstream, done: { conversationId, requestId: id } };
+        this.store.journal(id, completion);
+        try { return this.complete(id, completion); }
+        catch (error) { this.store.unavailable(); throw error; }
+      },
+    };
+    const onDispatch = () => {
+      const { task, isNew } = this.store.create({ ownerKey, scope: 'internal', applicationKey,
+        key: `deep-ask:${key || randomUUID()}`, input, sent: true });
+      if (!isNew) throw fault('idempotency_conflict', 409);
+      id = task.id; this.direct.add(id);
+    };
+    try { return await this.queue.run(accountLease => run({ accountLease, onDispatch, conversationStore }), options); }
+    finally {
+      if (id) {
+        // The caller has its result and the request key its state. Keeping the record would only use up task capacity.
+        if (this.available && !this.store.tasks.get(id).completion) {
+          this.store.finish(id, 'failed', { failureReason: 'execution_failed', conversationId: input.conversationId, requestId: id });
+          this.store.discard(id);
+        }
+        this.direct.delete(id);
+      }
+    }
+  }
+
   hasUnfinishedKernelTask(conversationId, ownerKey) {
     return [...this.store.tasks.values()].some(task => task.ownerKey === ownerKey &&
       task.input.conversationId === conversationId && isImplicitModelTask(task) &&
@@ -147,6 +191,7 @@ class DurableQATasks {
   remaining() {
     let active = 0, queued = 0;
     for (const task of this.store.tasks.values()) {
+      if (this.direct.has(task.id)) continue; // Its open connection is already counted.
       if (this.executing.has(task.id) || task.completion || task.bindingPending || task.status === 'running') active += 1;
       else if (task.status === 'queued') queued += 1;
     }

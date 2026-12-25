@@ -177,11 +177,12 @@ class DurableQATaskStore {
     return task;
   }
 
-  create({ ownerKey, scope, key, input, requestInput = input, applicationKey = scope }) {
+  // `sent` records a question that is about to leave: its first bytes on disk already say "running".
+  create({ ownerKey, scope, key, input, requestInput = input, applicationKey = scope, sent = false }) {
     if (!validApplicationKey(applicationKey)) throw fault('invalid_application_identity', 400);
     const existing = this.find(ownerKey, scope, key, requestInput, applicationKey);
     if (existing) return { task: existing, isNew: false };
-    if (this.tasks.size >= this.maxReceipts || [...this.tasks.values()].filter(task => !task.eventsExpired).length >= this.maxTasks) throw this.capacity('admission', 'task_receipts');
+    if (!sent && (this.tasks.size >= this.maxReceipts || [...this.tasks.values()].filter(task => !task.eventsExpired).length >= this.maxTasks)) throw this.capacity('admission', 'task_receipts');
     const task = { version: 1, id: crypto.randomUUID(), ownerKey, scope, applicationKey, keyHash: hash(key),
       requestKey: /^[a-f0-9]{64}$/u.test(key) ? key : hash(key),
       fingerprint: hash(JSON.stringify(requestInput)), input, status: 'queued', createdAt: this.now(), updatedAt: this.now(),
@@ -189,7 +190,11 @@ class DurableQATaskStore {
         lastUpstreamEventAt: null, rawUpstreamBytes: 0, rawUpstreamChunks: 0,
         terminalAt: null, terminalReason: null, subscriptions: 0, disconnects: 0, rotations: 0 }, events: [] };
     this.addEvent(task, 'task.status', { status: 'queued' });
-    this.save(task);
+    if (sent) {
+      task.status = 'running'; task.trace.dispatchedAt = this.now();
+      this.addEvent(task, 'task.status', { status: 'running' });
+    }
+    this.save(task, sent);
     return { task, isNew: true };
   }
 
@@ -273,6 +278,20 @@ class DurableQATaskStore {
     delete next.record; delete next.bytes;
     this.tasks.set(task.id, task); this.states.set(task.id, next);
     this.bytes.set(task.id, next.checkpointBytes + next.logBytes); this.replayBytes.set(task.id, replay);
+  }
+
+  // Removes a finished record. At every step what is left on disk is either complete or gone:
+  // the checkpoint alone says "finished" before its log goes, and a log never outlives its checkpoint.
+  discard(id) {
+    this.ensure();
+    if (!TERMINAL.has(this.tasks.get(id)?.status)) throw fault('task_not_terminal', 409);
+    this.states.get(id).needsCompaction = true;
+    this.update(id, () => {}, true);
+    const file = path.join(this.directory, `${id}.json`);
+    try {
+      for (const name of [`${file}l`, file]) { fs.unlinkSync(name); jsonl.syncDirectory(this.directory); }
+    } catch { this.unavailable(); throw fault('task_store_unavailable'); }
+    for (const map of [this.tasks, this.states, this.bytes, this.replayBytes, this.capacityReasons]) map.delete(id);
   }
 
   prune() {

@@ -237,3 +237,27 @@ npm test
 The opt-in soak uses an actual 365-second upstream pause, disconnects the first
 subscriber, verifies execution past 180 seconds, reconnects and checks one history
 turn and one upstream invocation. It never contacts IMA or uses real credentials.
+
+## Direct Questions as Tasks (off by default)
+
+`IMA_QA_DEEP_ASK_AS_TASK=1` also records every `/internal/provider-a/deep-ask` question
+as an internal task. Robots change nothing: the same handlers write the response, so
+URL, fields, event names and order, source counts, failure codes and key rules are those
+of the direct route. The question still uses the same IMA protocol as before.
+Compared field by field on synthetic data only, in `test/deep-ask-task.test.mjs`; the
+whole robot contract suite runs once more with the switch on.
+
+- The record is written immediately before the question is sent. A question still waiting
+  for a slot is not recorded: after a crash it was never sent.
+- The robot's key is claimed in the existing receipt file in either setting, so changing
+  the switch, or going back to the former program, never asks a second time.
+- The caller owns the question as before: a disconnect stops it, and its key then answers
+  409 with `unknown`. It is not listed or resumable as a browser task while it runs.
+- A complete answer is journaled before the history is written. After a crash in between,
+  the next start completes the history. The key still answers `unknown`; read the
+  conversation instead of asking again.
+- A question cut off in the middle stays on disk as `indeterminate`. Finished records are
+  deleted at once, so robot traffic does not use up the task limits.
+- With the switch on, history messages carry a `taskId` and long answers are no longer cut
+  at 8000 characters. When tasks cannot be stored, new questions get 503
+  `task_store_unavailable` and their key is not claimed.

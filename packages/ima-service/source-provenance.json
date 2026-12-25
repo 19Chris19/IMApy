@@ -12,8 +12,8 @@
    "path": ".env.example",
    "sourceSha256": "5e18f53e20256c33dbd7bbc547115351b978a6bdcf57983b9e49bfcfe65eb469",
    "changed": true,
-   "sha256": "77ba03ed1cda0028c160c925d0db4fd33f8a3e71e2fb6fb5173e8e9d0bfbcf56",
-   "reason": "数据路径改为绝对路径，去掉内部项目名；登记登录时保存设备信息的开关"
+   "sha256": "8b22696a82634ce3afeb5299f6572a659c8595170e925a19e34279dc5f13adb5",
+   "reason": "数据路径改为绝对路径，去掉内部项目名；登记登录时保存设备信息的开关；登记 deep-ask 转任务的开关"
   },
   {
    "path": ".env.provider-a.example",
@@ -37,7 +37,7 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "2016a3dc2f216089a1577e54774826ed3657e406811e3c48afc393404e851086",
+   "sha256": "c87df731422dfecd45a55f009b60cfae7a9a964f2dc8f63982461b7379007003",
    "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录"
   },
   {
@@ -197,8 +197,8 @@
    "path": "docs/DEPLOYMENT.md",
    "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
    "changed": true,
-   "sha256": "8cdcb709a52aa8bffeb194668290ec9cf1d37a74950a6cf855f94b2d280455f0",
-   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息"
+   "sha256": "bf77cc7d6b1bb50ba169dbf289897873ba01551412b3cfd6c30c0c266ffbff47",
+   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关"
   },
   {
    "path": "docs/DOCKER_BROWSER_ENROLLMENT.md",
@@ -206,7 +206,10 @@
   },
   {
    "path": "docs/DURABLE_QA_TASKS.md",
-   "sourceSha256": "b6f4034419e975fc056e6b8db93b0f71bca252e324f6c68f7f92ed0503eb19d7"
+   "sourceSha256": "b6f4034419e975fc056e6b8db93b0f71bca252e324f6c68f7f92ed0503eb19d7",
+   "changed": true,
+   "sha256": "b4f57c584c28584218ee0d8603a041e071281a0f19c38d6400eec9e48963cf53",
+   "reason": "说明 deep-ask 转任务"
   },
   {
    "path": "docs/ELASTIC_ACCOUNT_SCHEDULING.md",
@@ -774,8 +777,8 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "dae4b1dee9e3be1efc2dda0f8abb27d877eb4805a457bd9a26053e49b6cac70b",
-   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令"
+   "sha256": "8bf54cb13ac7e81959304bc5acf5a441d30770419031da711a65f925bbc854d4",
+   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出"
   },
   {
    "path": "src/application-identity.js",
@@ -821,8 +824,8 @@
    "path": "src/config.js",
    "sourceSha256": "8f821357be449629927cf98498dd31a7b053d690d675941b5710df1e00eebf5c",
    "changed": true,
-   "sha256": "5dd6dead1693bb6eae0e6c79d92d33eb361b2d2c84ed5cad0d2537b7b2eacd1b",
-   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动"
+   "sha256": "4e094779f6a3963d7ccbda22bbfcb2e76c68aafe9859cb224e53715b25ec74c6",
+   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关"
   },
   {
    "path": "src/conversation-store.js",
@@ -837,18 +840,24 @@
   },
   {
    "path": "src/durable-qa-jsonl.js",
-   "sourceSha256": "33765bfb513d7c27004faabd18907201249b618000617c1f80db2701ca47dc6e"
+   "sourceSha256": "33765bfb513d7c27004faabd18907201249b618000617c1f80db2701ca47dc6e",
+   "changed": true,
+   "sha256": "c82b4a0aaed8934b2c66104790143760d4f2c6d91018dcad047a4edf9dcd4df9",
+   "reason": "导出目录落盘函数"
   },
   {
    "path": "src/durable-qa-routes.js",
    "sourceSha256": "0ac6ac69079c7ea423ee7d8896936e69ebd86fb7be35c615ed8b2388d974eb5c",
    "changed": true,
-   "sha256": "6aac1a387b8a36afdeb7a41711854cfa54f50222f586573a6c75f7fc8b2e326a",
-   "reason": "补运维命令"
+   "sha256": "6a4d733a2098943781c23519fb9e7996bb945fdbeadef5d710c46a096a9180bc",
+   "reason": "补运维命令；任务列表不列正在进行的直接提问"
   },
   {
    "path": "src/durable-qa-store.js",
-   "sourceSha256": "c36a052df0edc6bd8319ee75aa0b1378316f66be02d5f6cd41a2d2f4b675f123"
+   "sourceSha256": "c36a052df0edc6bd8319ee75aa0b1378316f66be02d5f6cd41a2d2f4b675f123",
+   "changed": true,
+   "sha256": "c66ad70b859958de4919f21f8156357b1f34365cb2ae8a16f988ec89c25fda44",
+   "reason": "可一次写成已发出的记录，做完即删"
   },
   {
    "path": "src/durable-qa-stream-buffer.js",
@@ -858,8 +867,8 @@
    "path": "src/durable-qa-tasks.js",
    "sourceSha256": "d4d781e7c40d210504c4b0f6558cfc06c7b25cf132f1767109113f1c131d5f9b",
    "changed": true,
-   "sha256": "dfaf764e7c17feef79eff13b1aa6d5464a238040583908c721ada06e39a77d07",
-   "reason": "改用 packages/ima-core；补运维命令"
+   "sha256": "70d0266ba1a160bf76c51ee04b11dda7dce72d5e2da76c969d506c4c1579d15a",
+   "reason": "改用 packages/ima-core；补运维命令；直接提问也能作为任务记录：发出前落盘，答案先存再写历史"
   },
   {
    "path": "src/elastic-account-scheduler.js",
@@ -1250,7 +1259,10 @@
   },
   {
    "path": "test/bot-mount.test.js",
-   "sourceSha256": "522a07ede7070a2e4f6c673c92eb7013da06bc3f20be4e3ff459a8ed4bdd778d"
+   "sourceSha256": "522a07ede7070a2e4f6c673c92eb7013da06bc3f20be4e3ff459a8ed4bdd778d",
+   "changed": true,
+   "sha256": "24c1e98eb35c330ea1a748c082f65affbdceb52d96314ebdfceef118177ebbc2",
+   "reason": "可在打开开关后整份重跑"
   },
   {
    "path": "test/bot-recent-context.test.js",
@@ -1738,6 +1750,14 @@
   {
    "path": "test/enrollment-device-login-browser.test.js",
    "reason": "可选：本机 Chromium 打开合成登录页"
+  },
+  {
+   "path": "test/deep-ask-task.test.mjs",
+   "reason": "deep-ask 新旧两路对照、崩溃和切换开关"
+  },
+  {
+   "path": "test/deep-ask-task-contract.test.js",
+   "reason": "打开开关后重跑整份机器人合同测试"
   }
  ],
  "leftBehind": [

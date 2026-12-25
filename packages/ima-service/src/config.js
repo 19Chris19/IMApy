@@ -414,6 +414,8 @@ function getConfig(env = process.env) {
       maxSnippetLength: 900,
       maxSourceContentLength: 1800,
     },
+    // Off by default: record a direct internal question on disk before it is sent.
+    durableTasks: { deepAsk: readEnv(env, 'IMA_QA_DEEP_ASK_AS_TASK') === '1' },
     imapy: { enabled: readEnv(env, 'IMA_IMAPY_ENABLED') === '1',
       defaultTasksEnabled: readEnv(env, 'IMA_IMAPY_DEFAULT_TASKS_ENABLED') === '1',
       defaultKnowledgeAgentTasksEnabled: readEnv(env, 'IMA_IMAPY_DEFAULT_KNOWLEDGE_AGENT_TASKS_ENABLED') === '1', defaultTaskApplications, policyPath: readEnv(env, 'IMA_IMAPY_MODEL_POLICY_PATH'), deviceContextPath: readEnv(env, 'IMA_IMAPY_DEVICE_CONTEXT_PATH') },

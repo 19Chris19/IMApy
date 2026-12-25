@@ -191,4 +191,4 @@ function backupLegacy(file) {
 }
 function readTaskRecord(file, options) { return loadTaskFile(file, options).task; }
 module.exports = { FORMAT, dictionary, makeCheckpoint, makeTransaction, loadTaskFile, appendTransaction,
-  clearLog, backupLegacy, readTaskRecord, header };
+  clearLog, backupLegacy, readTaskRecord, header, syncDirectory };
