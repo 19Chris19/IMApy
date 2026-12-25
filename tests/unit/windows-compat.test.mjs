@@ -4,8 +4,8 @@ import fs from 'node:fs/promises';
 import { fixture, credentials } from '../helpers/auth-fixture.mjs';
 import { createPersonalAuth } from '../../packages/ima-runtime/src/personal-auth.mjs';
 import { cleanupLoginDirectory, flushDirectory, windowsPrivatePath } from '../../packages/ima-runtime/src/platform-files.mjs';
-import { stopOwnedWindowsTree } from '../../packages/ima-runtime/src/platform-process.mjs';
-import { findLoginBrowser, chromiumLoginDriver } from '../../packages/ima-runtime/src/browser-login.mjs';
+import { stopOwnedWindowsTree } from '../../packages/ima-login/src/platform-process.mjs';
+import { findLoginBrowser, chromiumLoginDriver } from '../../packages/ima-login/src/browser-login.mjs';
 import { loginBrowserMock } from '../helpers/login-browser.mjs';
 
 test('busy temporary cleanup cannot discard a committed login; restart sees the exact saved generation', async t => {

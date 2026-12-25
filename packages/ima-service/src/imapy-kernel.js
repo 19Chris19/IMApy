@@ -3,7 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { IMAWebProtocolClient } = require('../../ima-core');
-const { mergeImaClientIdentity, requireImaClientIdentity } = require('./air/ima-client-identity');
+const { mergeImaClientIdentity } = require('./air/ima-client-identity');
+const { readDeviceContexts } = require('./device-context-store');
 const { parseIMAWebAgentStream } = require('../../ima-core/src/ima-upstream-protocol');
 const { classifyIMAKnowledgeAgentSource } = require('../../ima-core/src/ima-knowledge-agent-contract');
 const chat = require('./chat-presentation');
@@ -82,31 +83,7 @@ class ImapyKernel {
   constructor({ pool, enabled = false, policyPath = '', deviceContextPath = '', now = Date.now, deviceProvider,
     protocolFactory = opts => new IMAWebProtocolClient(opts) }) {
     this.pool = pool; this.enabled = enabled; this.policyPath = policyPath; this.now = now;
-    this.deviceContexts = new Map();
-    this.clientContexts = new Map();
-    if (deviceContextPath) {
-      try { const stat = fs.lstatSync(deviceContextPath);
-        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o600 || stat.size > 256 * 1024) throw Error();
-        const value = JSON.parse(fs.readFileSync(deviceContextPath));
-        if (value.version !== 1 || !Array.isArray(value.accounts) || value.accounts.length > 500) throw Error();
-        for (const item of value.accounts) {
-          if (!protocolPrincipal(item.principalFingerprint) || this.deviceContexts.has(item.principalFingerprint) ||
-              typeof item.deviceInfo?.uskey !== 'string' || !item.deviceInfo.uskey.length || item.deviceInfo.uskey.length > 4096 ||
-              typeof item.deviceInfo.uskey_bus_infos_input !== 'string' || !item.deviceInfo.uskey_bus_infos_input.length || item.deviceInfo.uskey_bus_infos_input.length > 256) throw Error();
-          this.deviceContexts.set(item.principalFingerprint, {uskey:item.deviceInfo.uskey,uskey_bus_infos_input:item.deviceInfo.uskey_bus_infos_input});
-          if (item.clientIdentity !== undefined || item.userAgent !== undefined) {
-            const identity = requireImaClientIdentity(item.clientIdentity);
-            const q36 = identity['IMA-Q36'];
-            if (typeof item.userAgent !== 'string' || item.userAgent.length > 512 ||
-                identity['IMA-IUA'] !== item.userAgent.replace(/;/gu, ',') ||
-                identity['IMA-GUID'] !== `guid-${q36}` ||
-                !item.deviceInfo.uskey_bus_infos_input.startsWith(q36 + '_') ||
-                !/^\d+$/u.test(item.deviceInfo.uskey_bus_infos_input.slice(q36.length + 1))) throw Error();
-            this.clientContexts.set(item.principalFingerprint, { identity, userAgent: item.userAgent });
-          }
-        }
-      } catch { this.deviceContexts.clear(); this.clientContexts.clear(); }
-    }
+    this.deviceContextPath = deviceContextPath; this.reloadDeviceContexts();
     this.deviceProvider = deviceProvider || (a => this.deviceContexts.get(a.principalFingerprint) || a.client.deviceInfo || null);
     this.protocolFactory = protocolFactory; this.catalogs = new Map(); this.inflight = new Map();
     this.policy = { defaultModelRef: '', allowedModelRefs: [] }; this.policyReady = true;
@@ -114,6 +91,17 @@ class ImapyKernel {
       try { const st = fs.lstatSync(policyPath); if (!st.isFile() || st.isSymbolicLink() || st.uid !== process.getuid() || (st.mode & 0o777) !== 0o600) throw Error();
         this.policy = this.validatePolicy(JSON.parse(fs.readFileSync(policyPath))); } catch { this.policyReady = false; }
     }
+  }
+  // A file that is absent or not trustworthy leaves every account without device information.
+  reloadDeviceContexts() {
+    this.deviceContexts = new Map(); this.clientContexts = new Map();
+    if (!this.deviceContextPath) return;
+    try {
+      for (const [principal, { deviceInfo, client }] of readDeviceContexts(this.deviceContextPath, protocolPrincipal).contexts) {
+        this.deviceContexts.set(principal, deviceInfo);
+        if (client) this.clientContexts.set(principal, client);
+      }
+    } catch { this.deviceContexts.clear(); this.clientContexts.clear(); }
   }
   validatePolicy(v) {
     if (!v || !/^[a-f0-9]{64}$/.test(v.defaultModelRef || '') || !Array.isArray(v.allowedModelRefs) ||
@@ -328,4 +316,4 @@ class ImapyKernel {
     }
   }
 }
-module.exports = { ImapyKernel, selection, VERSION, matchesKnowledgeScope };
+module.exports = { ImapyKernel, selection, VERSION, matchesKnowledgeScope, protocolPrincipal };

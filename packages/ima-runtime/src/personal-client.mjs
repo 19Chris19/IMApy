@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import core from '../../ima-core/index.js';
 import upstreamProtocol from '../../ima-core/src/ima-upstream-protocol.js';
 import { createProfileStore } from './profile-store.mjs';
-import { credentialHeaders } from './credentials.mjs';
+import { credentialHeaders } from '../../ima-login/src/credentials.mjs';
 import { createTaskFiles, hash, taskPattern, conversationPattern, LIMITS } from './task-journal.mjs';
 import { createConversationState } from './conversation-state.mjs';
 import { createTaskHistoryInspector } from './task-history-inspection.mjs';

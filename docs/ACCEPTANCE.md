@@ -58,6 +58,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 项目 | 模拟的范围 | 依据 |
 | --- | --- | --- |
 | 扫码 | 服务版接入新账号；没有找到明确的真实扫码记录 | [接入测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/web-agent-enrollment.test.js) |
+| 扫码 | 服务版新登录（默认关闭）：扫码、取消、超时、身份冲突、重新登录，设备信息只存给本人账号；含本机 Chromium 打开合成页面 | `packages/ima-service/test/enrollment-device-login.test.mjs`、`enrollment-device-login-browser.test.js` |
 | 选对库 | 两个库，确认不会串 | 原项目 `480d7d3` 的 `docs/IMAPY_BOT_TWO_LIBRARY_ACCEPTANCE.md` |
 | 问答 | 机器人走新内核 | 原项目 `480d7d3` 的 `test/bot-knowledge-imapy.test.js` |
 | 引用 | 最近几次来源计数修复，含旧协议漏计；服务版换用 `ima-core` 前后逐字段对照 | `tests/unit/context-reference-sources.test.mjs`、`packages/ima-service/test/core-replacement.test.js` |
@@ -74,6 +75,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 
 | 项目 | 缺什么 | 依据 |
 | --- | --- | --- |
+| 扫码 | 服务版新登录对真实 IMA 扫码；后台无界面浏览器取得的设备信息能不能用来提问 | 没有 |
 | 续期 | 跨天自动续期 | [refresh.json](../reports/public/refresh.json) 写明未验证；服务版没有找到专门记录 |
 | 账号过期提醒 | 主动通知到人；目前没有这个功能 | [后台说明](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/ADMIN_OPERATIONS.md)写明不具备 |
 | 管家接入 | 按 `module.json` 由主程序装、启、停、升级；没有和任何主程序联调过 | 没有 |

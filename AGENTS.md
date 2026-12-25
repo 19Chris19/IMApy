@@ -1,7 +1,7 @@
 # IMApy development
 
 Use Node 22. IMApy is one product with two editions in this repository.
-The personal edition is ima-core, ima-runtime and ima-agent; it must install and run
+The personal edition is ima-core, ima-login, ima-runtime and ima-agent; it must install and run
 without any service component. The service edition is packages/ima-service, brought in
 step by step from the former ima-qa-web-agent project; see docs/plans/one-product.md
 in the repository. ima-provider-adapter is an experimental trusted-host interface,
@@ -9,7 +9,7 @@ not a deployment tool.
 
 Dependency direction is enforced by tests/unit/package-boundaries.test.mjs. ima-core
 depends on nothing. Personal and service code never import each other. The service may
-use only ima-core and, once extracted, ima-login. The root package keeps zero runtime
+use only ima-core and ima-login. The root package keeps zero runtime
 dependencies and no workspaces. A new package needs a rule there and an explicit entry
 in release/source-policy.json; the service is withheld from the personal export.
 

@@ -2,6 +2,7 @@
 # Only the reviewed inputs enter the build context; everything else stays out.
 **
 !packages/ima-core
+!packages/ima-login
 !packages/ima-service/package.json
 !packages/ima-service/package-lock.json
 !packages/ima-service/provider-a-server.js

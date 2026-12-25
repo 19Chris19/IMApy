@@ -15,7 +15,7 @@ export async function checkRelease(directory=root) {
   const boundaries=[...(await checkPackageBoundaries(directory)).problems,...await checkExportList(directory,policy)];
   if(boundaries.length)throw Error('release_package_boundary:'+boundaries[0]);
   const source=await collectSource(directory);
-  for(const name of ['ima-core','ima-runtime','ima-agent'])if(JSON.parse(await fs.readFile(path.join(directory,'packages',name,'package.json'))).version!==pkg.version)fail();
+  for(const name of ['ima-core','ima-login','ima-runtime','ima-agent'])if(JSON.parse(await fs.readFile(path.join(directory,'packages',name,'package.json'))).version!==pkg.version)fail();
   const build=JSON.parse(await fs.readFile(path.join(directory,'dist/build.json')));
   if(build.version!==pkg.version||build.providerRequired!==false||build.containsUserState!==false)fail();
   for(const item of [...build.sourceFiles,...build.outputs,build.notices])if(hash(await fs.readFile(path.join(directory,item.file)))!==item.sha256)fail();

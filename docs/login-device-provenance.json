@@ -17,9 +17,10 @@
     }
   ],
   "adaptedInto": [
-    "packages/ima-runtime/src/login-device-context.mjs",
-    "packages/ima-runtime/src/browser-login.mjs",
-    "packages/ima-runtime/src/credentials.mjs"
+    "packages/ima-login/src/login-device-context.mjs",
+    "packages/ima-login/src/browser-login.mjs",
+    "packages/ima-login/src/login-capture.mjs",
+    "packages/ima-login/src/credentials.mjs"
   ],
   "newLiveObservation": false,
   "realAcceptance": false

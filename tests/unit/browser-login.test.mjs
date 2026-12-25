@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { loginBrowserMock as browserMock, clientIdentity, deviceInfo } from '../helpers/login-browser.mjs';
-import { chromiumLoginDriver, createPipeClient, findLoginBrowser } from '../../packages/ima-runtime/src/browser-login.mjs';
+import { chromiumLoginDriver, createPipeClient, findLoginBrowser } from '../../packages/ima-login/src/browser-login.mjs';
 
 test('login driver uses owned anonymous pipes and a temporary profile; closes before returning captured credentials', async () => {
   const mock = browserMock({ split: true }), controller = new AbortController(); let launched;

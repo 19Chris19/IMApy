@@ -51,12 +51,12 @@ function environment(directory) {
 }
 
 function dockerCopyLayout(t) {
-  // The image keeps the service in /app and its core in /ima-core; `directory` stands for `/`.
+  // The image keeps the service in /app and its two shared packages in /ima-core and /ima-login; `directory` stands for `/`.
   const directory = temporaryDirectory(t), context = path.resolve(root, '../..');
   const tracked = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', 'packages'], { cwd: context, encoding: 'utf8' })
     .split('\0').filter(file => file && fs.existsSync(path.join(context, file)));
   const instructions = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8').split('\n').filter(line => /^COPY\s/u.test(line));
-  const publicInputs = new Set(['packages/ima-core', ...['package.json', 'package-lock.json', 'public', 'src', 'scripts',
+  const publicInputs = new Set(['packages/ima-core', 'packages/ima-login', ...['package.json', 'package-lock.json', 'public', 'src', 'scripts',
     'provider-a-server.js', 'module.json', 'bin', 'eval/questions.jsonl'].map(file => `packages/ima-service/${file}`)]);
   const allowed = fs.readFileSync(path.join(root, 'Dockerfile.dockerignore'), 'utf8').split('\n');
   assert.equal(allowed.find(line => line && !line.startsWith('#')), '**', 'The build context starts empty');
@@ -65,7 +65,7 @@ function dockerCopyLayout(t) {
   for (const instruction of instructions) {
     const fields = instruction.trim().split(/\s+/u).slice(1);
     const destination = fields.pop();
-    assert.ok(destination && (destination === '/ima-core' || !path.isAbsolute(destination)) && !destination.split('/').includes('..'));
+    assert.ok(destination && (['/ima-core', '/ima-login'].includes(destination) || !path.isAbsolute(destination)) && !destination.split('/').includes('..'));
     for (const source of fields) {
       assert.ok(publicInputs.has(source), `Unreviewed Docker COPY input: ${source}`);
       const directorySource = fs.statSync(path.join(context, source)).isDirectory();
@@ -92,7 +92,7 @@ function standaloneLayout(t) {
   execFileSync('tar', ['-xzf', path.basename(result.archive)], { cwd: directory });
   const unpacked = path.join(directory, 'package'), manifest = JSON.parse(fs.readFileSync(path.join(unpacked, 'standalone.json'), 'utf8'));
   for (const [file, digest] of Object.entries(manifest.files)) assert.equal(hash(fs.readFileSync(path.join(unpacked, file))), digest, file);
-  for (const file of ['packages/ima-core/index.js', 'packages/ima-service/package-lock.json', 'packages/ima-service/provider-a-server.js']) {
+  for (const file of ['packages/ima-core/index.js', 'packages/ima-login/src/index.mjs', 'packages/ima-service/package-lock.json', 'packages/ima-service/provider-a-server.js']) {
     assert.ok(manifest.files[file], file);
   }
   assert.doesNotMatch(Object.keys(manifest.files).join('\n'), /(?:^|\/)(?:node_modules|runtime|vendor\/imapy-core|\.env)(?:\/|$)/mu);

@@ -3,11 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { fail, PersonalAuthError } from './errors.mjs';
-import { captureCredentials, describeCaptureShape } from './credentials.mjs';
+import { createLoginCapture } from './login-capture.mjs';
 import { prepareOwnedLoginPage } from './login-page.mjs';
 import { stopOwnedWindowsTree } from './platform-process.mjs';
-import { IMA_ORIGIN as ORIGIN, LOGIN_SNAPSHOT_EXPRESSION, assertDeviceModuleURL, deviceCaptureExpression,
-  observedClientCarrier, sameAccount, verifyDeviceCapture } from './login-device-context.mjs';
+import { IMA_ORIGIN as ORIGIN } from './login-device-context.mjs';
 
 // CDP over an owned child's anonymous pipes. No debugging port, daily-browser
 // attachment, extension, downloaded browser, screenshot or tracing subsystem.
@@ -120,22 +119,10 @@ export async function chromiumLoginDriver({ temporaryDirectory, browserPath, sig
     env: Object.fromEntries(['HOME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'DISPLAY', 'XAUTHORITY', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA']
       .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]])),
   });
-  let sessionId, carrier, observationError, deviceDeadline, deviceBoundedCommand = false;
-  const commandBudget = (maximum = 10000) => {
-    if (deviceDeadline === undefined) return maximum;
-    const remaining = deviceDeadline - Date.now();
-    if (remaining <= 0) fail('login_device_context_timeout');
-    deviceBoundedCommand = remaining <= maximum;
-    return Math.min(maximum, remaining);
-  };
+  let sessionId, capture;
   const pipe = createPipeClient(child, { onEvent(event) {
     if (event.sessionId !== sessionId || event.method !== 'Network.requestWillBeSent') return;
-    let url;
-    try { url = new URL(event.params?.request?.url); } catch { return; }
-    if (url.origin !== ORIGIN || url.username || url.password || !url.pathname.startsWith('/cgi-bin/')) return;
-    if (url.pathname === '/cgi-bin/assistant/qa') { observationError = 'login_unexpected_qa'; return; }
-    try { const observed = observedClientCarrier(event.params.request.headers); if (observed) carrier = observed; }
-    catch { observationError = 'login_capture_conflict'; }
+    capture?.observeRequest(event.params?.request?.url, event.params?.request?.headers);
   } });
   let exited = false, failure;
   const exit = new Promise(resolve => { child.once('exit', () => { exited = true; resolve(); }); child.once('error', () => { exited = true; resolve(); }); });
@@ -144,60 +131,25 @@ export async function chromiumLoginDriver({ temporaryDirectory, browserPath, sig
   try {
     onProgress('opening_browser');
     const version = await pipe.send('Browser.getVersion');
+    capture = createLoginCapture({ userAgent: version.userAgent, deviceCaptureTimeoutMs, onProgress,
+      async evaluate(expression, { awaitPromise, timeoutMs }) {
+        const { result, exceptionDetails } = await pipe.send('Runtime.evaluate',
+          { expression, ...(awaitPromise ? { awaitPromise } : {}), returnByValue: true }, sessionId, timeoutMs);
+        return exceptionDetails ? undefined : result?.value ?? null;
+      },
+      cookies: async timeoutMs => (await pipe.send('Network.getCookies', { urls: [ORIGIN + '/'] }, sessionId, timeoutMs)).cookies,
+    });
     const prepared = await prepareOwnedLoginPage(pipe, { signal, onProgress, onAttached: value => { sessionId = value; } });
     if (prepared.qrReady) onProgress('waiting_for_scan');
-    let initialAccount, capturedDevice;
     while (!signal.aborted) {
-      if (observationError) fail(observationError);
-      if (deviceDeadline !== undefined && Date.now() >= deviceDeadline) fail('login_device_context_timeout');
-      const { result, exceptionDetails } = await pipe.send('Runtime.evaluate', {
-        expression: LOGIN_SNAPSHOT_EXPRESSION,
-        returnByValue: true,
-      }, sessionId, commandBudget());
-      if (exceptionDetails) { await pause(commandBudget(pollMs), signal); continue; }
-      const snapshot = result?.value;
-      if (!snapshot || snapshot.origin !== ORIGIN) {
-        if (initialAccount) fail('login_device_origin_changed');
-        await pause(commandBudget(pollMs), signal); continue;
-      }
-      if (snapshot.userAgent !== version.userAgent) fail('login_device_identity_mismatch');
-      const response = await pipe.send('Network.getCookies', { urls: [ORIGIN + '/'] }, sessionId, commandBudget());
-      let credentials;
-      try { credentials = captureCredentials({ cookies: response.cookies, accountInfo: snapshot.accountInfo, userAgent: version.userAgent }); }
-      catch (error) {
-        onProgress({ phase: 'capture_fields_rejected', shape: describeCaptureShape({ cookies: response.cookies, accountInfo: snapshot.accountInfo }) });
-        throw error;
-      }
-      if (initialAccount && (!credentials || !sameAccount(credentials.accountInfo, initialAccount))) fail('login_capture_conflict');
-      if (credentials) {
-        if (!initialAccount) {
-          initialAccount = credentials.accountInfo; deviceDeadline = Date.now() + deviceCaptureTimeoutMs;
-          onProgress('capturing_device_context');
-        }
-        if (!capturedDevice) {
-          if (!Array.isArray(snapshot.modules) || snapshot.modules.length > 1) fail('login_device_resource_ambiguous');
-          if (snapshot.modules.length) {
-            const url = assertDeviceModuleURL(snapshot.modules[0]);
-            const capture = await pipe.send('Runtime.evaluate', { expression: deviceCaptureExpression(url), awaitPromise: true, returnByValue: true },
-              sessionId, commandBudget(25000));
-            if (capture.exceptionDetails || !capture.result?.value) fail('login_device_context_failed');
-            capturedDevice = capture.result.value;
-            // Re-read the account/origin after the async device SDK completed.
-            continue;
-          }
-        } else if (carrier) {
-          if (Date.now() >= deviceDeadline) fail('login_device_context_timeout');
-          if (observationError) fail(observationError);
-          const context = verifyDeviceCapture(capturedDevice, carrier, credentials.accountInfo, version.userAgent);
-          return { ...credentials, ...context };
-        }
-      }
-      await pause(commandBudget(pollMs), signal);
+      const step = await capture.next();
+      if (step.credentials) return step.credentials;
+      if (!step.immediately) await pause(capture.budget(pollMs), signal);
     }
     fail('login_cancelled');
   } catch (error) {
     failure = new PersonalAuthError(signal.aborted ? 'login_cancelled' :
-      error.code === 'login_browser_protocol_timeout' && deviceDeadline !== undefined && (deviceBoundedCommand || Date.now() >= deviceDeadline) ? 'login_device_context_timeout' :
+      error.code === 'login_browser_protocol_timeout' && capture?.timedOut() ? 'login_device_context_timeout' :
       error instanceof PersonalAuthError ? error.code : 'login_browser_failed');
     throw failure;
   } finally {

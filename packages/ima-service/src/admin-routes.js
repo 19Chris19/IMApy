@@ -460,13 +460,15 @@ function registerAdminRoutes(app, options = {}) {
 
   app.delete('/api/admin/accounts/:accountId', auth, async (req, res) => {
     try {
+      const principal = options.deviceContexts && accountDirectory.getAccount(req.params.accountId)?.principalFingerprint;
       const deleted = await accountDirectory.deleteAccount(req.params.accountId);
       syncPool();
+      const deviceKept = deleted && principal && await options.deviceContexts.remove(principal).then(() => false, () => true);
       if (!deleted) {
         return res.status(404).json({ success: false, error: '账号不存在' });
       }
       res.json(actionResponse(req.params.accountId, 'delete', {
-        message: '已删除本机账号记录和受管导出文件；未删除 IMA 云端账号',
+        message: `已删除本机账号记录和受管导出文件；未删除 IMA 云端账号${deviceKept ? '；该账号的设备信息没有删除成功，请检查设备信息文件' : ''}`,
         expected: 'absent',
       }));
     } catch (error) {

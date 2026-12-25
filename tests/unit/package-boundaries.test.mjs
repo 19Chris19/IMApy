@@ -20,7 +20,7 @@ async function layout(t, files) {
 test('packages in this repository only depend in the agreed direction', async () => {
   const { checked, problems } = await checkPackageBoundaries(root);
   assert.deepEqual(problems, []);
-  for (const name of ['ima-core', 'ima-runtime', 'ima-agent', 'ima-provider-adapter']) assert.ok(checked[name] > 0, name);
+  for (const name of ['ima-core', 'ima-login', 'ima-runtime', 'ima-agent', 'ima-provider-adapter']) assert.ok(checked[name] > 0, name);
 });
 
 test('allowed imports pass, including a service with its own manifest', async t => {

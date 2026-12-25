@@ -5,10 +5,10 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createPersonalAuth } from '../../packages/ima-runtime/src/personal-auth.mjs';
 import { createLocalApplication } from '../../packages/ima-agent/src/app/index.mjs';
-import { captureCredentials, describeCaptureShape, normalizeCredentials } from '../../packages/ima-runtime/src/credentials.mjs';
+import { captureCredentials, describeCaptureShape, normalizeCredentials } from '../../packages/ima-login/src/credentials.mjs';
 import { fixture, loggedIn, credentials } from '../helpers/auth-fixture.mjs';
 import { randomUUID } from 'node:crypto';
-import { credentialDigest } from '../../packages/ima-runtime/src/credentials.mjs';
+import { credentialDigest } from '../../packages/ima-login/src/credentials.mjs';
 
 test('initialization is explicit, private, idempotent and reuses exact key and encrypted state', async t => {
   const f = await fixture(t);

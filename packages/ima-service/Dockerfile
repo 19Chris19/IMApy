@@ -14,8 +14,9 @@ WORKDIR /app
 COPY packages/ima-service/package.json packages/ima-service/package-lock.json ./
 RUN npm ci --omit=dev
 
-# The service requires ../../ima-core relative to src/, which is /ima-core from /app/src.
+# The service requires ../../ima-core and ../../ima-login relative to src/, which are /ima-core and /ima-login from /app/src.
 COPY packages/ima-core /ima-core
+COPY packages/ima-login /ima-login
 COPY packages/ima-service/public ./public
 COPY packages/ima-service/src ./src
 COPY packages/ima-service/scripts ./scripts

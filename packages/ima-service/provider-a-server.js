@@ -18,6 +18,8 @@ const { AirWebReadiness } = require('./src/air/web-readiness');
 const { ServiceLifecycle } = require('./src/ops/lifecycle');
 const { startControlChannel } = require('./src/ops/control-channel');
 const { readiness } = require('./src/ops/readiness');
+const { DeviceContextStore } = require('./src/device-context-store');
+const { protocolPrincipal } = require('./src/imapy-kernel');
 
 // `requireTasks` refuses to run without the durable task store instead of serving direct questions only.
 async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = console.log, requireTasks = false } = {}) {
@@ -115,8 +117,11 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   app.locals.accountPoolExerciseManager = accountPoolExerciseManager;
   const airQualification = airRuntime?.attachApp({ app, accountDirectory, pool: imaWebAgentClient,
     accountPoolExerciseManager, synchronizeQueueCapacity });
+  const deviceContexts = config.webAgent.enrollmentDeviceCapture ? new DeviceContextStore({ file: config.imapy.deviceContextPath,
+    validPrincipal: protocolPrincipal, onChange: () => app.locals.imapyKernel.reloadDeviceContexts() }) : null;
   const enrollmentManager = new WebAgentEnrollmentManager({
     config,
+    deviceContexts,
     accountDirectory,
     pool: imaWebAgentClient,
     onAccountsSynced: synchronizeQueueCapacity,
@@ -134,6 +139,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     askQueue: app.locals.imaQaAskQueue,
     onAccountsSynced: synchronizeQueueCapacity,
     enrollmentManager,
+    deviceContexts,
     accountPoolExerciseManager,
     webReadiness,
   });

@@ -8,6 +8,7 @@ const { IMAWebAgentClient, getBkn, stringifyCookie } = require('./ima-web-agent-
 const { normalizeAccountId, resolveAccountWriteTarget } = require('./web-agent-account-directory');
 const { connectEnrollmentBrowser, validateEndpoint } = require('./enrollment-browser-bridge');
 const { parseShareUrl, verifySharedMembership } = require('./shared-kb-target');
+const { createDeviceLogin } = require('./enrollment-device-login');
 
 const DEFAULT_ENROLLMENT_TIMEOUT_MS = 5 * 60 * 1000;
 const DEFAULT_SCREENSHOT_INTERVAL_MS = 900;
@@ -48,6 +49,9 @@ class WebAgentEnrollmentManager {
       : launchVisibleBrowserContext);
     this.fetch = options.fetch || globalThis.fetch;
     this.captureAuth = options.captureAuth || captureAuthFromContext;
+    // Present only with IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE=1: sign in through ima-login and keep device information.
+    this.deviceContexts = options.deviceContexts || null;
+    this.deviceCaptureTimeoutMs = options.deviceCaptureTimeoutMs;
     this.membershipVerifier = options.membershipVerifier || verifySharedMembership;
     this.now = options.now || Date.now;
     this.idFactory = options.idFactory || (() => crypto.randomUUID());
@@ -175,7 +179,7 @@ class WebAgentEnrollmentManager {
     }
     job.continuing = true;
     try {
-      const auth = job.pendingAuth || await this.captureAuth(job.context);
+      const auth = job.pendingAuth || await this._capture(job);
       if (!isPending(job)) return publicJob(job);
       if (!auth) {
         job.authorizationStatus = 'login_expired';
@@ -218,6 +222,17 @@ class WebAgentEnrollmentManager {
     if (this.now() < job.expiresAt) return true;
     await this._fail(job, enrollmentError('授权任务已超时，未保存账号', 408, { code: 'enrollment_expired' }));
     return false;
+  }
+
+  _capture(job) {
+    return this.deviceContexts ? job.deviceLogin() : this.captureAuth(job.context);
+  }
+
+  // The account is already saved. Failing here is reported, and the account honestly has no new device information.
+  async _saveDeviceContext(job, auth) {
+    if (!this.deviceContexts) return;
+    try { await this.deviceContexts.save(this.accountDirectory.getAccount(job.account.id).principalFingerprint, auth.deviceContext); }
+    catch { job.deviceWarning = 'device_context_save_failed'; }
   }
 
   async _verifyMembership(job, auth) {
@@ -317,6 +332,7 @@ class WebAgentEnrollmentManager {
       job.account = job.addIdentity ? await this.accountDirectory.addCapturedAccount(capturedAccount)
         : job.reauthAccountId ? await this.accountDirectory.replaceCapturedAccount(job.reauthAccountId, capturedAccount, target)
           : await this.accountDirectory.upsertCapturedAccount(capturedAccount, target);
+      await this._saveDeviceContext(job, auth);
       const previousPoolAccount = this.pool.accounts?.find(account => account.id === job.account.id);
       try {
         this.pool.syncAccounts(this.accountDirectory.getPoolAccounts()); this.onAccountsSynced?.();
@@ -577,6 +593,12 @@ class WebAgentEnrollmentManager {
     }
     job.context = context;
     job.page = job.context.pages?.()[0] || await job.context.newPage();
+    if (this.deviceContexts) {
+      job.deviceLogin = await createDeviceLogin({ context, page: job.page, deviceCaptureTimeoutMs: this.deviceCaptureTimeoutMs,
+        onProgress: phase => {
+          if (phase === 'capturing_device_context' && isPending(job)) { job.detail = '已识别登录身份，正在读取本账号的设备信息'; this._touch(job); }
+        } });
+    }
     try {
       await job.page.bringToFront?.();
     } catch {
@@ -709,7 +731,7 @@ class WebAgentEnrollmentManager {
           job.detail = '已收到微信扫码确认，正在等待 IMA 网页授权回调';
           this._touch(job);
         }
-        const auth = await this.captureAuth(job.context);
+        const auth = await this._capture(job);
         if (!isPending(job)) {
           return;
         }
@@ -791,6 +813,7 @@ class WebAgentEnrollmentManager {
 
   async _cleanup(job) {
     job.pendingAuth = null;
+    job.deviceLogin = null;
     job.qr = null;
     job.loginController?.abort();
     if (job.cleanupPromise) {
@@ -1544,12 +1567,13 @@ function publicJob(job, now = Date.now()) {
     identityConflict: job.state === 'identity_conflict' ? { actions: job.identityConflictActions || ['add', 'cancel'] } : null,
     state: job.state,
     commitApplied: job.commitApplied === true,
-    warning: safeEnrollmentWarning(job.warning),
+    warning: safeEnrollmentWarning(job.warning) || job.deviceWarning || null,
     createdAt: new Date(job.createdAt).toISOString(),
     updatedAt: new Date(job.updatedAt || job.createdAt).toISOString(),
     expiresAt: new Date(job.expiresAt).toISOString(),
     qrAvailable: Boolean(job.qr),
-    detail: job.detail || null,
+    detail: job.deviceWarning && !isPending(job)
+      ? `${job.detail}；设备信息没有保存成功，请重新登录该账号` : job.detail || null,
     error: job.error || null,
     diagnostics: {
       loginMode: 'qr_only',

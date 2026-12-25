@@ -55,7 +55,7 @@ test('Air image copies only the reviewed public synthetic qualification question
   assert.doesNotMatch(dockerfile, /^COPY\s+packages\/ima-service\/eval\/?\s/mu, 'Do not copy unrelated eval data or runners');
 });
 
-test('plain npm pack is refused because it would leave out ima-core', () => {
+test('plain npm pack is refused because it would leave out the shared packages', () => {
   const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const result = require('node:child_process').spawnSync(process.execPath, scripts.prepack.split(' ').slice(1), { cwd: root, encoding: 'utf8' });
   assert.equal(result.status, 1);

@@ -196,6 +196,15 @@ function parseBoolean(rawValue) {
   return ['1', 'true', 'yes', 'on'].includes(String(rawValue || '').trim().toLowerCase());
 }
 
+// Off by default. Device information needs a file of its own; without one the switch would silently keep nothing.
+function parseEnrollmentDeviceCapture(env) {
+  if (readEnv(env, 'IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE') !== '1') return false;
+  if (!readEnv(env, 'IMA_IMAPY_DEVICE_CONTEXT_PATH')) {
+    throw new ConfigError('IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE requires IMA_IMAPY_DEVICE_CONTEXT_PATH');
+  }
+  return true;
+}
+
 function parseEnum(rawValue, allowedValues, fallback) {
   const value = String(rawValue || '').trim() || fallback;
   if (!allowedValues.includes(value)) {
@@ -565,6 +574,7 @@ function getConfig(env = process.env) {
         DEFAULT_WEB_AGENT_ACCOUNT_STORE_KEY_PATH,
       browserPath: readEnv(env, 'IMA_WEB_AGENT_BROWSER_PATH') || DEFAULT_WEB_AGENT_BROWSER_PATH,
       enrollmentBrowserEndpoint: readEnv(env, 'IMA_ENROLLMENT_BROWSER_ENDPOINT'),
+      enrollmentDeviceCapture: parseEnrollmentDeviceCapture(env),
       enrollmentTimeoutMs: parseIntegerWithDefault(
         readEnv(env, 'IMA_WEB_AGENT_ENROLLMENT_TIMEOUT_MS'),
         'IMA_WEB_AGENT_ENROLLMENT_TIMEOUT_MS',

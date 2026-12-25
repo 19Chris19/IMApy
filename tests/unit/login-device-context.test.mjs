@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { chromiumLoginDriver } from '../../packages/ima-runtime/src/browser-login.mjs';
-import { credentialHeaders, normalizeCredentials } from '../../packages/ima-runtime/src/credentials.mjs';
-import { assertDeviceModuleURL, observedClientCarrier } from '../../packages/ima-runtime/src/login-device-context.mjs';
+import { chromiumLoginDriver } from '../../packages/ima-login/src/browser-login.mjs';
+import { credentialHeaders, normalizeCredentials } from '../../packages/ima-login/src/credentials.mjs';
+import { assertDeviceModuleURL, observedClientCarrier } from '../../packages/ima-login/src/login-device-context.mjs';
 import { createPersonalAuth } from '../../packages/ima-runtime/src/personal-auth.mjs';
 import { createPersonalClient } from '../../packages/ima-runtime/src/personal-client.mjs';
 import { fixture } from '../helpers/auth-fixture.mjs';

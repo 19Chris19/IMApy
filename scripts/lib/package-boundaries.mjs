@@ -1,5 +1,5 @@
 // Who may depend on whom. See docs/plans/one-product.md section 2.
-// ima-login and ima-service are declared before they exist, so importing them the wrong way fails from day one.
+// A package without a rule here fails the check.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isBuiltin } from 'node:module';
@@ -11,7 +11,7 @@ export const PACKAGE_RULES = Object.freeze({
   'ima-runtime': { packages: ['ima-core', 'ima-login'], external: [] },
   'ima-agent': { packages: ['ima-core', 'ima-runtime'], external: ['@modelcontextprotocol/sdk', 'zod'], files: ['package.json'] },
   // Experimental; kept only until the service has taken what it needs from it.
-  'ima-provider-adapter': { packages: ['ima-core', 'ima-runtime'], external: [] },
+  'ima-provider-adapter': { packages: ['ima-core', 'ima-login', 'ima-runtime'], external: [] },
   // The service brings its own package.json; its external dependencies are listed there.
   'ima-service': { packages: ['ima-core', 'ima-login'], external: 'own-manifest' },
 });

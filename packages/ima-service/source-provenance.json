@@ -12,8 +12,8 @@
    "path": ".env.example",
    "sourceSha256": "5e18f53e20256c33dbd7bbc547115351b978a6bdcf57983b9e49bfcfe65eb469",
    "changed": true,
-   "sha256": "f9ebe51ffe5220f364f68ca52ad7fc441b22daab8d293f7d23c9d97fe3a17829",
-   "reason": "数据路径改为绝对路径，去掉内部项目名"
+   "sha256": "77ba03ed1cda0028c160c925d0db4fd33f8a3e71e2fb6fb5173e8e9d0bfbcf56",
+   "reason": "数据路径改为绝对路径，去掉内部项目名；登记登录时保存设备信息的开关"
   },
   {
    "path": ".env.provider-a.example",
@@ -37,15 +37,15 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "c56469ebb843f5fd7c8e67a1950c765cfc1ccca37b541c4763a5a998ccbd07f9",
+   "sha256": "2016a3dc2f216089a1577e54774826ed3657e406811e3c48afc393404e851086",
    "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录"
   },
   {
    "path": "Dockerfile",
    "sourceSha256": "e045f6f22252945cb0ec9ed35250dc1479776b96211500c556167e684e07e8cd",
    "changed": true,
-   "sha256": "7fe0fbc0225f3899a6318701e3a9860a037a39eccbe9a5dfe3e2b2f46ffde84d",
-   "reason": "从仓库根目录构建，带上 ima-core；补运维命令"
+   "sha256": "59e2aef382545004d399d17549f835b2ad745c512ec3da7e2da5d22055f019a7",
+   "reason": "从仓库根目录构建，带上 ima-core；补运维命令；带上 ima-login"
   },
   {
    "path": "LICENSE",
@@ -197,8 +197,8 @@
    "path": "docs/DEPLOYMENT.md",
    "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
    "changed": true,
-   "sha256": "661c5c43e5a0886a6ad07a38e14a9e8ea593886efb712d07484651075c7fecee",
-   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令"
+   "sha256": "8cdcb709a52aa8bffeb194668290ec9cf1d37a74950a6cf855f94b2d280455f0",
+   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息"
   },
   {
    "path": "docs/DOCKER_BROWSER_ENROLLMENT.md",
@@ -227,8 +227,8 @@
    "path": "docs/IMAPY_KERNEL_INTEGRATION.md",
    "sourceSha256": "ea3d8f00d61842bd06149dd9279c950928c7b61f8a01508c18a78bdec77afd9a",
    "changed": true,
-   "sha256": "c8d9f7445a4f54b4e271193c47cc822cbea932137116af76165aa928e00c922f",
-   "reason": "只修正链接或去掉品牌、内部项目名；内核改用 packages/ima-core"
+   "sha256": "c472694838ead7ea8d0a7c1646f7f014a3937ea1755502791957d34d7cdecaec",
+   "reason": "只修正链接或去掉品牌、内部项目名；内核改用 packages/ima-core；设备信息可在登录时保存"
   },
   {
    "path": "docs/MANUAL_EXPERIENCE_SCENARIOS.md",
@@ -270,8 +270,8 @@
    "path": "docs/VERSIONED_IMAGES.md",
    "sourceSha256": "819f1adc65250daf1a436ba684f44eed3c5be54e8aa7b138a9d02ead11b9cc6d",
    "changed": true,
-   "sha256": "77476fa5530199e4e553f4e67893abef5c3074ebb7317425def196d1a6a6dede",
-   "reason": "更新 Node 安装命令；增加单独打包说明"
+   "sha256": "58de070341245788e51ba3d69f2707cdb7b8d9b82dae00d481843978985e305c",
+   "reason": "更新 Node 安装命令；增加单独打包说明；带上 ima-login"
   },
   {
    "path": "docs/WEB_AGENT_POOL_STRATEGY.md",
@@ -369,8 +369,8 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "197a81eceb3572bacb0397466a972d1643a2f87059cbb582441f1060b0a7cde1",
-   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令"
+   "sha256": "117824b4031caf93f0446a2639585dc3facec1493babbf90f6461058967b009a",
+   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储"
   },
   {
    "path": "public/admin-legacy.css",
@@ -689,7 +689,10 @@
   },
   {
    "path": "src/admin-routes.js",
-   "sourceSha256": "05bb1ab1d36a30957e12106c3a5e0bec3a013a0d662e2e79a96f865988a840f2"
+   "sourceSha256": "05bb1ab1d36a30957e12106c3a5e0bec3a013a0d662e2e79a96f865988a840f2",
+   "changed": true,
+   "sha256": "23ec913d9f68133cb67eaae84ad3a29f478dadc8aeb88cbe65b3b0012b6a2a2a",
+   "reason": "开关打开时，删除账号一并删除它的设备信息"
   },
   {
    "path": "src/air/account-directory.js",
@@ -816,7 +819,10 @@
   },
   {
    "path": "src/config.js",
-   "sourceSha256": "8f821357be449629927cf98498dd31a7b053d690d675941b5710df1e00eebf5c"
+   "sourceSha256": "8f821357be449629927cf98498dd31a7b053d690d675941b5710df1e00eebf5c",
+   "changed": true,
+   "sha256": "5dd6dead1693bb6eae0e6c79d92d33eb361b2d2c84ed5cad0d2537b7b2eacd1b",
+   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动"
   },
   {
    "path": "src/conversation-store.js",
@@ -909,8 +915,8 @@
    "path": "src/imapy-kernel.js",
    "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
    "changed": true,
-   "sha256": "171bb917b7c83676310e89a92ce7f48b9b518133da8d579ac4f80a360cc8cc90",
-   "reason": "改用 packages/ima-core"
+   "sha256": "0cd361357a14da02202415f00217ad9e86d2de2a099101b7b114dd93aad0d403",
+   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取"
   },
   {
    "path": "src/internal-ask-idempotency.js",
@@ -1023,7 +1029,10 @@
   },
   {
    "path": "src/web-agent-enrollment.js",
-   "sourceSha256": "278ec1d5e4587ff4398066a3b3c00982e4c7413158df57f883a38a98e0dca26b"
+   "sourceSha256": "278ec1d5e4587ff4398066a3b3c00982e4c7413158df57f883a38a98e0dca26b",
+   "changed": true,
+   "sha256": "6e957d848565318c0460a2a8e7f678f9930e8f3065fad8d8b3457330e5a8c953",
+   "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变"
   },
   {
    "path": "src/web-readiness.js",
@@ -1181,8 +1190,8 @@
    "path": "test/air-startup-acceptance.test.js",
    "sourceSha256": "fddf5e17779c43bf954a328c6e1b7a809531ca95b0ba1bc8f28e139f75c91e34",
    "changed": true,
-   "sha256": "9128fb6aff8b1e483d8c51c49cd7a67e745fd21bf24d67569e859c9ba45e681a",
-   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口"
+   "sha256": "b72e6022df209f32e6fe7f227a02cd5e50667ced8bfd1ba5bea323bb785a9cd6",
+   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口；镜像与单独安装的布局带上 ima-login"
   },
   {
    "path": "test/answer-markdown.test.js",
@@ -1385,8 +1394,8 @@
    "path": "test/image-release.test.js",
    "sourceSha256": "c868b2ceee16f323519671eb0687fae0732470bb96855a8a0a67c75ee63bd70f",
    "changed": true,
-   "sha256": "5ac231156a030832f34a25a2ba086ebc3ed10568176ef9812d643f4c28498342",
-   "reason": "镜像从仓库根目录构建"
+   "sha256": "dcbbd6d0894db22e20b93ad970ad92e896dc99767e0afbd92fb82e7ccc84d1ad",
+   "reason": "镜像从仓库根目录构建；测试名称改为共用包"
   },
   {
    "path": "test/imapy-kernel.test.js",
@@ -1713,6 +1722,22 @@
   {
    "path": "test-support/crash-point.cjs",
    "reason": "在指定位置中断进程"
+  },
+  {
+   "path": "src/device-context-store.js",
+   "reason": "设备信息文件的核对、读取和原子写入"
+  },
+  {
+   "path": "src/enrollment-device-login.js",
+   "reason": "用 ima-login 在接入浏览器里抓取登录与设备信息"
+  },
+  {
+   "path": "test/enrollment-device-login.test.mjs",
+   "reason": "新旧两条登录路径的合成测试"
+  },
+  {
+   "path": "test/enrollment-device-login-browser.test.js",
+   "reason": "可选：本机 Chromium 打开合成登录页"
   }
  ],
  "leftBehind": [

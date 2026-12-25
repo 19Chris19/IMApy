@@ -35,7 +35,7 @@
 | --- | --- | --- | --- | --- |
 | 账号池与调度 | 搬 | `PA:src/ima-web-agent-pool.js`、`ask-queue.js`、`elastic-account-scheduler.js`、`application-scheduling.js` | 账号库、旧协议客户端、IMApy 内核 | 不删。但池里每个账号仍挂着旧客户端，删旧协议前要先换掉 |
 | 账号库 | 搬 | `PA:src/async-account-directory.js`、`account-persistence-worker.js`、`web-agent-account-directory.js`、`generation-store.js` | 账号密钥、文件锁 | 不删，格式不动 |
-| 登录 | 合并 | `PA:src/web-agent-enrollment.js`；`packages/ima-runtime/src/browser-login.mjs` | 浏览器、账号库、入库资格检查 | 新登录真实扫码通过，且设备信息随账号保存 |
+| 登录 | 合并 | `PA:src/web-agent-enrollment.js`；`packages/ima-login/src/` | 浏览器、账号库、入库资格检查 | 新登录真实扫码通过，且设备信息随账号保存 |
 | 续期 | 合并 | `PA:src/auth-maintenance.js`、`ima-web-agent-client.js`；`packages/ima-core/src/auth-refresh.js` | 账号库 | 新续期真实成功、重启后仍可用，并跨天跑过 |
 | 持久任务与恢复 | 搬 | `PA:src/durable-qa-store.js`、`durable-qa-jsonl.js`、`durable-qa-tasks.js`、`durable-qa-stream-buffer.js` | 会话、队列、账号池 | 不删，格式不动 |
 | 会话 | 搬 | `PA:src/conversation-store.js` | 任务日志、内核检查点 | 不删，格式不动 |
