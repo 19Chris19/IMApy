@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const lockfile = require('proper-lockfile');
+const { noteOwner } = require('./ops/lock-owner');
 const { validApplicationKey } = require('./application-identity');
 const { pairReceipt, validPairReceipt } = require('./bot-pair-routing');
 const jsonl = require('./durable-qa-jsonl');
@@ -73,8 +74,10 @@ class DurableQATaskStore {
       fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
       fs.chmodSync(this.directory, 0o700);
       // A process-lifetime lease, not a per-write lock. Compromise fails closed.
-      this.release = lockfile.lockSync(this.directory, { realpath: true, stale: 30000, update: 5000,
+      const release = lockfile.lockSync(this.directory, { realpath: true, stale: 30000, update: 5000,
         onCompromised: () => this.unavailable(), retries: 0 });
+      const forget = noteOwner(`${fs.realpathSync(this.directory)}.lock`);
+      this.release = () => { forget(); release(); };
       for (const name of fs.readdirSync(this.directory)) {
         if (/^[a-f0-9-]{36}\.jsonl?\.[a-f0-9-]{36}\.tmp$/u.test(name)) {
           fs.unlinkSync(path.join(this.directory, name));

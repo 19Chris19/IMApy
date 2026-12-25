@@ -37,8 +37,8 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "06d91894729f11fbc988a12d85ffae307e321714fe5c2c9a9f3b61ed057fcad6",
-   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动"
+   "sha256": "46c845298397dc0995ba777a5225bdb35fbc6f16c3675a3f7fc1a8bad024e954",
+   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止"
   },
   {
    "path": "Dockerfile",
@@ -238,7 +238,10 @@
   },
   {
    "path": "docs/MANUAL_EXPERIENCE_SCENARIOS.md",
-   "sourceSha256": "b823a07a03ae5a2d66cd374624519e1ae5e06ea28bb240889c3c16839e530915"
+   "sourceSha256": "b823a07a03ae5a2d66cd374624519e1ae5e06ea28bb240889c3c16839e530915",
+   "changed": true,
+   "sha256": "3e572296f6027eeb45e472ec204cde20be8ebb977ee2fab3a3ab11d79d657c10",
+   "reason": "说明并发脚本要写明地址"
   },
   {
    "path": "docs/MESSAGE_ACTIONS.md",
@@ -375,8 +378,8 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "6d3ca15dffb70ece2867a6c853e9c8795a2adc13fb2262e572c6c9ec0af1a8bb",
-   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装"
+   "sha256": "b850564dcab5f07d53a2ce28dc1f0e7922d3e55a6e6e8bc427f0f04033235bb9",
+   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消"
   },
   {
    "path": "public/admin-legacy.css",
@@ -639,7 +642,10 @@
   },
   {
    "path": "scripts/test-concurrency.mjs",
-   "sourceSha256": "2c80cb30b3dc22c379df64b1dacd65c5d93f037ebdcd35ec074af13fe7ba32a1"
+   "sourceSha256": "2c80cb30b3dc22c379df64b1dacd65c5d93f037ebdcd35ec074af13fe7ba32a1",
+   "changed": true,
+   "sha256": "a20bd2a1855bafb97d9f7b4926192bf167c9c11e54b31c9d876e678a30e06642",
+   "reason": "必须写明服务地址才运行"
   },
   {
    "path": "scripts/test-fixtures/account-persistence-fault-worker.cjs",
@@ -693,7 +699,10 @@
   },
   {
    "path": "src/account-store-fence.js",
-   "sourceSha256": "d9392d6ee487098e51040600dec8ae7334b1214bf0691cc62c8c5adc4b56a275"
+   "sourceSha256": "d9392d6ee487098e51040600dec8ae7334b1214bf0691cc62c8c5adc4b56a275",
+   "changed": true,
+   "sha256": "a168c8df5784a20e5170094c3bf11eb9078b600842fe9e638fab19cde553c714",
+   "reason": "持锁时记下持有者"
   },
   {
    "path": "src/account-transfer.js",
@@ -874,8 +883,8 @@
    "path": "src/durable-qa-store.js",
    "sourceSha256": "c36a052df0edc6bd8319ee75aa0b1378316f66be02d5f6cd41a2d2f4b675f123",
    "changed": true,
-   "sha256": "c66ad70b859958de4919f21f8156357b1f34365cb2ae8a16f988ec89c25fda44",
-   "reason": "可一次写成已发出的记录，做完即删"
+   "sha256": "29447f0dc39d4b1728f46c233ccb303d63ca5ce67ce4f628a6ff1874b6ee4641",
+   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者"
   },
   {
    "path": "src/durable-qa-stream-buffer.js",
@@ -1331,7 +1340,10 @@
   },
   {
    "path": "test/concurrency-probe.test.js",
-   "sourceSha256": "b22549d7e79d5120d88b9052de68011ed9d70e978ab781dcc43971c5e3380080"
+   "sourceSha256": "b22549d7e79d5120d88b9052de68011ed9d70e978ab781dcc43971c5e3380080",
+   "changed": true,
+   "sha256": "e6c509f9d97ce2374b85cf3f01490fc5300ee4b9983ad2699df8e5c0d2f35bc9",
+   "reason": "不写地址就不提问"
   },
   {
    "path": "test/config.test.js",
@@ -1811,6 +1823,30 @@
   {
    "path": "test/first-run.test.mjs",
    "reason": "新安装的监听范围，以及未填知识库 ID 时的启动和拒绝"
+  },
+  {
+   "path": "src/ops/lock-owner.js",
+   "reason": "锁的持有者记录与核对，以及只有一个能成功的接管"
+  },
+  {
+   "path": "src/ops/starting.js",
+   "reason": "还在启动的进程可以被看到和停下"
+  },
+  {
+   "path": "test/takeover.test.mjs",
+   "reason": "强杀后的接管"
+  },
+  {
+   "path": "test/takeover-elsewhere.test.mjs",
+   "reason": "重启后的接管，与原项目轮换"
+  },
+  {
+   "path": "test/starting.test.mjs",
+   "reason": "等待中的状态和停止"
+  },
+  {
+   "path": "test-support/killed-service.mjs",
+   "reason": "被强杀的合成服务"
   }
  ],
  "leftBehind": [

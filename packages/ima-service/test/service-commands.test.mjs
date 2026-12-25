@@ -205,7 +205,6 @@ test('restore refuses a backup with any changed, missing or added file', async t
 test('a full disk or a kill during backup or restore leaves the data and the backup intact', async t => {
   const fixture = await used(t), { directory, state, config } = fixture, out = path.join(directory, 'backup'), before = tree(state);
   const total = Object.keys(before).reduce((sum, name) => sum + fs.statSync(path.join(state, name)).size, 0);
-  const expire = () => { const lock = path.join(state, 'accounts.json.service-fence.lock'); if (fs.existsSync(lock)) fs.utimesSync(lock, new Date(0), new Date(0)); };
   const run = (args, bytes, kind) => command(args, { require: [fault], env: { DISK_FAULT_DIRECTORY: directory, DISK_FAULT_AFTER_BYTES: String(bytes), DISK_FAULT_KIND: kind } });
   for (const share of [0, 0.3, 0.9]) {
     const { value } = await run(['backup', '--config', config, '--out', out], Math.floor(total * share), 'full');
@@ -218,8 +217,8 @@ test('a full disk or a kill during backup or restore leaves the data and the bac
   const partial = fs.readdirSync(directory).filter(name => name.startsWith('backup.partial-'));
   assert.equal(partial.length, 1); assert.equal(mode(path.join(directory, partial[0])), 0o700);
   assert.equal((await command(['restore', '--from', path.join(directory, partial[0]), '--state-dir', path.join(directory, 'x')])).value.error, 'backup_corrupt');
-  assert.deepEqual(tree(state), before);
-  expire();
+  const { 'accounts.json.service-fence.lock.owner': owner, ...data } = tree(state);
+  assert.ok(owner, 'the killed command is named next to its lock'); assert.deepEqual(data, before);
   assert.equal((await command(['backup', '--config', config, '--out', out])).code, 0, 'the next run succeeds');
   const kept = tree(out), target = path.join(directory, 'restored'), args = ['restore', '--from', out, '--state-dir', target];
   for (const share of [0, 0.4, 0.95]) {

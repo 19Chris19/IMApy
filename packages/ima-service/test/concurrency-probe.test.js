@@ -111,3 +111,18 @@ test('concurrency probe parser supports the app SSE contract', async () => {
   assert.equal(parsed.sources.length, 1);
   assert.equal(parsed.searchSummary, '找到 1 篇');
 });
+
+test('concurrency probe asks nothing unless the address is given', async () => {
+  const { spawnSync } = require('node:child_process');
+  const { parseArgs } = await loadProbe();
+  const script = path.join(__dirname, '..', 'scripts', 'test-concurrency.mjs');
+  // Any request at all would end the process with another code.
+  const guard = 'data:text/javascript,globalThis.fetch=()=>process.exit(86)';
+  const run = (args, env = {}) => spawnSync(process.execPath, ['--import', guard, script, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+  for (const [args, env] of [[[]], [['--concurrency', '5']], [['--base-url', '']], [['--base-url', '127.0.0.1:3117']], [['--base-url', 'http://']], [[], { IMA_QA_CONCURRENCY_BASE_URL: ' ' }]]) {
+    const result = run(args, env);
+    assert.equal(result.status, 2, args.join(' ')); assert.match(result.stderr, /--base-url/u); assert.match(result.stderr, /真的提问/u); assert.equal(result.stdout, '');
+  }
+  assert.equal(run(['--base-url', 'http://127.0.0.1:9']).status, 86);
+  assert.equal(parseArgs([], { IMA_QA_CONCURRENCY_BASE_URL: 'http://127.0.0.1:9/' }).baseUrl, 'http://127.0.0.1:9');
+});

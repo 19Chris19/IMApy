@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
-import { command, createState, startService, sleep, until, expireLocks, TOKENS } from '../test-support/service-process.mjs';
+import { command, createState, startService, sleep, until, TOKENS } from '../test-support/service-process.mjs';
 
 const status = (service, id) => service.task(id).then(({ value }) => value.task.status);
 const lock = fixture => path.join(fixture.state, 'accounts.json.service-fence.lock');
@@ -158,8 +158,8 @@ test('a killed service never repeats a sent question and continues the unsent on
   const running = await service.submit(await service.conversation(), 'Q1'), queued = await service.submit(await service.conversation(), 'Q2');
   await until(async () => await status(service, running.value.task.id) === 'running', 'running');
   assert.deepEqual(await service.kill('SIGKILL'), { code: null, signal: 'SIGKILL' });
-  assert.equal((await command(['status', '--config', fixture.config])).value.error, 'service_unreachable');
-  fixture.release(); expireLocks(fixture);
+  assert.deepEqual((await command(['status', '--config', fixture.config])).value, { ok: true, command: 'status', state: 'stopped', unclean: true });
+  fixture.release();
   const next = await startService(fixture), before = (await next.finished(running.value.task.id)).task;
   assert.equal(before.status, 'indeterminate'); assert.equal(before.trace.terminalReason, 'execution_interrupted');
   assert.equal(await status(next, done.value.task.id), 'succeeded');

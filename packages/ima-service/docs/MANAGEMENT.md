@@ -15,7 +15,7 @@
 | 安装 | `init --state-dir <绝对路径> [--knowledge-base-id <ID>] [--port <端口>]` | 写出 `service.env`，登记为新安装。可以重跑，见[安装](#安装) |
 | 启动 | `start --config <文件>` | 前台运行，能接请求后才打印 `started` |
 | 停止 | `stop --config <文件> [--timeout <秒>]` | 停止接单，等任务做完，再退出。默认最多等 900 秒 |
-| 看状态 | `status --config <文件>` | `running`、`draining` 或 `stopped`，带剩余任务数和账号情况 |
+| 看状态 | `status --config <文件>` | `starting`、`running`、`draining` 或 `stopped`，带剩余任务数和账号情况 |
 | 备份 | `backup --config <文件> --out <新目录>` | 要求服务已停 |
 | 升级 | `upgrade --check --from <旧版本> --config <文件>` | 只检查。随后停止、备份、换程序目录、启动 |
 | 退回 | `rollback --check --to <旧版本> --config <文件>` | 只检查。随后停止、备份、换回旧程序目录、启动，**继续用当前数据** |
@@ -87,8 +87,30 @@
 
 | 意外 | 结果 |
 | --- | --- |
-| 进程被杀或断电 | 已发出的问题标为“结果未知”，不重问；没发的下次启动继续。留下的数据锁最多两分钟过期，`start` 会自己等 |
+| 进程被杀或断电 | 已发出的问题标为“结果未知”，不重问；没发的下次启动继续。留下的数据锁见[被强杀之后](#被强杀之后) |
 | 磁盘写满 | `/readyz` 变为 `storage_unavailable`，拒收新问题。`stop` 如实报 `storage_unavailable`；腾出空间后发 `SIGTERM`，再启动。没存好时退出码非 0 |
+
+## 被强杀之后
+
+直接再 `start` 就行，通常几秒内恢复。服务持锁时，会在锁旁边的 `.lock.owner` 里记下自己是谁，下一次启动据此判断：
+
+| 查到的情况 | 做法 |
+| --- | --- |
+| 同一台机器、同一次开机，原进程已不在，或进程号已被别的进程用了 | 立即接管 |
+| 同一台机器，之后重启过 | 先看 6 秒有没有人续锁，没有就接管 |
+| 原进程还活着 | 拒绝：`account_store_in_use` |
+| 没有记录、读不到、对不上，或来自别的机器、容器 | 等锁过期，最多约两分钟 |
+
+- 原项目 `480d7d3` 留下的锁没有记录，照旧等过期。它不认识 `.owner` 文件，不受影响。
+- 容器重建后，进程号的范围变了，也要等过期。`docker compose` 直接启动 `provider-a-server.js`，不走这套接管，照旧由重启策略重试。
+- 几个进程同时启动，只有一个能起来，其余返回 `account_store_in_use`。
+
+等待期间：
+
+- `status` 返回 `starting`，`waitingForLock` 说明是不是在等锁。
+- `stop` 会让它退出；`SIGTERM` 和 `SIGINT` 也行。没接管锁之前，不写数据、不动锁。被停下的 `start` 返回 `start_cancelled`，退出码 1。
+- 停下以后，它等的那把锁可能还在，`stop` 会带上 `unclean: true`。只有看到别的程序还在续锁，才返回 `service_unreachable`。
+- 确定服务已经不在时，`status` 和 `stop` 返回 `stopped`，带 `unclean: true`。
 
 ## 接管旧安装
 
@@ -184,6 +206,7 @@ ROUND_TRIP_SWITCHES=on IMA_FORMER_SERVICE_ROOT=<原项目目录> node --test tes
 
 - 单独安装包的根目录有一份 `module.json`，打包时由服务自己的那份生成，只有入口和装依赖的命令多了目录。解开、装好依赖后，把整个 `package` 目录交给管家。
 - 端口由管家定：安装时替换 `{port}`，启动时用 `health.portSetting` 写的变量名给同一个端口。
+- `actions.start.timeoutSeconds` 是启动最多要等的秒数，已算上等锁过期。
 - `listen` 写明监听设置的名字、新装时的值和没设置时的行为。
 - `credentials.internalToken` 写明令牌的变量名、用法和适用路径。
 - 装好的依赖里只有指向包内的相对链接，服务运行时不往程序目录写东西。
@@ -211,6 +234,7 @@ ROUND_TRIP_SWITCHES=on IMA_FORMER_SERVICE_ROOT=<原项目目录> node --test tes
 | `account_store_in_use`、`service_running`、`port_in_use` | 数据被占用、服务在运行、端口被占用 |
 | `service_not_running`、`service_unreachable`、`service_stopping` | 没在运行、占着数据但没有回应、已在停止 |
 | `refresh_unconfirmed`、`refresh_marker_invalid` | 有续期没有得到确认，不能退回；续期记录损坏 |
+| `service_starting`、`start_cancelled` | 还在启动，没有任务可等；启动途中被要求停止 |
 | `drain_timeout`、`storage_unavailable` | 还有任务没做完、无法落盘 |
 | `output_parent_missing`、`output_inside_state` | 备份目标的上级目录不存在、目标在任务目录里 |
 | `disk_full`、`permission_denied`、`backup_write_failed`、`restore_write_failed` | 写入失败，没有留下半份结果 |

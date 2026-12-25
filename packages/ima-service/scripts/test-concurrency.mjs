@@ -3,7 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const DEFAULT_BASE_URL = 'http://127.0.0.1:3117';
+// No default address: this sends real questions to whatever answers there.
+const USAGE = `用法：npm run test:concurrency -- --base-url <服务地址> [--concurrency 2] [--requests N] [--follow-up]
+  会向这个地址真的提问，用掉账号额度。地址必须写明，也可以用环境变量 IMA_QA_CONCURRENCY_BASE_URL 给出。
+  其他参数：--mode sse|json、--question <问题>、--questions <文件>、--timeout-ms <毫秒>、--token <令牌>、--out <文件>
+`;
 const DEFAULT_TIMEOUT_MS = 180000;
 const DEFAULT_QUESTIONS = [
   '什么是3D高斯泼溅（3DGS）？',
@@ -15,7 +19,7 @@ const DEFAULT_QUESTIONS = [
 
 function parseArgs(argv = process.argv.slice(2), env = process.env) {
   const args = {
-    baseUrl: env.IMA_QA_CONCURRENCY_BASE_URL || DEFAULT_BASE_URL,
+    baseUrl: env.IMA_QA_CONCURRENCY_BASE_URL || '',
     concurrency: 2,
     followUp: false,
     mode: 'sse',
@@ -83,7 +87,10 @@ function parseArgs(argv = process.argv.slice(2), env = process.env) {
     }
   }
 
-  args.baseUrl = String(args.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
+  args.baseUrl = String(args.baseUrl).trim().replace(/\/+$/, '');
+  if (!/^https?:\/\/[^/]/iu.test(args.baseUrl) || !URL.canParse(args.baseUrl)) {
+    throw Object.assign(new Error('必须用 --base-url 写明服务地址，例如 http://127.0.0.1:端口'), { usage: true });
+  }
   args.requests = args.requests || args.concurrency;
   return args;
 }
@@ -457,8 +464,8 @@ if (!isNodeTest && isMainModule) {
       process.exitCode = 1;
     }
   } catch (error) {
-    process.stderr.write(`并发测试失败：${error.message}\n`);
-    process.exitCode = 1;
+    process.stderr.write(error.usage ? `${error.message}\n${USAGE}` : `并发测试失败：${error.message}\n`);
+    process.exitCode = error.usage ? 2 : 1;
   }
 }
 

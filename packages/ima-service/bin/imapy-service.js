@@ -128,13 +128,33 @@ async function start(options) {
   delete process.env.LOCAL_MODULE_TOKEN;
   const { assertStartupState } = require('../src/startup-state-guard');
   assertStartupState({ env: process.env, envLoad });
-  if (stat(path.dirname(store))) await require('../src/ops/fence').waitForAbandonedFence(store, { onWait: () => note('上次没有正常退出，正在等数据锁过期，最多两分钟') });
-  try { await require('../provider-a-server').main({ config, envLoad, log: note, requireTasks: true }); }
-  catch (error) {
+  const { waitForAbandonedService, cancelled } = require('../src/ops/fence');
+  const cancel = new AbortController(), { signal } = cancel, onSignal = () => cancel.abort();
+  let waiting = false, started = false, starting;
+  process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal);
+  try {
+    if (stat(path.dirname(store))) {
+      starting = await require('../src/ops/starting').announceStart(store, { describe: { startedAt: new Date().toISOString(), servicePort: config.port },
+        status: () => ({ ok: true, state: 'starting', waitingForLock: waiting }),
+        // Once started, the service itself has to be stopped, with its questions.
+        stop: () => { if (!started) cancel.abort(); return { ok: !started }; } });
+      await waitForAbandonedService({ accountStore: store, conversationStore: read(process.env, 'IMA_QA_CONVERSATION_STORE_PATH') }, { signal,
+        onWait: () => { waiting = true; note('上次没有正常退出，正在等数据锁过期，最多两分钟'); } });
+      waiting = false;
+    }
+    if (signal.aborted) throw cancelled();
+    const service = await require('../provider-a-server').main({ config, envLoad, log: note, requireTasks: true, signal });
+    if (signal.aborted) { await service.stop(); throw cancelled(); }
+    started = true;
+  } catch (error) {
+    if (error.code === 'start_cancelled') throw fail('start_cancelled', '还没启动完就收到停止要求，已退出');
     if (error.code === 'EADDRINUSE') throw fail('port_in_use', '端口已被占用');
     if (error.code === 'EADDRNOTAVAIL') throw fail('listen_address_unavailable', '这台机器没有 IMA_QA_LISTEN_ADDRESS 写的地址');
     if (error.code === 'account_store_generation_conflict' || error.code === 'account_store_locked') throw fail('account_store_in_use');
     throw error;
+  } finally {
+    process.off('SIGTERM', onSignal); process.off('SIGINT', onSignal);
+    await starting?.close();
   }
   return { state: 'started', ...versionOf(), port: config.port, pid: process.pid, ...(incomplete ? { needs: ['IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID'] } : {}), keepRunning: true };
 }
@@ -146,13 +166,26 @@ async function running(store) {
 // The lock tells apart "nothing is running" from "something runs that this command cannot reach".
 function assertReachable(store) {
   let locked = false;
-  try { locked = Boolean(stat(require('../src/ops/fence').fenceFile(store))); } catch { /* No state directory. */ }
+  try {
+    const fence = require('../src/ops/fence').fenceFile(store);
+    locked = Boolean(stat(fence));
+    // Killed: nothing runs any more, and the next start will take the lock over.
+    if (locked && ['dead', 'rebooted'].includes(require('../src/ops/lock-owner').lockOwner(fence))) return { unclean: true };
+  } catch { /* No state directory. */ }
   if (locked) throw fail('service_unreachable', '数据仍被占用，但控制通道没有回应：可能是旧版本程序，或上次没有正常退出');
 }
 
+const silentStart = () => fail('service_unreachable', '有一个正在启动的进程没有回应，不能确定它的状态');
 async function status(options) {
   const { store } = configure(options), control = await running(store);
-  if (!control) { assertReachable(store); return { state: 'stopped' }; }
+  if (!control) {
+    const [entry] = await require('../src/ops/starting').findStarting(store);
+    // It may have finished starting in between.
+    if (await running(store)) return status(options);
+    if (entry?.silent) throw silentStart();
+    if (entry) return { state: 'starting', waitingForLock: entry.current.waitingForLock, port: entry.servicePort, startedAt: entry.startedAt };
+    return { state: 'stopped', ...assertReachable(store) };
+  }
   const { ok: _ok, ...current } = await callControl(control, 'GET', '/status') || {};
   return { state: current.draining ? 'draining' : 'running', version: control.version, revision: control.revision, port: control.servicePort, startedAt: control.startedAt, ...current };
 }
@@ -173,7 +206,10 @@ async function drainService(control, timeout) {
 }
 async function drain(options) {
   const timeout = seconds(options), { store } = configure(options), control = await running(store);
-  if (!control) { assertReachable(store); throw fail('service_not_running'); }
+  if (!control) {
+    if ((await require('../src/ops/starting').findStarting(store)).length) throw fail('service_starting', '服务还在启动，没有任务可等；要停就用 stop');
+    assertReachable(store); throw fail('service_not_running');
+  }
   if (options.resume) {
     const resumed = await callControl(control, 'POST', '/resume');
     if (!resumed?.ok) throw fail('service_stopping', '服务已经在停止，不能恢复接单');
@@ -181,9 +217,33 @@ async function drain(options) {
   }
   return { state: 'drained', ...await drainService(control, timeout) };
 }
+// Every waiting start, or one of them would come up as soon as the running service is gone.
+async function stopStarting(store, timeout) {
+  const { findStarting, processState } = require('../src/ops/starting'), deadline = Date.now() + timeout * 1000;
+  let count = 0, watched = false;
+  for (const entry of await findStarting(store)) {
+    const reply = entry.silent ? null : await callControl(entry, 'POST', '/stop');
+    if (reply && !reply.ok) continue;
+    if (!reply && stat(entry.file)) throw silentStart();
+    while (stat(entry.file) || processState(entry.owner) === 'alive') {
+      // Finished starting before it saw the request: stopped below like any running service.
+      if (!stat(entry.file) && await running(store)) break;
+      if (Date.now() >= deadline) throw fail('service_unreachable', '已要求正在启动的进程停止，但它还没有退出');
+      await sleep(100);
+    }
+    count += 1; watched ||= entry.current?.waitingForLock === true;
+  }
+  return { count, watched };
+}
 async function stop(options) {
-  const timeout = seconds(options), { store } = configure(options), control = await running(store);
-  if (!control) { assertReachable(store); return { state: 'stopped', alreadyStopped: true }; }
+  const timeout = seconds(options), { store } = configure(options), { count, watched } = await stopStarting(store, timeout), control = await running(store);
+  if (!control && count) {
+    // What it was waiting for is still there. That only matters while somebody keeps renewing it.
+    const { fenceFile, abandoned } = require('../src/ops/fence'), lock = fenceFile(store);
+    if (!watched && !await abandoned(lock)) assertReachable(store);
+    return { state: 'stopped', cancelledStarts: count, ...(stat(lock) ? { unclean: true } : {}) };
+  }
+  if (!control) { const lock = assertReachable(store); return { state: 'stopped', alreadyStopped: true, ...lock }; }
   const drained = await drainService(control, timeout);
   const result = await callControl(control, 'POST', '/stop', { timeoutMs: 0 });
   if (!result?.ok) throw fail(result?.error || 'service_unreachable', '停止时有数据没有存好，请先检查磁盘');

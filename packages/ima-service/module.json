@@ -16,7 +16,7 @@
   "entry": ["node", "bin/imapy-service.js"],
   "actions": {
     "install": { "args": ["init", "--state-dir", "{stateDir}", "--port", "{port}"], "programSetup": ["npm", "ci", "--omit=dev"] },
-    "start": { "args": ["start", "--config", "{config}"], "longRunning": true, "readyWhen": { "state": "started" } },
+    "start": { "args": ["start", "--config", "{config}"], "longRunning": true, "timeoutSeconds": 180, "readyWhen": { "state": "started" } },
     "stop": { "args": ["stop", "--config", "{config}"], "retryable": true, "errors": ["drain_timeout", "storage_unavailable", "service_unreachable"] },
     "status": { "args": ["status", "--config", "{config}"] },
     "backup": { "args": ["backup", "--config", "{config}", "--out", "{backupDir}"], "requires": "stopped" },

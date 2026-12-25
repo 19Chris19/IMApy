@@ -23,7 +23,7 @@ const { RefreshJournal } = require('./src/refresh-journal');
 const { protocolPrincipal } = require('./src/imapy-kernel');
 
 // `requireTasks` refuses to run without the durable task store instead of serving direct questions only.
-async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = console.log, requireTasks = false } = {}) {
+async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = console.log, requireTasks = false, signal } = {}) {
   const envLoad = suppliedEnvLoad || loadRuntimeEnv();
   const config = suppliedConfig || getConfig(process.env);
   assertProviderA(config);
@@ -90,6 +90,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   if (unconfirmed) log(`${unconfirmed} account(s) have an unconfirmed login renewal and need a new sign-in; it will not be repeated`);
   // Before any login check or renewal, which would contact IMA.
   if (requireTasks && !lifecycle.storageReady()) throw Object.assign(new Error('task_store_unavailable'), { code: 'task_store_unavailable' });
+  if (signal?.aborted) throw Object.assign(new Error('start_cancelled'), { code: 'start_cancelled' });
   if (airRuntime && app.locals.airBotExtensionsMounted !== true) {
     throw new Error('air_bot_app_glue_required');
   }
@@ -187,7 +188,8 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     return saved;
   })();
   // Repeated signals must not fall back to the default action, which would kill running questions.
-  const onSignal = () => { void shutdown().finally(() => control?.close()); };
+  const stop = () => shutdown().finally(() => control?.close());
+  const onSignal = () => { void stop(); };
   process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal);
   const status = () => {
     const { ready, reason, accounts } = readiness({ lifecycle, webReadiness, accountDirectory, pool: imaWebAgentClient });
@@ -209,7 +211,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         },
       } });
   } catch (error) { await shutdown(); throw error; }
-  return { app, config, server, lifecycle, status, shutdown };
+  return { app, config, server, lifecycle, status, shutdown, stop };
 }
 
 function assertProviderA(config) {

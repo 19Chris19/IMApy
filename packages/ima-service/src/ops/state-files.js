@@ -12,7 +12,7 @@ const { setupMarkerPath } = require('../startup-state-guard');
 
 const DATA_FORMAT = Object.freeze({ version: 1, accountStore: 1, taskRecords: Object.freeze([1, 2]), taskRecordWritten: 'jsonl_v2' });
 const TASK_FILE = /^[a-f0-9-]{36}\.jsonl?$/u;
-const TRANSIENT = /(?:\.tmp|\.lock|\.control\.json|\.new-install|\.service-fence)$/u;
+const TRANSIENT = /(?:\.tmp|\.lock(?:\.owner|\.[0-9-]+\.takeover)?|\.control\.json|\.new-install|\.service-fence)$/u;
 const FINISHED = new Set(['succeeded', 'failed', 'cancelled', 'indeterminate']);
 const fail = (code, message = code, extra = {}) => Object.assign(new Error(message), { code, ...extra });
 const read = (env, name) => String(env[name] || '').trim();

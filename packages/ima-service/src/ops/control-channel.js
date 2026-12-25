@@ -14,8 +14,8 @@ const sameToken = (left, right) => {
   return crypto.timingSafeEqual(digest(left), digest(right));
 };
 
-async function startControlChannel({ accountStorePath, describe, actions }) {
-  const file = controlPath(accountStorePath), token = crypto.randomBytes(32).toString('base64url');
+async function startControlChannel({ accountStorePath, file = controlPath(accountStorePath), describe, actions }) {
+  const token = crypto.randomBytes(32).toString('base64url');
   const server = http.createServer(async (req, res) => {
     const reply = (status, body) => { res.writeHead(status, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify(body)); };
     if (!sameToken(req.headers['x-imapy-control'] || '', token)) return reply(401, { ok: false, error: 'control_denied' });
@@ -36,11 +36,12 @@ async function startControlChannel({ accountStorePath, describe, actions }) {
   };
 }
 
-function readControl(accountStorePath) {
+const readControl = accountStorePath => readControlFile(controlPath(accountStorePath));
+function readControlFile(file) {
   try {
-    const stat = fs.lstatSync(controlPath(accountStorePath));
+    const stat = fs.lstatSync(file);
     if (!stat.isFile() || (process.platform !== 'win32' && (stat.mode & 0o077))) return null;
-    const value = JSON.parse(fs.readFileSync(controlPath(accountStorePath), 'utf8'));
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
     return value.schemaVersion === 1 && Number.isInteger(value.port) && typeof value.token === 'string' ? value : null;
   } catch { return null; }
 }
@@ -62,4 +63,4 @@ function callControl(control, method, route, { timeoutMs = 5000 } = {}) {
   });
 }
 
-module.exports = { startControlChannel, readControl, callControl, controlPath };
+module.exports = { startControlChannel, readControl, readControlFile, callControl, controlPath };
