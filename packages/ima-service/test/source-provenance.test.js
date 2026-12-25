@@ -21,10 +21,11 @@ test('every moved file keeps its source hash or a recorded reason for the change
   for (const item of provenance.added) assert.ok(item.reason && fs.existsSync(path.join(root, item.path)), item.path);
 });
 
-test('files left behind are listed with a reason and are really absent', () => {
+test('files left behind or removed later are listed with a reason and are really absent', () => {
   const moved = new Set(provenance.moved.map(item => item.path));
-  assert.equal(moved.size + provenance.leftBehind.reduce((sum, group) => sum + group.paths.length, 0), provenance.source.files);
-  for (const group of provenance.leftBehind) {
+  const absent = [...provenance.leftBehind, ...provenance.removed];
+  assert.equal(moved.size + absent.reduce((sum, group) => sum + group.paths.length, 0), provenance.source.files);
+  for (const group of absent) {
     assert.ok(group.reason);
     for (const file of group.paths) {
       assert.equal(moved.has(file), false, file);

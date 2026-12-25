@@ -27,7 +27,7 @@ jobs:
           PROVIDER_ADMIN_CONTRACT_ROOT: ${{ github.workspace }}/packages/ima-service
       - name: Audit production dependencies
         run: npm audit --omit=dev
-      - name: Verify package contents
-        run: npm pack --dry-run
+      - name: Verify standalone archive contents
+        run: npm run pack:standalone -- --dry-run
       - name: Native touch targets and mobile composer (Chromium)
         run: npm run test:mobile-ui

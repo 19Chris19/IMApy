@@ -1,6 +1,8 @@
 services:
   ima-qa-web:
-    build: .
+    build:
+      context: ../..
+      dockerfile: packages/ima-service/Dockerfile
     restart: unless-stopped
     env_file:
       - path: .env

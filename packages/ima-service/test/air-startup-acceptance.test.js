@@ -51,33 +51,54 @@ function environment(directory) {
 }
 
 function dockerCopyLayout(t) {
-  const directory = temporaryDirectory(t);
-  const tracked = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+  // The image keeps the service in /app and its core in /ima-core; `directory` stands for `/`.
+  const directory = temporaryDirectory(t), context = path.resolve(root, '../..');
+  const tracked = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', 'packages'], { cwd: context, encoding: 'utf8' })
+    .split('\0').filter(file => file && fs.existsSync(path.join(context, file)));
   const instructions = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8').split('\n').filter(line => /^COPY\s/u.test(line));
-  const publicInputs = new Set(['vendor', 'package.json', 'package-lock.json', 'public', 'src', 'scripts',
-    'provider-a-server.js', 'eval/questions.jsonl']);
+  const publicInputs = new Set(['packages/ima-core', ...['package.json', 'package-lock.json', 'public', 'src', 'scripts',
+    'provider-a-server.js', 'eval/questions.jsonl'].map(file => `packages/ima-service/${file}`)]);
+  const allowed = fs.readFileSync(path.join(root, 'Dockerfile.dockerignore'), 'utf8').split('\n');
+  assert.equal(allowed.find(line => line && !line.startsWith('#')), '**', 'The build context starts empty');
+  for (const input of publicInputs) assert.ok(allowed.includes(`!${input}`), `Not in the build context: ${input}`);
   // Materialize only tracked or not-yet-added named COPY inputs, never ignored runtime files.
   for (const instruction of instructions) {
     const fields = instruction.trim().split(/\s+/u).slice(1);
     const destination = fields.pop();
-    assert.ok(destination && !path.isAbsolute(destination) && !destination.split('/').includes('..'));
+    assert.ok(destination && (destination === '/ima-core' || !path.isAbsolute(destination)) && !destination.split('/').includes('..'));
     for (const source of fields) {
       assert.ok(publicInputs.has(source), `Unreviewed Docker COPY input: ${source}`);
-      const directorySource = fs.statSync(path.join(root, source)).isDirectory();
+      const directorySource = fs.statSync(path.join(context, source)).isDirectory();
       const selected = tracked.filter(file => directorySource ? file.startsWith(`${source}/`) : file === source);
       assert.ok(selected.length, `Missing tracked COPY input: ${source}`);
       for (const file of selected) {
         const relative = directorySource ? path.relative(source, file)
           : destination.endsWith('/') || destination === '.' ? path.basename(file) : '';
-        const target = path.join(directory, destination, relative);
+        const target = path.join(directory, path.posix.resolve('/app', destination), relative);
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.copyFileSync(path.join(root, file), target);
+        fs.copyFileSync(path.join(context, file), target);
       }
     }
   }
   // Reuse installed dependencies only; this is COPY-layout acceptance, not an image build.
-  fs.symlinkSync(path.join(root, 'node_modules'), path.join(directory, 'node_modules'), 'dir');
-  return directory;
+  fs.symlinkSync(path.join(root, 'node_modules'), path.join(directory, 'app/node_modules'), 'dir');
+  return path.join(directory, 'app');
+}
+
+function standaloneLayout(t) {
+  const directory = temporaryDirectory(t);
+  const result = JSON.parse(execFileSync(process.execPath, [path.join(root, 'scripts/pack-standalone.mjs'), '--out', directory],
+    { cwd: directory, encoding: 'utf8' }));
+  execFileSync('tar', ['-xzf', path.basename(result.archive)], { cwd: directory });
+  const unpacked = path.join(directory, 'package'), manifest = JSON.parse(fs.readFileSync(path.join(unpacked, 'standalone.json'), 'utf8'));
+  for (const [file, digest] of Object.entries(manifest.files)) assert.equal(hash(fs.readFileSync(path.join(unpacked, file))), digest, file);
+  for (const file of ['packages/ima-core/index.js', 'packages/ima-service/package-lock.json', 'packages/ima-service/provider-a-server.js']) {
+    assert.ok(manifest.files[file], file);
+  }
+  assert.doesNotMatch(Object.keys(manifest.files).join('\n'), /(?:^|\/)(?:node_modules|runtime|vendor\/imapy-core|\.env)(?:\/|$)/mu);
+  const service = path.join(unpacked, 'packages/ima-service');
+  fs.symlinkSync(path.join(root, 'node_modules'), path.join(service, 'node_modules'), 'dir');
+  return service;
 }
 
 async function listen(server) {
@@ -127,9 +148,10 @@ test('Air opt-in alone cannot declare missing runtime dependencies mounted', t =
     'A constant flag is not evidence of Air runtime mounting');
 });
 
-for (const dockerLayout of [false, true]) test(`${dockerLayout ? 'Docker COPY layout' : 'real Air entrypoint'} mounts health, capacity and admin with no outbound traffic`, { timeout: 20000 }, async t => {
+for (const [layout, locate] of [['real Air entrypoint', () => root], ['Docker COPY layout', dockerCopyLayout],
+  ['standalone archive', standaloneLayout]]) test(`${layout} mounts health, capacity and admin with no outbound traffic`, { timeout: 20000 }, async t => {
   const directory = temporaryDirectory(t);
-  const startupRoot = fs.realpathSync(dockerLayout ? dockerCopyLayout(t) : root);
+  const startupRoot = fs.realpathSync(locate(t));
   // Runtime loader probes this exact path. Refuse to run against any local env file.
   assert.equal(fs.existsSync(path.join(startupRoot, '.env')), false, 'Do not read a real app .env');
   const env = environment(directory);
@@ -222,7 +244,7 @@ for (const dockerLayout of [false, true]) test(`${dockerLayout ? 'Docker COPY la
     const timer = setTimeout(() => child.kill('SIGKILL'), 2000);
     const result = await exit;
     clearTimeout(timer);
-    t.diagnostic(`${dockerLayout ? 'Docker COPY layout' : 'Source entrypoint'} child closed: code=${result.code}, signal=${result.signal}`);
+    t.diagnostic(`${layout} child closed: code=${result.code}, signal=${result.signal}`);
     assert.notEqual(result.signal, 'SIGKILL', 'Child must terminate without forced kill');
     assert.notEqual(result.code, 86, 'Startup attempted an outbound connection');
     assert.notEqual(result.code, 87, `Startup attempted to read an actual env file:\n${output}`);

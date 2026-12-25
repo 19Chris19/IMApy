@@ -30,7 +30,7 @@ test('Provider image declares provenance and copies no private runtime', () => {
   const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
   assert.match(dockerfile, /org\.opencontainers\.image\.revision/);
   assert.match(dockerfile, /org\.opencontainers\.image\.source/);
-  assert.doesNotMatch(dockerfile, /COPY\s+(?:\.\s|runtime|\.env)/);
+  assert.doesNotMatch(dockerfile, /COPY\s+(?:\.\s|(?:packages\/ima-service\/)?(?:runtime|\.env))/);
 });
 
 test('Air image copies only the reviewed public synthetic qualification question bank', () => {
@@ -51,6 +51,13 @@ test('Air image copies only the reviewed public synthetic qualification question
     for (const field of ['expectedSourceHints', 'expectedAnswerPoints', 'mustNotInvent']) assert.deepEqual(row[field], []);
   }
   const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
-  assert.match(dockerfile, /^COPY eval\/questions\.jsonl \.\/eval\/questions\.jsonl$/mu);
-  assert.doesNotMatch(dockerfile, /^COPY\s+eval\/?\s/mu, 'Do not copy unrelated eval data or runners');
+  assert.match(dockerfile, /^COPY packages\/ima-service\/eval\/questions\.jsonl \.\/eval\/questions\.jsonl$/mu);
+  assert.doesNotMatch(dockerfile, /^COPY\s+packages\/ima-service\/eval\/?\s/mu, 'Do not copy unrelated eval data or runners');
+});
+
+test('plain npm pack is refused because it would leave out ima-core', () => {
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const result = require('node:child_process').spawnSync(process.execPath, scripts.prepack.split(' ').slice(1), { cwd: root, encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^service_pack_incomplete/u);
 });

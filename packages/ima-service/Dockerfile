@@ -1,3 +1,5 @@
+# Build from the directory that holds `packages/` (repository root or unpacked standalone archive):
+#   docker build -f packages/ima-service/Dockerfile .
 FROM node:22-bookworm-slim
 
 ARG SOURCE_REVISION=local-dev
@@ -9,15 +11,16 @@ LABEL org.opencontainers.image.source="https://github.com/19Chris19/ima-qa-web-a
 ENV NODE_ENV=production IMA_QA_RELEASE_REVISION=$SOURCE_REVISION
 WORKDIR /app
 
-COPY package.json package-lock.json ./
+COPY packages/ima-service/package.json packages/ima-service/package-lock.json ./
 RUN npm ci --omit=dev
 
-COPY public ./public
-COPY src ./src
-COPY vendor ./vendor
-COPY scripts ./scripts
-COPY eval/questions.jsonl ./eval/questions.jsonl
-COPY provider-a-server.js ./
+# The service requires ../../ima-core relative to src/, which is /ima-core from /app/src.
+COPY packages/ima-core /ima-core
+COPY packages/ima-service/public ./public
+COPY packages/ima-service/src ./src
+COPY packages/ima-service/scripts ./scripts
+COPY packages/ima-service/eval/questions.jsonl ./eval/questions.jsonl
+COPY packages/ima-service/provider-a-server.js ./
 
 EXPOSE 3000
 

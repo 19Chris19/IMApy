@@ -9,10 +9,6 @@
  },
  "moved": [
   {
-   "path": ".dockerignore",
-   "sourceSha256": "30ed7889d68ff68cc20d2dfb5528f640be2e09208e00ae81ccabe0724f5a540f"
-  },
-  {
    "path": ".env.example",
    "sourceSha256": "5e18f53e20256c33dbd7bbc547115351b978a6bdcf57983b9e49bfcfe65eb469",
    "changed": true,
@@ -28,7 +24,10 @@
   },
   {
    "path": ".github/workflows/images.yml",
-   "sourceSha256": "0b68028e6db0b7c6cc862c5c2907458ed421b54d21f19bb6e5c5ef8ba2408cff"
+   "sourceSha256": "0b68028e6db0b7c6cc862c5c2907458ed421b54d21f19bb6e5c5ef8ba2408cff",
+   "changed": true,
+   "sha256": "0270e4d280cbdfb7db2ac1e1fb868a72851bb85009f50cc90af901b3c7dadcf9",
+   "reason": "构建目录改为仓库根目录（存档，不执行）"
   },
   {
    "path": ".gitignore",
@@ -38,12 +37,15 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "8d898cb9b0bca9cd87b580fca38e5613e9b981f1d01e9f6e914d866fb8d02de9",
-   "reason": "加搬入记录，修正链接，去掉配套网站品牌名"
+   "sha256": "8204701e63b5433fd33591c1e0421372d301949a894bebb58dbec5e96934b6fb",
+   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录"
   },
   {
    "path": "Dockerfile",
-   "sourceSha256": "e045f6f22252945cb0ec9ed35250dc1479776b96211500c556167e684e07e8cd"
+   "sourceSha256": "e045f6f22252945cb0ec9ed35250dc1479776b96211500c556167e684e07e8cd",
+   "changed": true,
+   "sha256": "f5748976225d9f0e7723401002a60df833a3a55cfcbbaa9cf4f3e311eb060268",
+   "reason": "从仓库根目录构建，带上 ima-core"
   },
   {
    "path": "LICENSE",
@@ -53,8 +55,8 @@
    "path": "README.md",
    "sourceSha256": "f2523990a821d8054639d5d80682a956b554e2debdba907c41f89ae3f45137dd",
    "changed": true,
-   "sha256": "34049b8131bc0845e09d42271967078bad8d2197d63e5954bc8235a8fd4e96fc",
-   "reason": "加搬入说明，修正指向旧仓库历史记录的链接，去掉配套网站品牌名"
+   "sha256": "72b94b71944ba0f882ac945166fd428c2c15d856784da543f0e317c1f1261fca",
+   "reason": "加搬入说明，修正指向旧仓库历史记录的链接，去掉配套网站品牌名；更新打包说明"
   },
   {
    "path": "assets/readme/ASSETS.md",
@@ -114,14 +116,17 @@
   },
   {
    "path": "compose.yaml",
-   "sourceSha256": "93d41141d8ab672b7017ff1342cdf5351069d78cdb841f6cb0ea811fd9858cca"
+   "sourceSha256": "93d41141d8ab672b7017ff1342cdf5351069d78cdb841f6cb0ea811fd9858cca",
+   "changed": true,
+   "sha256": "ee20e541b6388654ddac83f7c80c48d08d862d08e0ea9172019bd5f568bca025",
+   "reason": "从仓库根目录构建"
   },
   {
    "path": "docs/ACCEPTANCE_TESTING.md",
    "sourceSha256": "083f43cd2f8b9faa175ec9187870a7c8c5348ae2ab1ca23b469df25738345eed",
    "changed": true,
-   "sha256": "cc98ca951af87eda31d9ad41a42e67b3a1a926881d55f9fc36b30ea258409309",
-   "reason": "更新 Node 安装命令"
+   "sha256": "7dce2f23f2c831dde8a7c2601818a241079c550c8279d940bae26d69c8f75375",
+   "reason": "更新 Node 安装命令；打包命令更新"
   },
   {
    "path": "docs/ACCOUNT_ENROLLMENT.md",
@@ -222,8 +227,8 @@
    "path": "docs/IMAPY_KERNEL_INTEGRATION.md",
    "sourceSha256": "ea3d8f00d61842bd06149dd9279c950928c7b61f8a01508c18a78bdec77afd9a",
    "changed": true,
-   "sha256": "dc1aebe222e6e0222f940dbcd41e8458825c9cd756476f24c4d043355a4e3dfa",
-   "reason": "只修正链接或去掉品牌、内部项目名"
+   "sha256": "c8d9f7445a4f54b4e271193c47cc822cbea932137116af76165aa928e00c922f",
+   "reason": "只修正链接或去掉品牌、内部项目名；内核改用 packages/ima-core"
   },
   {
    "path": "docs/MANUAL_EXPERIENCE_SCENARIOS.md",
@@ -265,8 +270,8 @@
    "path": "docs/VERSIONED_IMAGES.md",
    "sourceSha256": "819f1adc65250daf1a436ba684f44eed3c5be54e8aa7b138a9d02ead11b9cc6d",
    "changed": true,
-   "sha256": "2830070bb8ae0f3123a012eae0d2d8991d953ce7bdfc5ae0df64bd9ab1a56896",
-   "reason": "更新 Node 安装命令"
+   "sha256": "77476fa5530199e4e553f4e67893abef5c3074ebb7317425def196d1a6a6dede",
+   "reason": "更新 Node 安装命令；增加单独打包说明"
   },
   {
    "path": "docs/WEB_AGENT_POOL_STRATEGY.md",
@@ -357,8 +362,8 @@
    "path": "package.json",
    "sourceSha256": "106841d1031acd73095b92b9abcb222dca634637ecc0fbbcca84f6acf563f2ca",
    "changed": true,
-   "sha256": "179cf28cb10d2ab95146cdf3a36f6fffc21c0f80908266141fdb87790afeb1dc",
-   "reason": "去掉旧检索的依赖和命令，禁止误发布到 npm，更新仓库地址"
+   "sha256": "7e561d4a0f45925cbc9380b0f328ee7a9f5beb9f2f457ad3f917ffeb7a7d087a",
+   "reason": "去掉旧检索的依赖和命令，禁止误发布到 npm，更新仓库地址；去掉内核副本，增加单独打包命令"
   },
   {
    "path": "provider-a-server.js",
@@ -815,7 +820,10 @@
   },
   {
    "path": "src/conversation-store.js",
-   "sourceSha256": "65400619d9b1e07fd55ce07371c4a997a790c92d8e176129de98926bfc1f30e7"
+   "sourceSha256": "65400619d9b1e07fd55ce07371c4a997a790c92d8e176129de98926bfc1f30e7",
+   "changed": true,
+   "sha256": "994cddb27af5ff1e27e45947237fe24c1df775b66e19b9ae98352f2b268d501c",
+   "reason": "改用 packages/ima-core"
   },
   {
    "path": "src/durable-qa-failure.js",
@@ -839,7 +847,10 @@
   },
   {
    "path": "src/durable-qa-tasks.js",
-   "sourceSha256": "d4d781e7c40d210504c4b0f6558cfc06c7b25cf132f1767109113f1c131d5f9b"
+   "sourceSha256": "d4d781e7c40d210504c4b0f6558cfc06c7b25cf132f1767109113f1c131d5f9b",
+   "changed": true,
+   "sha256": "9267dbea9bf2b9b73b31c887058e0135dcb6035191523e0b67d301cc0cf04402",
+   "reason": "改用 packages/ima-core"
   },
   {
    "path": "src/elastic-account-scheduler.js",
@@ -878,7 +889,10 @@
   },
   {
    "path": "src/ima-upstream-protocol.js",
-   "sourceSha256": "90a887371ca905586fa52a818a0757956bdfbf0bcf9c667486e3554a1cbfafe8"
+   "sourceSha256": "90a887371ca905586fa52a818a0757956bdfbf0bcf9c667486e3554a1cbfafe8",
+   "changed": true,
+   "sha256": "231d9e5fbaa566ea22b82e7f79148bb5d972d6b498d0da25d49fac2ce6415daa",
+   "reason": "修复同名来源漏计"
   },
   {
    "path": "src/ima-web-agent-client.js",
@@ -890,7 +904,10 @@
   },
   {
    "path": "src/imapy-kernel.js",
-   "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784"
+   "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
+   "changed": true,
+   "sha256": "171bb917b7c83676310e89a92ce7f48b9b518133da8d579ac4f80a360cc8cc90",
+   "reason": "改用 packages/ima-core"
   },
   {
    "path": "src/internal-ask-idempotency.js",
@@ -1155,8 +1172,8 @@
    "path": "test/air-startup-acceptance.test.js",
    "sourceSha256": "fddf5e17779c43bf954a328c6e1b7a809531ca95b0ba1bc8f28e139f75c91e34",
    "changed": true,
-   "sha256": "8dab7d0f341e2366ab5e28ead418b5d397bdf874aba4b321593d5a5e539eed2d",
-   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件"
+   "sha256": "d1ac9d4f1360e4791bc94a7824405895b19338d969ad5bf05664675cdfd0da68",
+   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局"
   },
   {
    "path": "test/answer-markdown.test.js",
@@ -1259,7 +1276,10 @@
   },
   {
    "path": "test/context-reference-sources.test.js",
-   "sourceSha256": "b4ac1b42538f2ed8a393ffa52e2f3c28d843a8ba6ce7d38a752822b32a51e72e"
+   "sourceSha256": "b4ac1b42538f2ed8a393ffa52e2f3c28d843a8ba6ce7d38a752822b32a51e72e",
+   "changed": true,
+   "sha256": "e7e1cb5fab0a3e664077c7b65e1e822dbabc982e5b9d7a95a0719bc086b82dc5",
+   "reason": "改用 packages/ima-core"
   },
   {
    "path": "test/conversation-store.test.js",
@@ -1354,7 +1374,10 @@
   },
   {
    "path": "test/image-release.test.js",
-   "sourceSha256": "c868b2ceee16f323519671eb0687fae0732470bb96855a8a0a67c75ee63bd70f"
+   "sourceSha256": "c868b2ceee16f323519671eb0687fae0732470bb96855a8a0a67c75ee63bd70f",
+   "changed": true,
+   "sha256": "5ac231156a030832f34a25a2ba086ebc3ed10568176ef9812d643f4c28498342",
+   "reason": "镜像从仓库根目录构建"
   },
   {
    "path": "test/imapy-kernel.test.js",
@@ -1559,102 +1582,6 @@
   {
    "path": "test/web-readiness.test.js",
    "sourceSha256": "5f2f31af7b9628fb3e3dda3414afbb030d1f81482b73a93eaa3c12426aec8333"
-  },
-  {
-   "path": "vendor/imapy-core-provenance.json",
-   "sourceSha256": "b73a85907c9db6af4bc495aa3418657bf283c907ca60edfae4dcba77927198a4"
-  },
-  {
-   "path": "vendor/imapy-core/LICENSE",
-   "sourceSha256": "f53488aa11b5f4280a250af9d89786a0eadb9327d3f6a03d8233eb31e9def9e2"
-  },
-  {
-   "path": "vendor/imapy-core/README.md",
-   "sourceSha256": "d522b6ed4ae2702684d79a8a17093e3dea0c0738b6b8c6e351b1b3d8080c5ba9"
-  },
-  {
-   "path": "vendor/imapy-core/extraction-baseline.json",
-   "sourceSha256": "1ab43b63cb63671919765d239ae8b3c43459616c0a6c3307cd1bb0df14549c33"
-  },
-  {
-   "path": "vendor/imapy-core/index.js",
-   "sourceSha256": "9a04bf2778f3e0b438599ffe3aaf350553b404f8f4bc3d45ddf9a5a17c0175de"
-  },
-  {
-   "path": "vendor/imapy-core/package.json",
-   "sourceSha256": "0b92868b5abee175d67721ca1d936a56607eec6fb977f59dc9db38e5f7c6ded1"
-  },
-  {
-   "path": "vendor/imapy-core/src/auth-refresh.js",
-   "sourceSha256": "5499969e39cbec53a0481d4b91d916058e9072b5df6757ade80d811175b9db6c"
-  },
-  {
-   "path": "vendor/imapy-core/src/chat-presentation.js",
-   "sourceSha256": "c2a8b6713a26da03c2891867d20ac09f8fd7c2e88c23f5195580434a4b639ecd"
-  },
-  {
-   "path": "vendor/imapy-core/src/general-session-checkpoint.js",
-   "sourceSha256": "51cb0dafce05f2b95c92c7ff9dea7275faeaab0b9e9b69ef141d7630af7fca7e"
-  },
-  {
-   "path": "vendor/imapy-core/src/ima-answer-profile.js",
-   "sourceSha256": "2c50ee51585661896040469522e24e4e3d6bad13bc969bc5eac5c21568c18ee9"
-  },
-  {
-   "path": "vendor/imapy-core/src/ima-knowledge-agent-contract.js",
-   "sourceSha256": "5c7e89ead860a4bf41e9f8387adbd08ed915fcdcf7daaceff60ec1371adea900"
-  },
-  {
-   "path": "vendor/imapy-core/src/ima-upstream-protocol.js",
-   "sourceSha256": "5a95fb24f1887ab7140e47340d52da0d00acbeabaf96aa6cfbb005cf4418db38"
-  },
-  {
-   "path": "vendor/imapy-core/src/ima-web-protocol-client.js",
-   "sourceSha256": "e128f28ca37abf0a50ec324ef284a22da7928312273c9df8693d94654ef93bb2"
-  },
-  {
-   "path": "vendor/imapy-core/src/knowledge-evidence.js",
-   "sourceSha256": "4ff349e69ee7d4ae12c3fe5012868e2e89eac91f46f758d323a8bd7690a97608"
-  },
-  {
-   "path": "vendor/imapy-core/src/material-web-access.js",
-   "sourceSha256": "619ce61d17c59108a63ee4663d43a9fba063dfcb3bb9ed7c3eb92cf6ee092018"
-  },
-  {
-   "path": "vendor/imapy-core/src/node-http-transport.js",
-   "sourceSha256": "b9da79ad0e77a62a6482a07f7a3a2c84701764075e340859064e47ec513edfe8"
-  },
-  {
-   "path": "vendor/imapy-core/src/operation-deadline.js",
-   "sourceSha256": "37a1a05d005188198cb9fde7fd3cccd273ab37f77ee9e4b97ae9df1792d31d76"
-  },
-  {
-   "path": "vendor/imapy-core/src/refresh-diagnostics.js",
-   "sourceSha256": "992c3adaad94d474a1df12a828bfeacda0f5991e0d6ef6d3afdf2cadafa3e366"
-  },
-  {
-   "path": "vendor/imapy-core/src/scoped-agent-checkpoint.js",
-   "sourceSha256": "51742d596ffe6ae71d287af5f482a300f8bafb441f7fc58dd8cb12a15416e7b6"
-  },
-  {
-   "path": "vendor/imapy-core/src/session-checkpoint.js",
-   "sourceSha256": "56be8be82cdcf22c836c80a6bdf8842ad4c8b05fdc34813fce0b6f28007caddb"
-  },
-  {
-   "path": "vendor/imapy-core/src/source-evidence-contract.js",
-   "sourceSha256": "83aa2976c4884bacc7509ae4df5cfab59ea69d01b6d78c84443784097e9a6796"
-  },
-  {
-   "path": "vendor/imapy-core/src/task-result-contract.js",
-   "sourceSha256": "e293c157ac62f8cc5783dbb3adda5f057328d2d3be24501ecda8a40bd60398b1"
-  },
-  {
-   "path": "vendor/imapy-core/src/upload-contract.mjs",
-   "sourceSha256": "cd2b9828c0f3dd41a31398758e3a6ee56c625c6655c1a6162a30439db26f8f55"
-  },
-  {
-   "path": "vendor/imapy-core/src/web-login-context.js",
-   "sourceSha256": "c55fab320a59b7c689861690949588872a216ee3b4cb4520d7c667587e95021c"
   }
  ],
  "added": [
@@ -1681,6 +1608,26 @@
   {
    "path": "source-provenance.json",
    "reason": "本清单"
+  },
+  {
+   "path": "Dockerfile.dockerignore",
+   "reason": "镜像构建输入白名单，替代 .dockerignore"
+  },
+  {
+   "path": "scripts/pack-standalone.mjs",
+   "reason": "带 ima-core 的单独打包"
+  },
+  {
+   "path": "test/core-replacement.test.js",
+   "reason": "换用 ima-core 的逐字段对照"
+  },
+  {
+   "path": "test-support/core-replacement-record.mjs",
+   "reason": "对照用的合成输入和记录器"
+  },
+  {
+   "path": "test-support/core-replacement-baseline.json.gz",
+   "reason": "原服务对同一输入的输出记录"
   }
  ],
  "leftBehind": [
@@ -1847,6 +1794,43 @@
    "paths": [
     ".github/workflows/ci.yml",
     "docs/GITHUB_RELEASE.md"
+   ]
+  }
+ ],
+ "removed": [
+  {
+   "reason": "内核副本，改用 packages/ima-core",
+   "paths": [
+    "vendor/imapy-core-provenance.json",
+    "vendor/imapy-core/LICENSE",
+    "vendor/imapy-core/README.md",
+    "vendor/imapy-core/extraction-baseline.json",
+    "vendor/imapy-core/index.js",
+    "vendor/imapy-core/package.json",
+    "vendor/imapy-core/src/auth-refresh.js",
+    "vendor/imapy-core/src/chat-presentation.js",
+    "vendor/imapy-core/src/general-session-checkpoint.js",
+    "vendor/imapy-core/src/ima-answer-profile.js",
+    "vendor/imapy-core/src/ima-knowledge-agent-contract.js",
+    "vendor/imapy-core/src/ima-upstream-protocol.js",
+    "vendor/imapy-core/src/ima-web-protocol-client.js",
+    "vendor/imapy-core/src/knowledge-evidence.js",
+    "vendor/imapy-core/src/material-web-access.js",
+    "vendor/imapy-core/src/node-http-transport.js",
+    "vendor/imapy-core/src/operation-deadline.js",
+    "vendor/imapy-core/src/refresh-diagnostics.js",
+    "vendor/imapy-core/src/scoped-agent-checkpoint.js",
+    "vendor/imapy-core/src/session-checkpoint.js",
+    "vendor/imapy-core/src/source-evidence-contract.js",
+    "vendor/imapy-core/src/task-result-contract.js",
+    "vendor/imapy-core/src/upload-contract.mjs",
+    "vendor/imapy-core/src/web-login-context.js"
+   ]
+  },
+  {
+   "reason": "由 Dockerfile.dockerignore 替代",
+   "paths": [
+    ".dockerignore"
    ]
   }
  ]

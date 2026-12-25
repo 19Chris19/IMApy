@@ -180,7 +180,7 @@ class DurableQATasks {
           ...(binding.sessionAnswerProfile || upstream.sessionAnswerProfile
             ? { sessionAnswerProfile: binding.sessionAnswerProfile || upstream.sessionAnswerProfile } : {}) };
         if (upstream.kernelCheckpoint && next.kernelCheckpoint && JSON.stringify(upstream.kernelCheckpoint) !== JSON.stringify(next.kernelCheckpoint) &&
-            !require('../vendor/imapy-core').isScopedAgentCheckpointTransition(upstream.kernelCheckpoint, next.kernelCheckpoint)) throw fault('kernel_session_conflict');
+            !require('../../ima-core').isScopedAgentCheckpointTransition(upstream.kernelCheckpoint, next.kernelCheckpoint)) throw fault('kernel_session_conflict');
         if (next.sessionAnswerProfile && !['classic_knowledge', 'ima_agent', 'ima_agent_auto'].includes(next.sessionAnswerProfile)) {
           throw fault('bot_evidence_invalid', 503);
         }

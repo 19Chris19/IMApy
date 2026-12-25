@@ -493,7 +493,7 @@ function normalizeSessionProfile(value) {
 
 function isCheckpointAdvance(a, b) {
   if (a.sessionId !== b.sessionId || a.knowledgeBaseId !== b.knowledgeBaseId || a.principalFingerprint !== b.principalFingerprint) return false;
-  if (require('../vendor/imapy-core').isScopedAgentCheckpointTransition(a,b)) return true;
+  if (require('../../ima-core').isScopedAgentCheckpointTransition(a,b)) return true;
   // A completion may fold the pending+settled journal steps into one history
   // snapshot. Existing settled evidence must remain an exact prefix.
   return !a.attempts.some(x => x.status === 'pending') && b.attempts.length === a.attempts.length + 1 &&
@@ -512,7 +512,7 @@ function normalizeUpstream(value = {}, previous = {}) {
   const kernelVersion = value.kernelVersion || (sessionId === previous.sessionId ? previous.kernelVersion : '');
   const kernelCheckpoint = value.kernelCheckpoint || (sessionId === previous.sessionId ? previous.kernelCheckpoint : null);
   if (kernelVersion) {
-    const cp = require('../vendor/imapy-core').normalizeScopedAgentCheckpoint(kernelCheckpoint);
+    const cp = require('../../ima-core').normalizeScopedAgentCheckpoint(kernelCheckpoint);
     if (kernelVersion !== 'imapy_chat_v1' || !cp || cp.sessionId !== sessionId) throw Object.assign(new Error('kernel_session_conflict'), { code: 'kernel_session_conflict', statusCode: 409 });
     if (previous.kernelCheckpoint && JSON.stringify(previous.kernelCheckpoint) !== JSON.stringify(cp) &&
         !isCheckpointAdvance(previous.kernelCheckpoint, cp)) throw Object.assign(new Error('kernel_checkpoint_regression'), {code:'kernel_session_conflict',statusCode:409});

@@ -31,6 +31,19 @@ docker compose -f compose.yaml -f compose.images.yaml up -d --no-build
 [Docker 维护浏览器](DOCKER_BROWSER_ENROLLMENT.md) 与 [部署指南](DEPLOYMENT.md)。
 维护机扫码工具需要兼容的源码版本；镜像不带桌面浏览器。
 
+## 从源码构建或单独打包
+
+服务要和 `packages/ima-core` 放在一起。两种办法，相对位置与仓库一致，不用改代码：
+
+| 目的 | 命令 | 说明 |
+| --- | --- | --- |
+| 单独安装 | 在本目录运行 `npm run pack:standalone -- --out <目录>` | 生成 `imapy-service-<版本>.tgz`，含服务、`ima-core`、锁文件和逐文件摘要 `standalone.json` |
+| 自建镜像 | 在仓库根目录运行 `docker build -f packages/ima-service/Dockerfile .` | 解开单独包后，在 `package` 目录用同一条命令也可以 |
+
+单独包的安装：解压，进入 `package/packages/ima-service`，运行 `npm ci --omit=dev`。
+直接 `npm pack` 会被拒绝（`service_pack_incomplete`），因为它带不上 `ima-core`。
+单独包已在仓库外安装并启动过；镜像只核对过复制后的目录能启动，没有实际构建。
+
 ## 本地 Node
 
 下载相同 tag 的源码，依次运行 `npm ci`、`npm run setup:provider-a -- --deployment node`、`npm start`。

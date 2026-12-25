@@ -6,8 +6,8 @@ Provider 继续拥有凭证写入、自动维护、资格管理、账号池、�
 
 ## 固定来源与启用条件
 
-`vendor/imapy-core-provenance.json` 固定 IMApy 提交与逐文件 SHA-256，保留 MIT。
-来源提取固定到 IMApy 提交 `c057cdb`。内核文件来自该提交的 `packages/ima-core`，服务适配保留在 Provider。最低运行版本为 Node 22。
+服务直接使用同一仓库的 `packages/ima-core`，不再保留副本；服务适配在 `src/imapy-kernel.js`。最低运行版本为 Node 22。
+原副本取自 IMApy 提交 `c057cdb`。`test/core-replacement.test.js` 用同一组输入逐字段对照，差异只有同名引用的来源计数。
 新路径默认关闭：`IMA_IMAPY_ENABLED=1` 仅在受控验收后启用。
 `IMA_IMAPY_MODEL_POLICY_PATH` 可指定独立私有模型策略；默认与会话存储相邻。
 默认策略为空：管理员先读取模型目录，再明确保存默认模型与公开允许列表。

@@ -1,10 +1,12 @@
 # IMA QA Web Agent
 
-> **本目录是 IMApy 的服务版**，由 `ima-qa-web-agent` 提交 `480d7d3` 原样搬入，接口、环境变量名和数据格式不变。
+> **本目录是 IMApy 的服务版**，由 `ima-qa-web-agent` 提交 `480d7d3` 搬入，接口、环境变量名和数据格式不变；问答内核改用同仓库的 `packages/ima-core`。
 > 合并版尚未发布，也没有做过真实验收；下文的版本、镜像和验收都指搬入前的原项目。逐文件来源见 [source-provenance.json](source-provenance.json)。
 >
 > **启动规则比原项目严格**：账号库、密钥、会话和演练报告四个路径必须写明绝对路径；账号库不存在时拒绝启动。
 > 已有安装换到本目录前，先把配置里的 `./runtime/...` 改成实际的绝对路径。全新安装由初始化命令登记一次，见[部署说明](docs/DEPLOYMENT.md#数据路径与首次启动)。
+>
+> 单独安装或自建镜像见[打包说明](docs/VERSIONED_IMAGES.md#从源码构建或单独打包)，不要直接 `npm pack`。
 >
 > 本目录里的 `.github/workflows/images.yml` 只作存档和测试对照，不会执行；合并版发布镜像前要另行评审。
 

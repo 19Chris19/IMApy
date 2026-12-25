@@ -958,7 +958,14 @@ function extractSourceRecords(event, seenSources, options = {}) {
       .filter(value => typeof value === 'string' || Number.isSafeInteger(value))
       .map(value => String(value).trim()).filter(Boolean);
     const identity = { keyed, sourceKind, ids, url: typeof url === 'string' ? url.trim() : '', title: rawTitle };
-    if (hasKeyedDuplicate(identities, identity)) continue;
+    const duplicate = findKeyedDuplicate(identities, identity);
+    if (duplicate) {
+      // Remember what the merged record proved, so a later record with another ID
+      // and the same title is counted instead of joining the first one.
+      duplicate.ids = [...new Set([...duplicate.ids, ...identity.ids])];
+      duplicate.url ||= identity.url;
+      continue;
+    }
     seenSources.add(sourceKey);
     identities.push(identity);
     records.push({
@@ -975,15 +982,15 @@ function extractSourceRecords(event, seenSources, options = {}) {
 
 // Preserve deduplication between ordinary cards. A title only identifies a
 // keyed duplicate when exactly one prior card matches without conflicting IDs/URLs.
-function hasKeyedDuplicate(identities, incoming) {
-  let matchingTitles = 0;
+function findKeyedDuplicate(identities, incoming) {
+  const sameTitle = [];
   for (const previous of identities) {
     if ((!previous.keyed && !incoming.keyed) || previous.sourceKind !== incoming.sourceKind) continue;
-    if (previous.ids.some(id => incoming.ids.includes(id)) || (previous.url && previous.url === incoming.url)) return true;
+    if (previous.ids.some(id => incoming.ids.includes(id)) || (previous.url && previous.url === incoming.url)) return previous;
     if ((previous.ids.length && incoming.ids.length) || (previous.url && incoming.url)) continue;
-    if (previous.title && previous.title === incoming.title) matchingTitles++;
+    if (previous.title && previous.title === incoming.title) sameTitle.push(previous);
   }
-  return matchingTitles === 1;
+  return sameTitle.length === 1 ? sameTitle[0] : undefined;
 }
 
 function classifySourceKind(classifier, event, item) {

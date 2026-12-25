@@ -68,7 +68,7 @@ npm start
 ```bash
 npm ci
 npm test
-npm pack --dry-run
+npm run pack:standalone -- --dry-run
 ```
 
 这些检查覆盖 Provider A 的合成/模拟路径、隔离、取消、超时、幂等和发布包内容；它们不是 IMA 登录或真实知识库问答证明。可选的长时合成稳定性检查默认约 30 分钟，完全使用临时合成数据，不会访问 IMA：
@@ -86,7 +86,7 @@ npm run soak:synthetic
 ```text
 版本标签/提交 SHA：
 操作系统与 Node.js 版本：
-npm ci / npm test / npm pack：
+npm ci / npm test / pack:standalone：
 扫码接入：通过 / 失败（脱敏错误类别）
 验证问答能力：通过 / 失败（脱敏错误类别）
 目标来源是否出现且相关：是 / 否

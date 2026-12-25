@@ -2,10 +2,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { IMAWebProtocolClient } = require('../vendor/imapy-core');
+const { IMAWebProtocolClient } = require('../../ima-core');
 const { mergeImaClientIdentity, requireImaClientIdentity } = require('./air/ima-client-identity');
-const { parseIMAWebAgentStream } = require('../vendor/imapy-core/src/ima-upstream-protocol');
-const { classifyIMAKnowledgeAgentSource } = require('../vendor/imapy-core/src/ima-knowledge-agent-contract');
+const { parseIMAWebAgentStream } = require('../../ima-core/src/ima-upstream-protocol');
+const { classifyIMAKnowledgeAgentSource } = require('../../ima-core/src/ima-knowledge-agent-contract');
 const chat = require('./chat-presentation');
 const VERSION = 'imapy_chat_v1';
 const fault = (code, statusCode = 409) => Object.assign(new Error(code), { code, statusCode });

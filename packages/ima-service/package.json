@@ -20,16 +20,15 @@
     "public",
     "scripts",
     "src",
-    "vendor",
     "test",
     "test-support",
-    ".dockerignore",
     ".env.example",
     ".env.provider-a.example",
     "CHANGELOG.md",
     "compose.yaml",
     "compose.images.yaml",
     "Dockerfile",
+    "Dockerfile.dockerignore",
     "onboard.sh",
     "onboard.ps1",
     "LICENSE",
@@ -49,7 +48,9 @@
     "test:mobile-ui": "node scripts/check-mobile-ui.mjs",
     "soak:synthetic": "node scripts/soak-provider-a.mjs",
     "test": "node --test --test-concurrency=2",
-    "init:state": "node scripts/init-state.mjs"
+    "init:state": "node scripts/init-state.mjs",
+    "pack:standalone": "node scripts/pack-standalone.mjs",
+    "prepack": "node scripts/pack-standalone.mjs --refuse-plain-pack"
   },
   "keywords": [
     "ima",

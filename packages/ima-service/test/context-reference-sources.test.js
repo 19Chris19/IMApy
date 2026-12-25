@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const test = require('node:test');
 const provider = require('../src/ima-upstream-protocol');
-const vendor = require('../vendor/imapy-core/src/ima-upstream-protocol');
+const core = require('../../ima-core/src/ima-upstream-protocol');
 const { classifyIMAKnowledgeAgentSource } = require('../src/ima-knowledge-agent-contract');
 
 const web = { sourceType: 0, title: 'Synthetic web', jumpUrl: 'https://example.org/one' };
@@ -12,7 +12,7 @@ const knowledge = { sourceType: 1, title: 'Synthetic knowledge', media_id: 'synt
 const scope = createHash('sha256').update('synthetic-library').digest('hex');
 const context = data => ({ eventName: 'CONTEXT_REFERENCES', data });
 
-for (const [name, parser] of [['Provider legacy', provider], ['vendored imapy', vendor]]) {
+for (const [name, parser] of [['Provider legacy', provider], ['ima-core', core]]) {
   test(name + ' counts keyed sources once while preserving every citation relation', () => {
     const seen = new Set();
     const result = parser.normalizeIMAWebAgentEvent(context({ 7: [web], 42: [web, second], 77: [knowledge] }), seen);
