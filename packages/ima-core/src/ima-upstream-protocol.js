@@ -7,7 +7,7 @@ const { setImmediate: yieldToEventLoop } = require('node:timers/promises');
 const DEFAULT_MAX_EVENT_BYTES = 896 * 1024;
 const DEFAULT_MAX_STREAM_BYTES = 1024 * 1024;
 const MAX_NORMALIZED_SOURCES = 100;
-const sourceAliasesBySet = new WeakMap();
+const sourceStateBySet = new WeakMap();
 const MAX_SOURCE_TITLE_LENGTH = 512;
 const MAX_SOURCE_SNIPPET_LENGTH = 5_000;
 const CONTROL_EVENTS = new Set([
@@ -1028,29 +1028,59 @@ function sourceIdentityKeys(item, sourceKind, title, snippet) {
       keys.push(JSON.stringify(['url', chat.webUrl(value) || value.trim()]));
     }
   }
-  return keys.length ? keys : [JSON.stringify(['content', sourceKind, title, snippet, item.content ?? ''])];
+  const identified = keys.length > 0;
+  if (!identified) keys.push(JSON.stringify(['content', sourceKind, title, snippet, item.content ?? '']));
+  return { keys, identified };
+}
+
+// A name joins a reference without ID/URL to an identified source only when it
+// is the sole same-kind candidate. Later cards in this event also create ambiguity.
+function findSoleNamedSource(entry, later, { aliases, counted }) {
+  if (!entry.title) return undefined;
+  const sameName = [...counted].filter(([, source]) =>
+    source.sourceKind === entry.sourceKind && source.titles.has(entry.title));
+  if (sameName.length !== 1) return undefined;
+  const [key, source] = sameName[0];
+  if (source.identified === entry.identified || (!source.reference && !entry.reference)) return undefined;
+  const ambiguous = later.some(other => other.identified
+    && other.sourceKind === entry.sourceKind && other.title === entry.title
+    && !other.keys.some(identity => entry.keys.includes(identity) || aliases.get(identity) === key));
+  return ambiguous ? undefined : key;
 }
 
 function extractSourceRecords(entries, seenSources, options) {
-  const aliases = sourceAliasesBySet.get(seenSources) || new Map();
-  sourceAliasesBySet.set(seenSources, aliases);
+  const state = sourceStateBySet.get(seenSources) || { aliases: new Map(), counted: new Map() };
+  sourceStateBySet.set(seenSources, state);
+  const { aliases, counted } = state;
+  const candidates = entries.map(({ item, type: sourceKind, namespace }) => {
+    const title = String(item.title || item.name || '').trim();
+    const snippet = String(
+      item.publisher || item.knowledgeBaseInfo?.name || item.content
+        || item.kb_name || item.kbName || '',
+    ).trim();
+    return { sourceKind, title, snippet, reference: namespace !== undefined,
+      ...sourceIdentityKeys(item, sourceKind, title, snippet) };
+  });
   const records = [];
-  for (const { item, type: sourceKind } of entries) {
+  for (const [index, candidate] of candidates.entries()) {
+    const { sourceKind, title: rawTitle, snippet: rawSnippet, keys, identified, reference } = candidate;
     if (sourceKind === 'unknown') {
       observeNormalizationDiagnostic(options.onNormalizationDiagnostic, 'source_kind_unknown');
       continue;
     }
     if (seenSources.size >= MAX_NORMALIZED_SOURCES) continue;
-    const rawTitle = String(item.title || item.name || '').trim();
-    const rawSnippet = String(
-      item.publisher || item.knowledgeBaseInfo?.name || item.content
-        || item.kb_name || item.kbName || '',
-    ).trim();
-    const keys = sourceIdentityKeys(item, sourceKind, rawTitle, rawSnippet);
     // Track both IDs and URLs so either event representation can arrive first.
-    const previous = keys.map(identity => aliases.get(identity)).find(identity => seenSources.has(identity));
+    const previous = keys.map(identity => aliases.get(identity)).find(identity => seenSources.has(identity))
+      ?? findSoleNamedSource(candidate, candidates.slice(index + 1), state);
     const sourceKey = previous ?? keys[0];
     for (const identity of keys) aliases.set(identity, sourceKey);
+    const known = counted.get(sourceKey);
+    if (known) {
+      // Keep the learned identity so a different ID with this name stays separate.
+      known.identified ||= identified;
+      known.reference ||= reference;
+      if (rawTitle && known.sourceKind === sourceKind) known.titles.add(rawTitle);
+    }
     if (seenSources.has(sourceKey)) continue;
     if (Array.from(rawSnippet).length > MAX_SOURCE_SNIPPET_LENGTH) {
       observeNormalizationDiagnostic(
@@ -1059,6 +1089,7 @@ function extractSourceRecords(entries, seenSources, options) {
       );
     }
     seenSources.add(sourceKey);
+    counted.set(sourceKey, { sourceKind, titles: new Set(rawTitle ? [rawTitle] : []), identified, reference });
     records.push({
       source: {
         index: seenSources.size,

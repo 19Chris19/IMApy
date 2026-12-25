@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "baseSourceCommit": "0cf6f8f8f0cb0872f420e68cf8cb21aa1275e173",
-  "localBaseCommit": "e188acf",
+  "localBaseCommit": "c057cdb",
   "stage": "Strict source provenance, shared context-reference envelopes and identity deduplication; synthetic only",
   "realCalls": 0,
   "upstreamScopedWebValidated": false,
@@ -45,8 +45,8 @@
     {
       "file": "packages/ima-core/src/ima-upstream-protocol.js",
       "originalSha256": "accd2179ae58ab058337796803b32ecbc911ec6290c80945f63017df1780dded",
-      "currentSha256": "5a95fb24f1887ab7140e47340d52da0d00acbeabaf96aa6cfbb005cf4418db38",
-      "reason": "Share context-envelope selection across citation, knowledge and source projections; deduplicate independently of citation keys; require exact source-type values and keep unproved references out of source counts. Preserve bounded opaque cards and explicit reference associations."
+      "currentSha256": "06bce75350c596f4ad4459492b666bcde143c035bafbc2450cc6f9739a304e55",
+      "reason": "Share context-envelope selection across citation, knowledge and source projections; deduplicate independently of citation keys; join a same-kind reference without ID/URL to an identified source only when its exact name has one candidate; require exact source-type values and keep unproved references out of source counts. Preserve bounded opaque cards and explicit reference associations."
     },
     {
       "file": "packages/ima-core/src/ima-knowledge-agent-contract.js",

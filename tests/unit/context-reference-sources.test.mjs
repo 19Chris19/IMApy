@@ -72,6 +72,63 @@ test('matching IDs or URLs deduplicate across event families in both orders', ()
   }
 });
 
+const countAcross = events => {
+  const seen = new Set();
+  const results = events.map(event => normalize(event, seen));
+  const total = results.reduce((sum, result) => sum + (result.sources?.length ?? 0), 0);
+  assert.equal(seen.size, total);
+  return { total, results };
+};
+const named = extra => ({ sourceType: 1, title: 'Synthetic same name', ...extra });
+
+test('a sole same-kind name joins an identified source to a reference without ID or URL', () => {
+  for (const identified of [{ media_id: 'synthetic-id' }, { url: 'https://example.test/named' },
+    { id: 'synthetic-id', url: 'https://example.test/named' }]) {
+    for (const sourceType of [0, '1']) {
+      const card = search(named({ sourceType, ...identified }));
+      const bare = context({ 42: [named({ sourceType, content: 'Synthetic excerpt' })] });
+      for (const events of [[card, bare], [bare, card], [card, bare, bare, card]]) {
+        const { total, results } = countAcross(events);
+        assert.equal(total, 1);
+        assert.ok(results[events.indexOf(bare)].citationMap['context:42']);
+      }
+    }
+  }
+  const items = [named({ media_id: 'synthetic-id' }), named()];
+  for (const order of [items, items.toReversed()]) {
+    assert.equal(countAcross([context({ 42: [order[0]], 43: [order[1]] })]).total, 1);
+  }
+});
+
+test('ambiguous, conflicting or differently typed names remain separate sources', () => {
+  const first = named({ media_id: 'synthetic-first' });
+  const second = named({ media_id: 'synthetic-second' });
+  const bare = context({ 42: [named()] });
+  // Two owners are possible, so the bare reference is not assigned to either.
+  assert.equal(countAcross([search(first, second), bare]).total, 3);
+  assert.equal(countAcross([bare, search(first, second)]).total, 3);
+  for (const items of [[first, second, named()], [first, named(), second], [named(), first, second]]) {
+    assert.equal(countAcross([context({ 42: items })]).total, 3);
+  }
+  // Once joined, the reference inherits the first ID and cannot absorb another.
+  assert.equal(countAcross([bare, search(first), search(second)]).total, 2);
+  assert.equal(countAcross([search(first), bare, search(second)]).total, 2);
+  // An ID and a URL cannot be compared; the name alone does not connect them.
+  const link = named({ url: 'https://example.test/named' });
+  for (const other of [named({ sourceType: 0 }), named({ title: 'Synthetic other name' }), second, link]) {
+    const events = [search(first), context({ 42: [other] })];
+    for (const order of [events, events.toReversed()]) assert.equal(countAcross(order).total, 2);
+  }
+  // Ordinary cards without a reference keep their existing rule.
+  assert.equal(countAcross([search(first, named())]).total, 2);
+  // Missing names never match through the display placeholder.
+  for (const title of [undefined, '', ' ']) {
+    assert.equal(countAcross([search(named({ title, media_id: 'synthetic-first' })), context({ 42: [named({ title })] })]).total, 2);
+  }
+  // An unproved type is neither counted nor a naming candidate.
+  assert.equal(countAcross([search(first), context({ 42: [named({ sourceType: false })] }), bare]).total, 1);
+});
+
 for (const [kind, types] of [['web', [0, '0']], ['knowledge', [1, '1', 2, '2']]]) {
   test('numeric and canonical string types are identical for ' + kind, () => {
     for (const sourceType of types) {
