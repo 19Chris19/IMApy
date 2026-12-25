@@ -37,15 +37,15 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "8204701e63b5433fd33591c1e0421372d301949a894bebb58dbec5e96934b6fb",
+   "sha256": "0c13b8d639d665f6d3f4ca6449ac8711cd520707dd6bb11689100d8cd7a8a82c",
    "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录"
   },
   {
    "path": "Dockerfile",
    "sourceSha256": "e045f6f22252945cb0ec9ed35250dc1479776b96211500c556167e684e07e8cd",
    "changed": true,
-   "sha256": "f5748976225d9f0e7723401002a60df833a3a55cfcbbaa9cf4f3e311eb060268",
-   "reason": "从仓库根目录构建，带上 ima-core"
+   "sha256": "7fe0fbc0225f3899a6318701e3a9860a037a39eccbe9a5dfe3e2b2f46ffde84d",
+   "reason": "从仓库根目录构建，带上 ima-core；补运维命令"
   },
   {
    "path": "LICENSE",
@@ -55,8 +55,8 @@
    "path": "README.md",
    "sourceSha256": "f2523990a821d8054639d5d80682a956b554e2debdba907c41f89ae3f45137dd",
    "changed": true,
-   "sha256": "72b94b71944ba0f882ac945166fd428c2c15d856784da543f0e317c1f1261fca",
-   "reason": "加搬入说明，修正指向旧仓库历史记录的链接，去掉配套网站品牌名；更新打包说明"
+   "sha256": "939c144a4c7495af6ab5566bd6ef0c2ab975ae392ba9428ae25b61aff7cf64b6",
+   "reason": "加搬入说明，修正指向旧仓库历史记录的链接，去掉配套网站品牌名；更新打包说明；补运维命令"
   },
   {
    "path": "assets/readme/ASSETS.md",
@@ -118,8 +118,8 @@
    "path": "compose.yaml",
    "sourceSha256": "93d41141d8ab672b7017ff1342cdf5351069d78cdb841f6cb0ea811fd9858cca",
    "changed": true,
-   "sha256": "ee20e541b6388654ddac83f7c80c48d08d862d08e0ea9172019bd5f568bca025",
-   "reason": "从仓库根目录构建"
+   "sha256": "40586801fb343c13a9040779c03411edc32ba2f43e8ab55a6ff6c8dccb0c332b",
+   "reason": "从仓库根目录构建；停止时留够等待时间"
   },
   {
    "path": "docs/ACCEPTANCE_TESTING.md",
@@ -197,8 +197,8 @@
    "path": "docs/DEPLOYMENT.md",
    "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
    "changed": true,
-   "sha256": "def4764c615eee9d6309e5245e2e7780ebe8c5e20663e25b94e4f2df80b2e51f",
-   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名"
+   "sha256": "661c5c43e5a0886a6ad07a38e14a9e8ea593886efb712d07484651075c7fecee",
+   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令"
   },
   {
    "path": "docs/DOCKER_BROWSER_ENROLLMENT.md",
@@ -355,22 +355,22 @@
    "path": "package-lock.json",
    "sourceSha256": "150176abc15e34dd831b3e15e5aff30386782b2c7c9644726e89e981e5c139cf",
    "changed": true,
-   "sha256": "bb5e466bbc1095f5ae86b0a352debb6f04ffa010c1bb42167feefc86bbf96958",
-   "reason": "随 pdf-parse 移除其专用依赖，其余版本不变"
+   "sha256": "dce8964e2e1573435128a886509a7faef1c7fb6bba3f013b2118ebd442818eb8",
+   "reason": "随 pdf-parse 移除其专用依赖，其余版本不变；补运维命令"
   },
   {
    "path": "package.json",
    "sourceSha256": "106841d1031acd73095b92b9abcb222dca634637ecc0fbbcca84f6acf563f2ca",
    "changed": true,
-   "sha256": "7e561d4a0f45925cbc9380b0f328ee7a9f5beb9f2f457ad3f917ffeb7a7d087a",
-   "reason": "去掉旧检索的依赖和命令，禁止误发布到 npm，更新仓库地址；去掉内核副本，增加单独打包命令"
+   "sha256": "d17da80711c536104c5187462be2f1b12fec087ef58a30c710c20aa8aa9a5210",
+   "reason": "去掉旧检索的依赖和命令，禁止误发布到 npm，更新仓库地址；去掉内核副本，增加单独打包命令；补运维命令"
   },
   {
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "e210d73e2c6be717ba4e222bab357082e514330c6b293b8fe908b48e464d240c",
-   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记"
+   "sha256": "197a81eceb3572bacb0397466a972d1643a2f87059cbb582441f1060b0a7cde1",
+   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令"
   },
   {
    "path": "public/admin-legacy.css",
@@ -771,8 +771,8 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "cfcce3acee3fa097fec898d1a3b1b4cda33acd89334cb6495b7db5c967b813dd",
-   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变"
+   "sha256": "dae4b1dee9e3be1efc2dda0f8abb27d877eb4805a457bd9a26053e49b6cac70b",
+   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令"
   },
   {
    "path": "src/application-identity.js",
@@ -835,7 +835,10 @@
   },
   {
    "path": "src/durable-qa-routes.js",
-   "sourceSha256": "0ac6ac69079c7ea423ee7d8896936e69ebd86fb7be35c615ed8b2388d974eb5c"
+   "sourceSha256": "0ac6ac69079c7ea423ee7d8896936e69ebd86fb7be35c615ed8b2388d974eb5c",
+   "changed": true,
+   "sha256": "6aac1a387b8a36afdeb7a41711854cfa54f50222f586573a6c75f7fc8b2e326a",
+   "reason": "补运维命令"
   },
   {
    "path": "src/durable-qa-store.js",
@@ -849,8 +852,8 @@
    "path": "src/durable-qa-tasks.js",
    "sourceSha256": "d4d781e7c40d210504c4b0f6558cfc06c7b25cf132f1767109113f1c131d5f9b",
    "changed": true,
-   "sha256": "9267dbea9bf2b9b73b31c887058e0135dcb6035191523e0b67d301cc0cf04402",
-   "reason": "改用 packages/ima-core"
+   "sha256": "dfaf764e7c17feef79eff13b1aa6d5464a238040583908c721ada06e39a77d07",
+   "reason": "改用 packages/ima-core；补运维命令"
   },
   {
    "path": "src/elastic-account-scheduler.js",
@@ -919,7 +922,10 @@
   },
   {
    "path": "src/operations-metrics.js",
-   "sourceSha256": "bb04d396a7ee58bfc190a3a2e45a52f1c616dbdd611f7af87a4bf6722430ab48"
+   "sourceSha256": "bb04d396a7ee58bfc190a3a2e45a52f1c616dbdd611f7af87a4bf6722430ab48",
+   "changed": true,
+   "sha256": "29933b4576e09b1fbcace0aa8dce71d09a1661ff4dd7dc86f8cb9a4a5526f145",
+   "reason": "补运维命令"
   },
   {
    "path": "src/operations-overview.js",
@@ -970,7 +976,10 @@
   },
   {
    "path": "src/release-metadata.js",
-   "sourceSha256": "572bc8747822053f405821dc69f94146a5c65f045cf623c35bc967a45504360c"
+   "sourceSha256": "572bc8747822053f405821dc69f94146a5c65f045cf623c35bc967a45504360c",
+   "changed": true,
+   "sha256": "a9352e365804064e818c086494eb7264062b022cfcf7ecf06cf985e143a86a51",
+   "reason": "单独包里也能给出提交号"
   },
   {
    "path": "src/runtime-env.js",
@@ -1172,8 +1181,8 @@
    "path": "test/air-startup-acceptance.test.js",
    "sourceSha256": "fddf5e17779c43bf954a328c6e1b7a809531ca95b0ba1bc8f28e139f75c91e34",
    "changed": true,
-   "sha256": "d1ac9d4f1360e4791bc94a7824405895b19338d969ad5bf05664675cdfd0da68",
-   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局"
+   "sha256": "9128fb6aff8b1e483d8c51c49cd7a67e745fd21bf24d67569e859c9ba45e681a",
+   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口"
   },
   {
    "path": "test/answer-markdown.test.js",
@@ -1628,6 +1637,74 @@
   {
    "path": "test-support/core-replacement-baseline.json.gz",
    "reason": "原服务对同一输入的输出记录"
+  },
+  {
+   "path": "bin/imapy-service.js",
+   "reason": "运维命令入口"
+  },
+  {
+   "path": "module.json",
+   "reason": "机器可读的模块说明"
+  },
+  {
+   "path": "docs/MANAGEMENT.md",
+   "reason": "运维命令说明"
+  },
+  {
+   "path": "src/ops/lifecycle.js",
+   "reason": "停止接单与等待任务"
+  },
+  {
+   "path": "src/ops/readiness.js",
+   "reason": "能不能答"
+  },
+  {
+   "path": "src/ops/control-channel.js",
+   "reason": "本机控制口"
+  },
+  {
+   "path": "src/ops/state-files.js",
+   "reason": "数据清单与只读核对"
+  },
+  {
+   "path": "src/ops/service-config.js",
+   "reason": "配置读写"
+  },
+  {
+   "path": "src/ops/backup.js",
+   "reason": "备份与恢复"
+  },
+  {
+   "path": "src/ops/fence.js",
+   "reason": "数据占用锁"
+  },
+  {
+   "path": "test-support/synthetic-ima.cjs",
+   "reason": "进程测试用的合成 IMA"
+  },
+  {
+   "path": "test-support/service-process.mjs",
+   "reason": "启动合成服务进程"
+  },
+  {
+   "path": "test-support/disk-fault.cjs",
+   "reason": "磁盘写满与中途被杀"
+  },
+  {
+   "path": "test/service-commands.test.mjs",
+   "reason": "运维命令测试"
+  },
+  {
+   "path": "test/service-process.test.mjs",
+   "reason": "启停与断电测试"
+  },
+  {
+   "path": "test/service-disk-full.test.mjs",
+   "reason": "磁盘写满测试"
+  },
+  {
+   "path": "test/service-readiness.test.mjs",
+   "reason": "能不能答的单元测试"
   }
  ],
  "leftBehind": [

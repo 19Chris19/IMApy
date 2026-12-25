@@ -5,6 +5,8 @@
 !packages/ima-service/package.json
 !packages/ima-service/package-lock.json
 !packages/ima-service/provider-a-server.js
+!packages/ima-service/module.json
+!packages/ima-service/bin
 !packages/ima-service/public
 !packages/ima-service/src
 !packages/ima-service/scripts

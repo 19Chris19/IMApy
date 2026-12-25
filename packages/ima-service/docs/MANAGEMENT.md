@@ -1,0 +1,106 @@
+# 运维命令与管家接入
+
+`imapy-service` 是安装和运行服务版的统一入口。管理多个模块的程序只读 [module.json](../module.json) 就能管理它，不需要特例。
+
+只用合成数据测过：没有用真实账号跑过，没有和任何主程序联调过，也没有在 Docker、Linux 和 Windows 上跑过这些命令。
+
+每条命令只在标准输出打印一行 JSON。成功退出码 0；失败退出码 1，`error` 是固定代码。输出和日志不含凭证、问题和答案。
+
+## 七件事
+
+命令都写成 `node bin/imapy-service.js <命令>`。`--config` 给配置文件；不给时读环境变量，容器里就是这样。
+
+| 动作 | 命令 | 说明 |
+| --- | --- | --- |
+| 安装 | `init --state-dir <绝对路径> [--knowledge-base-id <ID>] [--port <端口>]` | 只接受空目录。写出 `service.env`，登记为新安装 |
+| 启动 | `start --config <文件>` | 前台运行，能接请求后才打印 `started` |
+| 停止 | `stop --config <文件> [--timeout <秒>]` | 停止接单，等任务做完，再退出。默认最多等 900 秒 |
+| 看状态 | `status --config <文件>` | `running`、`draining` 或 `stopped`，带剩余任务数和账号情况 |
+| 备份 | `backup --config <文件> --out <新目录>` | 要求服务已停 |
+| 升级 | `upgrade --check --from <旧版本> --config <文件>` | 只检查。随后停止、备份、换程序目录、启动 |
+| 退回 | `rollback --check --to <旧版本> --config <文件>` | 只检查。随后停止、备份、换回旧程序目录、启动，**继续用当前数据** |
+
+另有 `adopt`（接管旧安装）、`drain`（只停止接单）、`restore`（恢复到空目录）和 `version`。
+
+换程序目录由管家做，`imapy-service` 不下载、不替换自己。
+
+## 停止
+
+1. 新问题一律返回 503 `service_draining`，不占用请求键，之后可以用原键重试。已受理任务仍可查询、续看和取消。
+2. 等已受理的任务做完，包括排队的，也等正在进行的登录续期存好。
+3. 超时返回 `drain_timeout` 和剩余数量。服务**继续运行并保持停止接单**，不强停，不丢任务。可以再执行 `stop`，或用 `drain --resume` 恢复接单。
+
+`SIGTERM` 和 `SIGINT` 走另一条短路：只等已经发给 IMA 的问题答完；还没发的留在磁盘上，下次启动继续。重复发信号不会打断回答。托管程序的强制结束时间要留够，`compose.yaml` 设为 11 分钟。
+
+| 意外 | 结果 |
+| --- | --- |
+| 进程被杀或断电 | 已发出的问题标为“结果未知”，不重问；没发的下次启动继续。留下的数据锁最多两分钟过期，`start` 会自己等 |
+| 磁盘写满 | `/readyz` 变为 `storage_unavailable`，拒收新问题。`stop` 如实报 `storage_unavailable`；腾出空间后发 `SIGTERM`，再启动。没存好时退出码非 0 |
+
+## 接管旧安装
+
+```sh
+node bin/imapy-service.js adopt --config /原安装/.env --check
+```
+
+默认只读。它核对账号库、密钥能否配对、会话、任务日志和回执，给出数量，并在 `changes` 里列出每个相对路径或没写的路径应改成什么。
+
+- 相对路径按配置文件所在目录计算。旧程序当时在别的目录启动，就加 `--working-dir`；程序放在别处，再加 `--program-dir`。
+- `account_store_missing` 多半是算错了目录，**不要当成新安装**。
+- 确认无误后加 `--write`。只改这些路径，先把原文件一字不动地留成 `<配置>.before-adopt-<时间>`。
+- `notIncluded` 是数据目录里不认识的文件，备份不会带上。
+
+## 能不能答
+
+`GET /healthz` 只说明进程活着。`GET /readyz` 说明现在能不能答：能答是 200，不能是 503。
+
+| 字段 | 含义 |
+| --- | --- |
+| `ready`、`reasons` | 不能答的原因：`draining`、`storage_unavailable`、`no_ready_account` |
+| `accounts.usable` | 现在可用的账号数 |
+| `accounts.expired` | 需要重新登录的账号数。**有账号还没核对过时是 `"unknown"`**，不是 0 |
+| `accounts.confirmedExpired`、`unchecked` | 已确认过期的数量、还没核对的数量 |
+| `accounts.nearestExpiryAt`、`unknownExpiry` | 最近一次登录到期时间、到期时间未知的账号数。IMA 没给就是 `"unknown"` |
+
+`/readyz` 不需要凭证，只有数量，不含账号名。不要经公网反代开放。
+
+## 备份与恢复
+
+备份包含账号库、**账号密钥**、会话、任务、回执和配置，拿到它就能使用这些账号。目录权限 `0700`，文件 `0600`；要离开本机，请先加密。
+
+- 写完、逐个读回核对摘要后，目录才得到正式名字。中途被杀会留下 `<目录>.partial-…`，里面同样有密钥，确认后删除。
+- 恢复先核对全部摘要，再写入空目录，最后才放账号库。中途被杀留下的目录启动不了：删掉它，重新恢复。
+- `restore` 不会启动服务。**原服务还在用这些账号时，不要启动恢复出来的那一份**，两边同时续期会让登录失效。
+- 退回版本不要用备份。备份之后凭证可能已续期，旧凭证会失效，新会话也会丢。备份只用于当前数据已损坏时。
+
+不在备份里：`web-agent-accounts/` 旧明文导出、网页预览缓存、配套网站自己的数据。
+
+## 给管家的约定
+
+[module.json](../module.json) 写明名字、版本、启动方式、健康检查、数据位置、数据格式版本和兼容的程序版本。
+
+- `actions` 正好是上面七件事；`{config}` 这类占位符在 `placeholders` 里说明。
+- `upgrade` 和 `rollback` 的 `steps` 按顺序执行，任一步失败就停下。带 `host` 的步骤由管家完成。
+- `host.verifiedHostVersions` 现在是空的：还没有和任何主程序联调过。
+- 本机控制口只监听 `127.0.0.1`，令牌在账号库旁边的 `.control.json`，权限 `0600`，随进程结束删除。管家应使用命令，不要直接调用它。
+
+## 错误代码
+
+| 代码 | 含义 |
+| --- | --- |
+| `arguments_invalid`、`command_unknown` | 参数或命令不对 |
+| `config_missing`、`config_invalid` | 配置文件不存在、内容不对 |
+| `config_edit_unsafe`、`config_not_representable`、`config_backup_failed` | 无法只改路径、有值写不进配置文件、原配置没留好；配置没有改动 |
+| `existing_installation_protected`、`target_not_empty`、`output_exists` | 目标已有内容，没有改动 |
+| `account_store_missing`、`account_store_invalid`、`account_store_retired` | 账号库不在、损坏、已迁往别处 |
+| `account_key_missing`、`account_key_mismatch` | 密钥不在、与账号库不配对 |
+| `conversation_store_invalid`、`request_receipts_invalid`、`state_file_unsafe` | 会话或回执损坏、数据文件是链接 |
+| `task_journal_unpaired`、`task_journal_corrupt`、`task_store_unavailable` | 任务日志不成对、损坏、无法使用 |
+| `state_format_unsupported`、`version_unverified` | 数据格式不认识、版本没有核对过 |
+| `account_store_in_use`、`service_running`、`port_in_use` | 数据被占用、服务在运行、端口被占用 |
+| `service_not_running`、`service_unreachable`、`service_stopping` | 没在运行、占着数据但没有回应、已在停止 |
+| `drain_timeout`、`storage_unavailable` | 还有任务没做完、无法落盘 |
+| `output_parent_missing`、`output_inside_state` | 备份目标的上级目录不存在、目标在任务目录里 |
+| `disk_full`、`permission_denied`、`backup_write_failed`、`restore_write_failed` | 写入失败，没有留下半份结果 |
+| `backup_corrupt`、`state_changed` | 备份摘要不一致、备份期间数据有变化 |
+| `command_failed` | 其他错误，不显示原文以免泄露内容 |

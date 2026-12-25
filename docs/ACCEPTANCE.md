@@ -63,6 +63,10 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 引用 | 最近几次来源计数修复，含旧协议漏计；服务版换用 `ima-core` 前后逐字段对照 | `tests/unit/context-reference-sources.test.mjs`、`packages/ima-service/test/core-replacement.test.js` |
 | 断线恢复 | 问题已发出后进程崩溃，不重复提问 | [持久任务测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/durable-qa-tasks.test.js) |
 | 账号过期提醒 | 后台标出“需要重新登录”，容量接口给出过期数 | [接口测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/app.test.js)（`expiredAccounts`） |
+| 停止 | 服务版：停止接单、等任务做完、超时报剩余数量；进程被杀和磁盘写满后不重复提问 | `packages/ima-service/test/service-process.test.mjs`、`service-disk-full.test.mjs` |
+| 接管旧安装 | 服务版：只读核对，算出绝对路径，明确要求才改配置并留原件 | `packages/ima-service/test/service-commands.test.mjs` |
+| 备份与恢复 | 服务版：逐个核对摘要；写满、中途被杀后原数据不变 | 同上 |
+| 能不能答 | 服务版 `/readyz`：没核对过的账号写“未知”，不当成 0 | `packages/ima-service/test/service-readiness.test.mjs` |
 | 退回 | 服务版早期版本，合成账号库演练 | [v0.3.0 准备记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/releases/v0.3.0-preparation.md) |
 
 ### 没测过
@@ -71,6 +75,8 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | --- | --- | --- |
 | 续期 | 跨天自动续期 | [refresh.json](../reports/public/refresh.json) 写明未验证；服务版没有找到专门记录 |
 | 账号过期提醒 | 主动通知到人；目前没有这个功能 | [后台说明](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/ADMIN_OPERATIONS.md)写明不具备 |
+| 管家接入 | 按 `module.json` 由主程序装、启、停、升级；没有和任何主程序联调过 | 没有 |
+| 运维命令 | 真实账号、Docker、Linux、Windows 上运行 | 没有 |
 | 升级 | 从原项目换到合并版 | 没有 |
 | 退回 | 从合并版退回原项目 | 没有 |
 

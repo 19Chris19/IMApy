@@ -57,7 +57,7 @@ function dockerCopyLayout(t) {
     .split('\0').filter(file => file && fs.existsSync(path.join(context, file)));
   const instructions = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8').split('\n').filter(line => /^COPY\s/u.test(line));
   const publicInputs = new Set(['packages/ima-core', ...['package.json', 'package-lock.json', 'public', 'src', 'scripts',
-    'provider-a-server.js', 'eval/questions.jsonl'].map(file => `packages/ima-service/${file}`)]);
+    'provider-a-server.js', 'module.json', 'bin', 'eval/questions.jsonl'].map(file => `packages/ima-service/${file}`)]);
   const allowed = fs.readFileSync(path.join(root, 'Dockerfile.dockerignore'), 'utf8').split('\n');
   assert.equal(allowed.find(line => line && !line.startsWith('#')), '**', 'The build context starts empty');
   for (const input of publicInputs) assert.ok(allowed.includes(`!${input}`), `Not in the build context: ${input}`);

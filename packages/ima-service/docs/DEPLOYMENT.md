@@ -70,6 +70,8 @@ IMA_QA_EXERCISE_REPORT_STORE_PATH=/app/runtime/ima-qa-account-pool-exercises.jso
 容器内用 `docker compose run --rm ima-qa-web node scripts/init-state.mjs`。首次启动建好账号库后，登记自动失效。
 **已有安装不要登记**，应先找回账号库或改正路径。
 
+已有安装先用只读命令核对路径并看要改什么：`node bin/imapy-service.js adopt --config <配置文件> --check`，见[运维命令](MANAGEMENT.md#接管旧安装)。
+
 ### Docker 部署（服务器端）
 
 ```bash
@@ -272,6 +274,8 @@ location / {
 反向代理或 CDN 后面必须设置 `TRUST_PROXY=true`。Docker 默认把服务绑定在 `127.0.0.1`，避免 3117 端口裸露公网；Nginx 负责 HTTPS、域名和公网入口。`/embed.html` 的 CSP 会只允许 `ALLOWED_ORIGINS` 中的精确域名嵌入，外站 iframe 与前端直调 API 都必须填写它；为空时仅允许同源。公开 API 给业务后端使用时，再设置 `IMA_QA_API_TOKEN`；不要把这个 token 写到公开网页 JavaScript 中。
 
 ## 备份与恢复
+
+推荐停止服务后用 `node bin/imapy-service.js backup`，它按实际配置收集文件并逐个核对摘要，见[运维命令](MANAGEMENT.md#备份与恢复)。以下是手工做法。
 
 备份 `runtime/` 整个目录，至少包含：
 

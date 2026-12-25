@@ -17,6 +17,8 @@ const { DurableQATasks } = require('./durable-qa-tasks');
 const { registerDurableQARoutes } = require('./durable-qa-routes');
 const { registerSourcePreviewRoutes } = require('./source-preview-routes');
 const { releaseMetadata } = require('./release-metadata');
+const { ServiceLifecycle } = require('./ops/lifecycle');
+const { readiness } = require('./ops/readiness');
 const { fault: taskFault } = require('./durable-qa-store');
 const { safeTaskFailureReason } = require('./durable-qa-failure');
 const { createApplicationIdentity, applicationOwnerKey } = require('./application-identity');
@@ -60,8 +62,10 @@ function createApp({
   imapyTestOptions = undefined,
   healthCapabilities = {},
   airPolicyCapacity = null,
+  lifecycle = new ServiceLifecycle(),
 }) {
   const app = express();
+  app.locals.lifecycle = lifecycle;
   const operationsMetrics = new OperationsMetrics();
   app.locals.operationsMetrics = operationsMetrics;
   const observeAskRequest = (entrypoint, taskSubmission = false) => (req, res, next) => {
@@ -192,6 +196,14 @@ function createApp({
     }
   }
   app.locals.durableQATasks = durableTasks;
+  lifecycle.tasks = durableTasks;
+  lifecycle.tasksConfigured = durableTasksConfigured;
+  lifecycle.maintenance = () => Number(qualificationMaintenanceActive())
+    + Number(Boolean(app.locals.accountPoolExerciseManager?.isMaintenanceActive?.()))
+    + Number(Boolean(app.locals.enrollmentManager?.getActive?.()))
+    // A renewed login that is not saved yet would be lost with the process.
+    + (imaWebAgentClient?.accounts || []).filter(account => account.maintenanceOperation || account.client?.refreshPromise
+      || account.client?.pendingCredentialPersistence).length;
   app.get('/api/capabilities', ordinaryAuth, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ schemaVersion: 1, ...(_req.applicationKey?.startsWith('application:') ? { applicationId: _req.applicationKey.slice(12) } : {}), features: {
@@ -200,7 +212,7 @@ function createApp({
     } });
   });
   registerDurableQARoutes(app, { tasks: durableTasks, config, conversations, webReadiness,
-    ordinaryAuth, internalAuth, getConversationOwnerKey, validateAskRequest, botCompatibility, assertBotPolicy, assertBotMode, observeAskRequest,
+    lifecycle, ordinaryAuth, internalAuth, getConversationOwnerKey, validateAskRequest, botCompatibility, assertBotPolicy, assertBotMode, observeAskRequest,
     checkMaintenance() {
       if (qualificationMaintenanceActive()) throw taskFault('maintenance_exercise', 503);
     },
@@ -276,6 +288,19 @@ function createApp({
     if (config.sourcePreview?.enabled) health.sourcePreview = { enabled: true, workerActive: Boolean(app.locals.sourcePreview?.worker),
       ...app.locals.sourcePreview?.metrics };
     res.json(health);
+  });
+
+  app.get('/readyz', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const state = readiness({ lifecycle, webReadiness, accountDirectory, pool: imaWebAgentClient });
+    res.status(state.ready ? 200 : 503).json(state);
+  });
+
+  // Maintenance that would send a question or start a login. Cancelling and finishing stay possible.
+  app.use('/api/admin', (req, res, next) => {
+    if (!lifecycle.draining || !['POST', 'PUT'].includes(req.method)
+        || /\/(?:cancel|continue|identity|focus-window|reconcile)$/u.test(req.path)) return next();
+    res.status(503).json({ success: false, code: 'service_draining', error: '服务正在停止接单，请稍后再试' });
   });
 
   app.get('/internal/provider-a/capacity', internalAuth, (_req, res) => {
@@ -516,12 +541,31 @@ function createApp({
     }
   };
 
-  app.post('/api/ask', ordinaryAuth, observeAskRequest('/api/ask'), askHandler);
+  // Refuse before a request key is claimed, so the same key can be used again after the restart.
+  const admitWhileServing = (req, res, next) => {
+    if (lifecycle.draining) {
+      operationsMetrics.failAsk(req.askTrace, 'service_draining');
+      return rejectAskRequest({ req, res, requestId: req.askRequestId, statusCode: 503,
+        message: '服务正在停止接单，请稍后再试', failureReason: 'service_draining' });
+    }
+    const finished = lifecycle.track();
+    req.askFinished = finished;
+    res.once('close', () => { if (!req.askStarted) finished(); });
+    next();
+  };
+  const trackedAskHandler = async (req, res) => {
+    req.askStarted = true;
+    const finished = lifecycle.track();
+    req.askFinished();
+    try { return await askHandler(req, res); } finally { finished(); }
+  };
+  app.post('/api/ask', ordinaryAuth, observeAskRequest('/api/ask'), admitWhileServing, trackedAskHandler);
   app.post(
     '/internal/provider-a/deep-ask',
     internalAuth,
     markInternalProviderADeepAsk,
     observeAskRequest('/internal/provider-a/deep-ask'),
+    admitWhileServing,
     (req, res, next) => {
       // Reject before claiming a key; askHandler rechecks after async ledger I/O.
       if (!qualificationMaintenanceActive()) return next();
@@ -531,7 +575,7 @@ function createApp({
     },
     ...(botCompatibility ? [(req, res, next) => isExtendedBotRequest(req.body) ? requireProviderAIdempotencyKey(req, res, next) : next()] : []),
     createInternalIdempotencyMiddleware({ ledger: internalIdempotency, conversations, config, webReadiness, botCompatibility }),
-    askHandler,
+    trackedAskHandler,
   );
 
   app.use((error, req, res, next) => {

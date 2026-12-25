@@ -12,8 +12,12 @@
   },
   "homepage": "https://github.com/19Chris19/IMApy#readme",
   "main": "provider-a-server.js",
+  "bin": {
+    "imapy-service": "bin/imapy-service.js"
+  },
   "files": [
     "assets",
+    "bin",
     "docs",
     "eval",
     "examples",
@@ -32,6 +36,7 @@
     "onboard.sh",
     "onboard.ps1",
     "LICENSE",
+    "module.json",
     "provider-a-server.js",
     "README.md",
     "source-provenance.json"

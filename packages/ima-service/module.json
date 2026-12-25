@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "name": "imapy-service",
+  "title": "IMApy 服务版",
+  "version": "0.8.2",
+  "license": "MIT",
+  "runtime": { "node": ">=22", "platforms": ["darwin", "linux"], "process": "foreground", "instancesPerDataSet": 1 },
+  "placeholders": {
+    "stateDir": "数据目录，绝对路径，放在程序目录之外",
+    "config": "配置文件，绝对路径；安装后是 {stateDir}/service.env",
+    "backupDir": "还不存在的新目录，绝对路径",
+    "otherVersion": "升级前或退回后的程序版本号"
+  },
+  "output": { "format": "json-line", "stream": "stdout", "successExitCode": 0, "failureField": "error" },
+  "entry": ["node", "bin/imapy-service.js"],
+  "actions": {
+    "install": { "args": ["init", "--state-dir", "{stateDir}"], "programSetup": ["npm", "ci", "--omit=dev"] },
+    "start": { "args": ["start", "--config", "{config}"], "longRunning": true, "readyWhen": { "state": "started" } },
+    "stop": { "args": ["stop", "--config", "{config}"], "retryable": true, "errors": ["drain_timeout", "storage_unavailable", "service_unreachable"] },
+    "status": { "args": ["status", "--config", "{config}"] },
+    "backup": { "args": ["backup", "--config", "{config}", "--out", "{backupDir}"], "requires": "stopped" },
+    "upgrade": {
+      "check": ["upgrade", "--check", "--from", "{otherVersion}", "--config", "{config}"],
+      "steps": ["check", "stop", "backup", { "host": "replace-program-directory" }, "start", { "host": "wait-ready" }]
+    },
+    "rollback": {
+      "check": ["rollback", "--check", "--to", "{otherVersion}", "--config", "{config}"],
+      "steps": ["check", "stop", "backup", { "host": "restore-previous-program-directory" }, "start", { "host": "wait-ready" }],
+      "data": "current"
+    }
+  },
+  "maintenance": {
+    "adopt": ["adopt", "--config", "{config}", "--check"],
+    "drain": ["drain", "--config", "{config}"],
+    "resume": ["drain", "--config", "{config}", "--resume"],
+    "restore": ["restore", "--from", "{backupDir}", "--state-dir", "{stateDir}"],
+    "version": ["version"]
+  },
+  "health": {
+    "portSetting": "PORT",
+    "live": { "method": "GET", "path": "/healthz", "status": 200, "meaning": "进程活着，不代表能回答" },
+    "ready": { "method": "GET", "path": "/readyz", "status": 200, "notReadyStatus": 503, "reasons": ["draining", "storage_unavailable", "no_ready_account"], "unknownValue": "unknown" }
+  },
+  "data": {
+    "formatVersion": 1,
+    "taskRecordFormat": "jsonl_v2",
+    "compatibleVersions": [
+      { "version": "0.8.2", "weReadTheirs": true, "readsOurs": true, "evidence": "format-unchanged" }
+    ],
+    "locations": [
+      { "role": "accountStore", "setting": "IMA_WEB_AGENT_ACCOUNT_STORE_PATH", "required": true, "secret": true },
+      { "role": "accountKey", "setting": "IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH", "required": true, "secret": true },
+      { "role": "conversations", "setting": "IMA_QA_CONVERSATION_STORE_PATH", "required": true, "secret": true },
+      { "role": "tasks", "besides": "conversations", "suffix": ".tasks", "directory": true, "secret": true },
+      { "role": "requestReceipts", "besides": "conversations", "suffix": ".internal-idempotency.json" },
+      { "role": "modelPolicy", "setting": "IMA_IMAPY_MODEL_POLICY_PATH", "besides": "conversations", "suffix": ".model-policy.json" },
+      { "role": "deviceContext", "setting": "IMA_IMAPY_DEVICE_CONTEXT_PATH", "secret": true },
+      { "role": "exerciseReports", "setting": "IMA_QA_EXERCISE_REPORT_STORE_PATH", "required": true }
+    ],
+    "backupWith": "backup"
+  },
+  "host": {
+    "contract": "imapy-module/1",
+    "compatibleContracts": ["imapy-module/1"],
+    "verifiedHostVersions": [],
+    "note": "还没有和任何主程序做过联调；主程序支持本约定即可配合，联调后再登记版本号"
+  }
+}

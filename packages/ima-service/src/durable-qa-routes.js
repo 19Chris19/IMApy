@@ -8,7 +8,7 @@ const { selection, VERSION } = require('./imapy-kernel');
 
 function registerDurableQARoutes(app, { tasks, config, conversations, webReadiness,
   ordinaryAuth, internalAuth, requireApiToken, requireInternalServiceToken, getConversationOwnerKey, validateAskRequest, admit,
-  botCompatibility, assertBotPolicy, assertBotMode, observeAskRequest, checkMaintenance = () => {} }) {
+  botCompatibility, assertBotPolicy, assertBotMode, observeAskRequest, checkMaintenance = () => {}, lifecycle = null }) {
   for (const [base, scope, auth] of [
     ['/api/tasks', 'ordinary', ordinaryAuth || requireApiToken(config.security?.apiToken)],
     ['/internal/provider-a/tasks', 'internal', internalAuth || requireInternalServiceToken(config.security?.internalServiceToken)],
@@ -65,6 +65,8 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
       } else if (req.body.webSearch !== undefined) throw fault('model_selection_invalid', 400);
       const applicationKey = req.applicationKey || scope;
       const owner = req.taskOwner;
+      // A known key still returns its task while draining; only new work is refused, before any upstream call.
+      if (lifecycle?.draining && !tasks.store.find(owner, scope, key, input, applicationKey)) throw fault('service_draining');
       let effectiveInput = input;
       let defaultUpstream;
       const extended = input.botContract?.retrievalPolicy === 'knowledge_agent' &&

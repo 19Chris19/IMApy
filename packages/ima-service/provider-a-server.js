@@ -15,8 +15,12 @@ const path = require('node:path');
 const { createAirRuntime } = require('./src/air/startup');
 const { createAirEnrollmentHooks } = require('./src/air/enrollment-hooks');
 const { AirWebReadiness } = require('./src/air/web-readiness');
+const { ServiceLifecycle } = require('./src/ops/lifecycle');
+const { startControlChannel } = require('./src/ops/control-channel');
+const { readiness } = require('./src/ops/readiness');
 
-async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad } = {}) {
+// `requireTasks` refuses to run without the durable task store instead of serving direct questions only.
+async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = console.log, requireTasks = false } = {}) {
   const envLoad = suppliedEnvLoad || loadRuntimeEnv();
   const config = suppliedConfig || getConfig(process.env);
   assertProviderA(config);
@@ -33,6 +37,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad } = {}) {
     onDiagnostic: state => console.warn(JSON.stringify({ event: 'account_persistence', ...state })),
   }).initialize();
   completeNewInstall(config.webAgent.accountStorePath);
+  const lifecycle = new ServiceLifecycle();
   const airRuntime = createAirRuntime({ config });
   const conversationStore = new ConversationStore(config.conversations);
   await seedAccountDirectory(accountDirectory, config.webAgent.accounts);
@@ -71,14 +76,17 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad } = {}) {
     accountDirectory,
     conversationStore,
     webReadiness,
+    lifecycle,
   });
+  // Before any login check or renewal, which would contact IMA.
+  if (requireTasks && !lifecycle.storageReady()) throw Object.assign(new Error('task_store_unavailable'), { code: 'task_store_unavailable' });
   if (airRuntime && app.locals.airBotExtensionsMounted !== true) {
     throw new Error('air_bot_app_glue_required');
   }
   try {
     const refreshed = await imaWebAgentClient.ensureFreshAuth();
     imaWebAgentClient.persistRuntimeEnv();
-    if (refreshed) console.log('IMA Web Agent auth refreshed on startup');
+    if (refreshed) log('IMA Web Agent auth refreshed on startup');
   } catch (error) {
     console.warn(`IMA Web Agent startup auth check failed: ${error.message}`);
   }
@@ -117,6 +125,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad } = {}) {
       onCancelVerification: id => webReadiness.cancel(id),
     }),
   });
+  app.locals.enrollmentManager = enrollmentManager;
   registerAdminRoutes(app, {
     config,
     airPolicyCapacity: airPolicies,
@@ -131,29 +140,60 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad } = {}) {
   airRuntime?.start();
 
   const server = app.listen(config.port, () => {
-    console.log('IMA Provider A QA web app is running');
-    console.log(`Main page: http://localhost:${config.port}`);
-    console.log(`Embed page: http://localhost:${config.port}/embed.html`);
-    console.log(`Provider: ${config.qaProvider}`);
+    log('IMA Provider A QA web app is running');
+    log(`Main page: http://localhost:${config.port}`);
+    log(`Embed page: http://localhost:${config.port}/embed.html`);
+    log(`Provider: ${config.qaProvider}`);
     if (envLoad.loadedRuntimeEnv) {
-      console.log(`Runtime env: ${envLoad.runtimeEnvPath}`);
+      log(`Runtime env: ${envLoad.runtimeEnvPath}`);
     }
-    console.log(`Model: ${config.webAgent.modelId}`);
+    log(`Model: ${config.webAgent.modelId}`);
   });
-  let closing = false;
-  const shutdown = async () => {
-    if (closing) return; closing = true;
+  await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+
+  let control, stopping;
+  // Questions already sent run to their end first; unsent tasks stay queued on disk.
+  const shutdown = () => stopping ||= (async () => {
     unsubscribeScheduling();
-    imaWebAgentClient.closeScheduling();
     imaWebAgentClient.stopAutoRefresh();
-    try {
-      await new Promise(resolve => server.close(resolve));
-      await airRuntime?.close();
-      await accountDirectory.close();
-      process.exitCode = 0;
-    } catch { process.exitCode = 1; await accountDirectory.close().catch(() => {}); }
+    const saved = await lifecycle.shutdown([
+      () => imaWebAgentClient.closeScheduling(),
+      () => lifecycle.tasks?.close(),
+      () => new Promise(resolve => {
+        server.close(resolve);
+        server.closeIdleConnections();
+        setTimeout(() => server.closeAllConnections(), 2000).unref();
+      }),
+      () => airRuntime?.close(),
+      () => accountDirectory.close(),
+    ]);
+    if (!saved) process.exitCode = 1;
+    return saved;
+  })();
+  // Repeated signals must not fall back to the default action, which would kill running questions.
+  const onSignal = () => { void shutdown().finally(() => control?.close()); };
+  process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal);
+  const status = () => {
+    const { ready, reason, accounts } = readiness({ lifecycle, webReadiness, accountDirectory, pool: imaWebAgentClient });
+    return { ok: true, ready, ...(reason ? { reason } : {}), accounts, draining: lifecycle.draining,
+      storageReady: lifecycle.storageReady(), ...lifecycle.remaining() };
   };
-  process.once('SIGTERM', shutdown); process.once('SIGINT', shutdown);
+  const { version, revision } = config.release;
+  try {
+    control = await startControlChannel({ accountStorePath: config.webAgent.accountStorePath,
+      describe: { servicePort: config.port, version, revision, startedAt: new Date().toISOString() },
+      actions: {
+        'GET /status': status,
+        'POST /drain': () => { lifecycle.begin(); return status(); },
+        'POST /resume': () => ({ ...status(), ok: lifecycle.resume(), draining: lifecycle.draining }),
+        'POST /stop': async () => {
+          const saved = await shutdown();
+          setImmediate(() => { void control.close(); });
+          return { ok: saved, ...(saved ? {} : { error: 'storage_unavailable' }) };
+        },
+      } });
+  } catch (error) { await shutdown(); throw error; }
+  return { app, config, server, lifecycle, status, shutdown };
 }
 
 function assertProviderA(config) {

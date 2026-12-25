@@ -21,6 +21,7 @@ class DurableQATasks {
     this.subscribers = new Map();
     this.streamBuffers = new Map();
     this.closed = false;
+    this.draining = false; this.holding = false; this.executing = new Set();
     this.heartbeatMs = heartbeatMs;
     this.rotationMs = rotationMs;
     this.store = new DurableQATaskStore({ ...storeOptions, directory, onUnavailable: () => this.stopExecution() });
@@ -96,6 +97,7 @@ class DurableQATasks {
     this.ensure();
     const existing = this.store.find(ownerKey, scope, key, requestInput, applicationKey);
     if (existing) return { task: this.store.publicTask(existing), isNew: false };
+    if (this.draining) throw fault('service_draining');
     validateInput();
     const conversation = this.conversations.require(input.conversationId, ownerKey);
     const activeTask = this.activeConversations.get(input.conversationId);
@@ -139,7 +141,20 @@ class DurableQATasks {
     return trace;
   }
 
+  // Unsent tasks stay queued on disk; work that already started runs to its end.
+  hold() { this.draining = true; this.holding = true; }
+
+  remaining() {
+    let active = 0, queued = 0;
+    for (const task of this.store.tasks.values()) {
+      if (this.executing.has(task.id) || task.completion || task.bindingPending || task.status === 'running') active += 1;
+      else if (task.status === 'queued') queued += 1;
+    }
+    return { active, queued };
+  }
+
   schedule(task) {
+    if (this.holding) { this.pending.set(task.id, task); return; }
     const askTrace = this.traceTask(task);
     if (task.input.modelSelection && !this.preparedModels.has(task.id)) {
       this.pending.set(task.id, task);
@@ -166,7 +181,8 @@ class DurableQATasks {
     if (this.closed) return;
     void this.queue.run(async accountLease => {
       this.ensure();
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || this.holding) return;
+      this.executing.add(task.id);
       this.conversations.beginRequest(task.input.conversationId, task.ownerKey);
       acquired = true;
       this.activeConversations.set(task.input.conversationId, { ownerKey: task.ownerKey, scope: task.scope });
@@ -239,6 +255,7 @@ class DurableQATasks {
       try { this.terminal(task.id, 'failed', safeTaskFailureReason(error?.code, 'execution_failed')); }
       catch { this.store.unavailable(); }
     }).finally(() => {
+      this.executing.delete(task.id);
       this.streamBuffers.get(task.id)?.close();
       this.streamBuffers.delete(task.id);
       this.controllers.delete(task.id); this.preparedModels.delete(task.id);

@@ -20,7 +20,8 @@ COPY packages/ima-service/public ./public
 COPY packages/ima-service/src ./src
 COPY packages/ima-service/scripts ./scripts
 COPY packages/ima-service/eval/questions.jsonl ./eval/questions.jsonl
-COPY packages/ima-service/provider-a-server.js ./
+COPY packages/ima-service/provider-a-server.js packages/ima-service/module.json ./
+COPY packages/ima-service/bin ./bin
 
 EXPOSE 3000
 

@@ -6,6 +6,8 @@
 > **启动规则比原项目严格**：账号库、密钥、会话和演练报告四个路径必须写明绝对路径；账号库不存在时拒绝启动。
 > 已有安装换到本目录前，先把配置里的 `./runtime/...` 改成实际的绝对路径。全新安装由初始化命令登记一次，见[部署说明](docs/DEPLOYMENT.md#数据路径与首次启动)。
 >
+> 安装、启停、备份、升级检查和接管旧安装有统一命令 `imapy-service`，管家程序读 [module.json](module.json)，见[运维命令](docs/MANAGEMENT.md)。
+>
 > 单独安装或自建镜像见[打包说明](docs/VERSIONED_IMAGES.md#从源码构建或单独打包)，不要直接 `npm pack`。
 >
 > 本目录里的 `.github/workflows/images.yml` 只作存档和测试对照，不会执行；合并版发布镜像前要另行评审。
@@ -128,7 +130,7 @@ Provider A 是独立服务，配套网站是调用它的专业网站案例，不
 
 ## 文档与开发
 
-[完整部署](docs/DEPLOYMENT.md) · [部署后验收](docs/ACCEPTANCE_TESTING.md) · [安装验收](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/ONBOARDING_ACCEPTANCE.md) · [来源预览](docs/source-preview.md) · [更新日志](CHANGELOG.md)
+[完整部署](docs/DEPLOYMENT.md) · [运维命令](docs/MANAGEMENT.md) · [部署后验收](docs/ACCEPTANCE_TESTING.md) · [安装验收](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/ONBOARDING_ACCEPTANCE.md) · [来源预览](docs/source-preview.md) · [更新日志](CHANGELOG.md)
 
 ```sh
 npm ci
