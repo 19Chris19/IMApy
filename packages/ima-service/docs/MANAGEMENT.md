@@ -249,6 +249,46 @@ restore --from <备份> --state-dir <临时目录> --target-dir <最终目录> -
 - `host.verifiedHostVersions` 现在是空的：还没有和任何主程序联调过。
 - 本机控制口只监听 `127.0.0.1`，令牌在账号库旁边的 `.control.json`，权限 `0600`，随进程结束删除。管家应使用命令，不要直接调用它。
 
+## 给引导页的接口
+
+装机引导用这组接口填知识库 ID、扫码登录。三个条件都满足才存在，否则和没有这组接口时一样：
+
+- 用 `imapy-service start --config` 启动；
+- 启动环境给了 `LOCAL_MODULE_TOKEN`，写在配置文件里不算；
+- `IMA_QA_LISTEN_ADDRESS` 是 `127.0.0.1`（或 `::1`）。
+
+每个请求都带 `Authorization: Bearer <LOCAL_MODULE_TOKEN>`。后台密码、应用自己的令牌在这里都不能用，这个令牌也进不了后台。出错一律是 `{"error":"固定代码"}`。
+
+| 请求，前面加 `/internal/setup` | 作用 |
+| --- | --- |
+| `GET /state` | `knowledge`、`login`、`scopeRef`、`restartRequired`、`reason` |
+| `PUT /knowledge` | 正文 `{"knowledgeBaseId":"..."}`，写进配置文件，重启后生效。只能填一次；同值重发成功 |
+| `POST /login` | 正文 `{"requestId":"<UUID>"}`，返回 `attemptId`、`state`、`expiresAt` |
+| `GET /login/:attemptId` | 进度：`state`、`reason`、`qrVersion`（二维码换一张加 1，还没有是 0） |
+| `GET /login/:attemptId/qr` | 二维码图片；没有时 404 `qr_not_ready` |
+| `DELETE /login/:attemptId` | 取消，浏览器关干净后才返回。已经结束的，返回原来的结果 |
+
+**登录成功不等于能答题。** 登录不发起任何提问，而账号要通过一次测试提问才会启用。所以登录后 `login` 是 `ready`，`reason` 是 `qualification_required`，`/readyz` 仍是 503，直到有人在管理页验证这个账号。
+
+- 同一个 `requestId` 只开一次，重启后也一样。已有进行中的，新的 `requestId` 归到那一次。
+- 管理页正在接入账号时，返回 409 `login_busy`。
+- 没填 ID 返回 409 `setup_required`；填了还没重启返回 409 `restart_required`；正在停止返回 503 `service_draining`。
+- 停止服务会立刻取消这里开的登录，不等它超时。
+- 登录记录在账号库旁的 `.setup-logins.json`，只有编号、状态和临时浏览器的目录，不进备份。旧程序不读它。
+- 服务被强杀时，没做完的登录下次启动后是 `failed`、`service_restarted`，留下的临时浏览器同时清掉。
+
+| 登录的 `reason` | 含义 |
+| --- | --- |
+| `qr_expired`、`qr_unavailable` | 二维码过期；页面上还没读到二维码，仍在试 |
+| `browser_not_found`、`browser_start_failed`、`browser_closed` | 没装浏览器、起不来、中途被关 |
+| `ima_unreachable` | 打不开 IMA 页面 |
+| `knowledge_access_denied`、`knowledge_check_failed` | 账号不能用这个知识库；没查清 |
+| `account_conflict` | 账号已停用或与已有账号冲突，要到管理页处理 |
+| `quick_login_blocked` | 页面走了本机微信快捷登录，已停止 |
+| `device_info_failed`、`device_info_not_saved` | 设备信息没读到；登录已保存但设备信息没存好 |
+| `cancelled`、`service_stopping`、`service_restarted`、`login_already_saved` | 被取消、服务停止、服务重启过、取消时登录已保存 |
+| `storage_unavailable`、`restart_required`、`login_failed` | 没存好、登录已保存但要重启才生效、其他失败 |
+
 ## 错误代码
 
 | 代码 | 含义 |

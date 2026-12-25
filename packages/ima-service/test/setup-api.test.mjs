@@ -1,0 +1,268 @@
+// /internal/setup/*: what an installation guide uses. Whole service processes, a synthetic IMA login page,
+// and a process that stands in for the browser and has to be gone afterwards.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { command, createState, freePort, root, startService, sleep, TOKENS, until } from '../test-support/service-process.mjs';
+
+const require = createRequire(import.meta.url), dotenv = require('dotenv');
+const { SetupLogin, SetupKnowledge, SUFFIX, LOGIN_REASONS } = require('../src/ops/setup');
+const fault = path.join(root, 'test-support/disk-fault.cjs'), page = path.join(root, 'test-support/synthetic-login.cjs');
+const LIBRARY = 'IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID', ID = '7000000000000001', TOKEN = 'synthetic-module-token', S = '/internal/setup';
+const PRIVATE = /SYNTHETIC-SECRET|7000000000000001|synthetic-module-token|account-|WECHAT/u;
+const ENDED = ['done', 'expired', 'cancelled', 'failed'];
+
+async function installed(t, ...args) {
+  const fixture = await createState(t), state = path.join(fixture.directory, 'installed'), port = String(await freePort());
+  const { value } = await command(['init', '--state-dir', state, '--port', port, ...args]);
+  const next = { ...fixture, state, config: value.config, values: { ...dotenv.parse(fs.readFileSync(value.config)), PORT: port }, store: path.join(state, 'ima-web-agent-accounts.json') };
+  next.show = values => { const file = path.join(fixture.control, 'login.json'); fs.writeFileSync(`${file}.next`, JSON.stringify(values)); fs.renameSync(`${file}.next`, file); };
+  next.browsers = () => { try { return fs.readFileSync(path.join(fixture.control, 'browsers.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch { return []; } };
+  // Only processes of the profiles this test opened, and the profiles themselves.
+  next.remains = () => { const running = execFileSync('/bin/ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 1 << 24 });
+    return next.browsers().filter(profile => running.includes(`--user-data-dir=${profile}`) || fs.existsSync(profile)); };
+  fixture.services.push(async () => { for (const profile of next.browsers()) for (const line of execFileSync('/bin/ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 1 << 24 }).split('\n')) {
+    if (line.includes(`--user-data-dir=${profile}`)) { try { process.kill(Number(line.trim().split(/\s+/u)[0]), 'SIGKILL'); } catch { /* Gone. */ } } } });
+  return next;
+}
+async function start(fixture, { env = {}, preloads = [page], token = TOKEN } = {}) {
+  const service = await startService(fixture, { preloads, extraEnv: { PORT: fixture.values.PORT, IMA_WEB_AGENT_BROWSER_PATH: '', ...(token ? { LOCAL_MODULE_TOKEN: token } : {}), ...env } });
+  assert.equal(service.line?.state, 'started', service.output());
+  service.setup = (method, route, body, options = {}) => service.api(S + route, { method, token: TOKEN, ...(body === undefined ? {} : { body }), ...options });
+  service.state = async () => (await service.setup('GET', '/state')).value;
+  service.login = async (requestId = randomUUID()) => { const { status, value } = await service.setup('POST', '/login', { requestId }); return { status, requestId, ...value }; };
+  service.reaches = async (id, state) => {
+    let last;
+    try { return await until(async () => { last = (await service.setup('GET', `/login/${id}`)).value; assert.ok(last.state === state || !ENDED.includes(last.state), JSON.stringify(last)); return last.state === state && last; }, state); }
+    catch (error) { throw Error(`${error.message}; last ${JSON.stringify(last)} ${service.output()}`); }
+  };
+  return service;
+}
+const end = async service => assert.deepEqual(await service.kill('SIGTERM'), { code: 0, signal: null });
+const browserPath = fixture => fs.appendFileSync(fixture.config, `IMA_WEB_AGENT_BROWSER_PATH=${process.execPath}\nIMA_WEB_AGENT_ENROLLMENT_SCREENSHOT_INTERVAL_MS=250\n`);
+
+test('from an empty installation to a signed-in account without asking IMA anything', async t => {
+  const fixture = await installed(t); browserPath(fixture);
+  fs.appendFileSync(fixture.config, '# my own note\nEXTRA_SETTING="kept as it is"\n');
+  let service = await start(fixture);
+  const empty = { knowledge: 'missing', login: 'none', scopeRef: null, restartRequired: false, reason: 'setup_required' };
+  assert.deepEqual(await service.state(), empty);
+  const early = await service.login();
+  assert.deepEqual([early.status, early.error], [409, 'setup_required']);
+  const before = fs.readFileSync(fixture.config, 'utf8');
+  for (const [body, status, error] of [[{ knowledgeBaseId: 'https://ima.qq.com/x' }, 400, 'knowledge_id_invalid'], [{ knowledgeBaseId: `${ID}\nPORT=1` }, 400, 'knowledge_id_invalid'], [{ knowledgeBaseId: '' }, 400, 'knowledge_id_invalid'],
+    [{ knowledgeBaseId: 7 }, 400, 'invalid_request'], [{}, 400, 'invalid_request']]) {
+    const refused = await service.setup('PUT', '/knowledge', body); assert.deepEqual([refused.status, refused.value], [status, { error }]);
+  }
+  assert.equal(fs.readFileSync(fixture.config, 'utf8'), before);
+
+  const scopeRef = createHash('sha256').update(ID).digest('hex'), set = { knowledge: 'set', login: 'none', scopeRef, restartRequired: true, reason: 'restart_required' };
+  for (let i = 0; i < 2; i += 1) { const { status, value } = await service.setup('PUT', '/knowledge', { knowledgeBaseId: ID }); assert.equal(status, 200); assert.deepEqual(value, set); }
+  assert.equal(fs.readFileSync(fixture.config, 'utf8'), before.replace(new RegExp(`^${LIBRARY}=$`, 'mu'), `${LIBRARY}=${ID}`)); assert.equal(fs.statSync(fixture.config).mode & 0o777, 0o600);
+  assert.deepEqual((await service.setup('PUT', '/knowledge', { knowledgeBaseId: '7000000000000002' })), { status: 409, value: { error: 'knowledge_already_set' } });
+  assert.deepEqual([(await service.login()).error, (await service.login()).status], ['restart_required', 409]);
+  assert.equal((await command(['stop', '--config', fixture.config])).value.state, 'stopped');
+
+  service = await start(fixture);
+  assert.deepEqual(await service.state(), { ...set, restartRequired: false, reason: 'login_required' });
+  fixture.show({});
+  const [first, twin] = await Promise.all([service.login('AAAAAAAA-0000-4000-8000-000000000001'), service.login('aaaaaaaa-0000-4000-8000-000000000001')]);
+  assert.equal(first.status, 200); assert.deepEqual(Object.keys(first).sort(), ['attemptId', 'expiresAt', 'requestId', 'state', 'status']);
+  assert.equal(twin.attemptId, first.attemptId); assert.ok(Date.parse(first.expiresAt) > Date.now() + 30000);
+  const other = await service.login(); assert.equal(other.attemptId, first.attemptId, 'another request joins the one in progress');
+  const scan = await service.reaches(first.attemptId, 'waiting_scan'); assert.deepEqual([scan.reason, scan.qrVersion], [null, 1]);
+  const picture = await fetch(`${service.base}${S}/login/${first.attemptId}/qr`, { headers: { authorization: `Bearer ${TOKEN}` } });
+  assert.deepEqual([picture.status, picture.headers.get('content-type'), picture.headers.get('cache-control')], [200, 'image/png', 'no-store']); assert.ok((await picture.arrayBuffer()).byteLength > 60);
+  fixture.show({ qr: 'two' });
+  await until(async () => (await service.setup('GET', `/login/${first.attemptId}`)).value.qrVersion === 2, 'a new picture');
+  fixture.show({ qr: 'two', text: '扫描成功，请在手机上确认' });
+  // Neither the wording alone nor the wait counts as signed in.
+  assert.equal((await service.reaches(first.attemptId, 'waiting_confirm')).reason, null); assert.equal((await service.state()).login, 'none');
+  fixture.show({ qr: 'two', who: 'WECHAT-1' });
+  const done = await service.reaches(first.attemptId, 'done'); assert.equal(done.reason, null);
+  // Signed in, but the account may not answer before its test question, which nobody asked for here.
+  const ready = { ...set, login: 'ready', restartRequired: false, reason: 'qualification_required' };
+  assert.deepEqual(await service.state(), ready);
+  assert.equal((await service.api('/readyz')).status, 503);
+  await sleep(300); assert.deepEqual(fixture.questions(), []);
+  assert.deepEqual([(await service.setup('GET', `/login/${first.attemptId}/qr`)).status, (await service.setup('GET', `/login/${first.attemptId}/qr`)).value.error], [404, 'qr_not_ready']);
+  assert.equal((await service.login(other.requestId)).attemptId, first.attemptId, 'and stays with it afterwards');
+  assert.equal((await service.setup('DELETE', `/login/${first.attemptId}`)).value.state, 'done');
+  assert.equal(fixture.browsers().length, 1); assert.deepEqual(fixture.remains(), []);
+  await end(service);
+
+  service = await start(fixture);
+  assert.deepEqual(await service.state(), ready); assert.equal((await service.login(first.requestId)).state, 'done');
+  assert.doesNotMatch(service.output() + fs.readFileSync(fixture.store + SUFFIX, 'utf8'), PRIVATE);
+  // The same person again: no second account.
+  const again = await service.login(); await service.reaches(again.attemptId, 'done');
+  assert.equal(JSON.parse(fs.readFileSync(fixture.store, 'utf8')).accounts.length, 1);
+  await end(service);
+  assert.deepEqual((await command(['backup', '--config', fixture.config, '--out', path.join(fixture.directory, 'backup')])).value.notIncluded, []);
+  assert.deepEqual(fixture.questions(), []); assert.deepEqual(fixture.remains(), []);
+});
+
+test('only for the module token, on this machine, and neither secret stands in for the other', async t => {
+  const fixture = await installed(t, '--knowledge-base-id', ID), admin = fixture.values.IMA_QA_ADMIN_TOKEN; browserPath(fixture);
+  const routes = [['GET', '/state'], ['PUT', '/knowledge'], ['POST', '/login'], ['GET', '/login/x'], ['GET', '/login/x/qr'], ['DELETE', '/login/x']];
+  fs.appendFileSync(fixture.config, `IMA_QA_APPLICATIONS_JSON='[{"id":"robot","internalServiceTokens":["synthetic-robot-token"]}]'\n`);
+  let service = await start(fixture);
+  for (const [method, route] of routes) for (const token of [admin, 'wrong', '', 'synthetic-robot-token', fixture.values.IMA_QA_API_TOKEN]) {
+    const { status, value } = await service.setup(method, route, method === 'GET' || method === 'DELETE' ? undefined : {}, { token }); assert.deepEqual([status, value], [401, { error: 'unauthorized' }], route);
+  }
+  assert.equal((await service.api('/api/admin/accounts', { token: TOKEN })).status, 401); assert.equal((await service.api('/api/admin/accounts', { token: admin })).status, 200);
+  for (const [method, route, status, error] of [['GET', `/login/${randomUUID()}`, 404, 'login_not_found'], ['DELETE', '/login/x', 404, 'login_not_found'], ['GET', '/login/x/qr', 404, 'login_not_found'], ['GET', '/other', 404, 'route_not_found']]) {
+    assert.deepEqual(await service.setup(method, route), { status, value: { error } });
+  }
+  for (const requestId of ['x', undefined, 5]) assert.deepEqual(await service.setup('POST', '/login', { requestId }), { status: 400, value: { error: 'invalid_request' } });
+  const broken = await fetch(`${service.base}${S}/knowledge`, { method: 'PUT', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: '{"a' });
+  assert.deepEqual([broken.status, await broken.json()], [400, { error: 'invalid_request' }]);
+  await end(service);
+
+  const absent = async options => {
+    service = await start(fixture, options);
+    const nowhere = (await service.api('/internal/no-such-route')).status;
+    for (const [method, route] of routes) for (const token of [TOKEN, admin]) { const { status, value } = await service.setup(method, route, method === 'GET' || method === 'DELETE' ? undefined : {}, { token }); assert.equal(status, nowhere, route); assert.equal(value.error, undefined); }
+    assert.equal(fs.existsSync(fixture.store + SUFFIX), false); await end(service);
+  };
+  await absent({ token: '' });
+  // A token written into the file does not open it either.
+  fs.appendFileSync(fixture.config, `LOCAL_MODULE_TOKEN=${TOKEN}\n`); await absent({ token: '' });
+  fs.writeFileSync(fixture.config, fs.readFileSync(fixture.config, 'utf8').replace(/^IMA_QA_LISTEN_ADDRESS=.*\n/mu, '')); await absent({});
+});
+
+test('every way a sign-in can go wrong has its own reason and leaves no browser and no account', async t => {
+  const fixture = await installed(t, '--knowledge-base-id', ID); browserPath(fixture);
+  let service = await start(fixture);
+  const fails = async (shown, reason) => {
+    fixture.show({}); const { attemptId } = await service.login(); await service.reaches(attemptId, 'waiting_scan');
+    fixture.show(shown);
+    const last = await until(async () => { const { value } = await service.setup('GET', `/login/${attemptId}`); return ENDED.includes(value.state) && value; }, reason);
+    assert.deepEqual([last.state, last.reason], ['failed', reason]);
+    await until(() => !fixture.remains().length, 'the browser to be gone'); assert.deepEqual((await service.state()).login, 'none');
+  };
+  await fails({ closed: true }, 'browser_closed');
+  await fails({ who: 'WECHAT-1', denied: { code: 51, msg: '无权访问该知识库' } }, 'knowledge_access_denied');
+  // Anything less clear is not turned into "not a member".
+  await fails({ who: 'WECHAT-1', denied: { code: 99, msg: 'busy' } }, 'knowledge_check_failed');
+
+  fixture.show({}); const open = await service.login(); await service.reaches(open.attemptId, 'waiting_scan');
+  // The admin pages see the same single slot, and it is theirs to refuse.
+  const busy = await service.api('/api/admin/enrollments', { token: fixture.values.IMA_QA_ADMIN_TOKEN, body: { name: 'second' } }); assert.equal(busy.status, 409);
+  for (let i = 0; i < 2; i += 1) { const { status, value } = await service.setup('DELETE', `/login/${open.attemptId}`); assert.deepEqual([status, value.state, value.reason], [200, 'cancelled', 'cancelled']); assert.deepEqual(fixture.remains(), []); }
+  const byAdmin = await service.api('/api/admin/enrollments', { token: fixture.values.IMA_QA_ADMIN_TOKEN, body: { name: 'second' } }); assert.equal(byAdmin.status, 201);
+  assert.equal((await service.login()).error, 'login_busy');
+  assert.equal((await service.api(`/api/admin/enrollments/${byAdmin.value.enrollment.taskId}`, { method: 'DELETE', token: fixture.values.IMA_QA_ADMIN_TOKEN })).status, 200);
+  await end(service);
+
+  service = await start(fixture, { env: { SYNTHETIC_BROWSER: 'missing' } });
+  const missing = await service.login(); assert.deepEqual([missing.status, missing.state], [200, 'failed']);
+  assert.equal((await service.setup('GET', `/login/${missing.attemptId}`)).value.reason, 'browser_not_found');
+  await end(service); assert.deepEqual(fixture.questions(), []);
+});
+
+test('stopping ends a waiting sign-in at once; a kill leaves it with an end and its browser is cleared', async t => {
+  const fixture = await installed(t, '--knowledge-base-id', ID); browserPath(fixture); fixture.show({});
+  for (const how of ['stop', 'SIGTERM']) {
+    const service = await start(fixture), { attemptId } = await service.login(); await service.reaches(attemptId, 'waiting_scan');
+    const began = Date.now();
+    if (how === 'stop') assert.equal((await command(['stop', '--config', fixture.config])).value.state, 'stopped'); else await end(service);
+    await service.exited; assert.ok(Date.now() - began < 12000); assert.deepEqual(fixture.remains(), [], how);
+    const next = await start(fixture), { value } = await next.setup('GET', `/login/${attemptId}`); assert.deepEqual([value.state, value.reason], ['cancelled', 'service_stopping']); await end(next);
+  }
+  let service = await start(fixture);
+  const { attemptId, requestId } = await service.login(); await service.reaches(attemptId, 'waiting_scan');
+  await service.kill('SIGKILL'); assert.equal(fixture.remains().length, 1, 'the killed service could not clear it');
+  const bystander = path.join(fixture.directory, 'ima-qa-enrollment-other1'); fs.mkdirSync(bystander);
+  service = await start(fixture);
+  assert.deepEqual((await service.setup('GET', `/login/${attemptId}`)).value.reason, 'service_restarted');
+  const same = await service.login(requestId); assert.deepEqual([same.attemptId, same.state], [attemptId, 'failed']);
+  await until(() => !fixture.remains().length, 'the browser of the killed service to be gone'); assert.ok(fs.existsSync(bystander));
+  const next = await service.login(); assert.notEqual(next.attemptId, attemptId); await service.reaches(next.attemptId, 'waiting_scan');
+  await end(service); assert.deepEqual(fixture.remains(), []);
+});
+
+test('a write of the knowledge base ID that is cut off leaves the old or the new file, and can be repeated', async t => {
+  const fixture = await installed(t), before = fs.readFileSync(fixture.config, 'utf8'), after = before.replace(new RegExp(`^${LIBRARY}=$`, 'mu'), `${LIBRARY}=${ID}`);
+  const script = `const {SetupKnowledge}=require(${JSON.stringify(path.join(root, 'src/ops/setup.js'))});try{new SetupKnowledge({configFile:process.argv[1],accounts:()=>[]}).set('${ID}')}catch(error){process.stdout.write(error.code)}`;
+  const cut = (bytes, kind) => { try { return execFileSync(process.execPath, ['--require', fault, '-e', script, fixture.config], { encoding: 'utf8',
+    env: { ...process.env, DISK_FAULT_DIRECTORY: fixture.state, DISK_FAULT_AFTER_BYTES: String(bytes), DISK_FAULT_KIND: kind } }); } catch (error) { return error.signal; } };
+  for (const bytes of [0, 1, 40, before.length - 1, after.length - 1]) for (const [kind, result] of [['full', 'disk_full'], ['kill', 'SIGKILL']]) {
+    assert.equal(cut(bytes, kind), result); assert.equal(fs.readFileSync(fixture.config, 'utf8'), before, `${kind} ${bytes}`);
+  }
+  const copies = () => fs.readdirSync(fixture.state).filter(name => name.endsWith('.tmp'));
+  assert.ok(copies().length); fs.writeFileSync(path.join(fixture.state, 'mine.tmp'), '');
+  const knowledge = new SetupKnowledge({ configFile: fixture.config, accounts: () => [] });
+  assert.deepEqual(copies(), ['mine.tmp'], 'half copies of the configuration are gone'); assert.equal(knowledge.state().knowledge, 'missing');
+  knowledge.set(ID); assert.equal(fs.readFileSync(fixture.config, 'utf8'), after);
+  fs.rmSync(fixture.config); assert.deepEqual(knowledge.state(), { knowledge: 'unknown', scopeRef: null, restartRequired: false });
+  // Accounts that belong to another library mean that one had been chosen.
+  fs.writeFileSync(fixture.config, before); const used = new SetupKnowledge({ configFile: fixture.config, accounts: () => [{ knowledgeBaseId: '9' }] });
+  assert.throws(() => used.set(ID), { code: 'knowledge_already_set' });
+});
+
+test('an expired code is "expired"; a disk that cannot record the attempt opens no browser', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-login-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const { WebAgentEnrollmentManager } = require('../src/web-agent-enrollment'); let opened = 0;
+  const tab = { async goto() {}, screenshot: async () => Buffer.from('picture'), evaluate: async look => /innerText/u.test(look) ? '' : /Storage/u.test(look) ? [] : { x: 1, y: 1, width: 200, height: 200 } };
+  const manager = new WebAgentEnrollmentManager({ accountDirectory: { listAccounts: () => [], getAccount: () => null }, pool: {},
+    config: { webAgent: { sharedKnowledgeBaseId: ID, browserPath: process.execPath, enrollmentTimeoutMs: 300, enrollmentScreenshotIntervalMs: 5 } },
+    browserLauncher: async () => { opened += 1; return { pages: () => [tab], cookies: async () => [], close: async () => {} }; } });
+  const file = path.join(directory, 'attempts.json'), login = new SetupLogin({ file, manager, accounts: () => [] }), allowed = () => {};
+  const { attemptId } = await login.start(randomUUID(), { allowed });
+  const last = await until(() => { const value = login.get(attemptId); return ENDED.includes(value.state) && value; }, 'expiry');
+  assert.deepEqual([last.state, last.reason, opened], ['expired', 'qr_expired', 1]); await login.stop();
+  const blocked = new SetupLogin({ file: path.join(directory, 'missing', 'attempts.json'), manager, accounts: () => [] });
+  await assert.rejects(blocked.start(randomUUID(), { allowed }), { code: 'storage_unavailable', statusCode: 503 }); assert.equal(opened, 1); assert.equal(blocked.active(), undefined);
+});
+
+test('what needs the admin pages ends here; module.json names every route, state and reason', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-login-')); t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  for (const [state, reason] of [['identity_conflict', 'account_conflict'], ['waiting_for_membership', 'knowledge_access_denied'], ['access_unverified', 'knowledge_check_failed']]) {
+    let observer; const cancelled = [], job = now => ({ taskId: 'job', state: now, expiresAt: new Date(Date.now() + 1000).toISOString(), diagnostics: {} });
+    const manager = { isAvailable: () => true, getActive: () => null, get: () => job('launching_browser'), cancel: async id => { cancelled.push(id); return job('cancelled'); }, start: async options => { observer = options.observer; return job('launching_browser'); } };
+    const login = new SetupLogin({ file: path.join(directory, `${state}.json`), manager, accounts: () => [] }), { attemptId } = await login.start(randomUUID(), { allowed() {} });
+    observer.state(job(state)); assert.deepEqual([login.get(attemptId).state, login.get(attemptId).reason], ['failed', reason]); await login.stop(); assert.deepEqual(cancelled, ['job']);
+  }
+  const { setup, listen } = require('../module.json'), source = fs.readFileSync(path.join(root, 'src/ops/setup.js'), 'utf8');
+  assert.deepEqual([...source.matchAll(/route\('(\w+)', '([^']+)'/gu)].map(([, method, route]) => `${method.toUpperCase()} ${route}`), setup.routes);
+  assert.deepEqual([...setup.loginReasons].sort(), LOGIN_REASONS); assert.equal(setup.requires, `listen.setting=${listen.installed}`);
+  const guide = fs.readFileSync(path.join(root, 'docs/MANAGEMENT.md'), 'utf8'); for (const reason of LOGIN_REASONS) assert.ok(guide.includes(`\`${reason}\``), reason);
+});
+
+test('the former account state is read as it is: expired and never checked are told apart', () => {
+  const { setupState } = require('../src/ops/setup'), known = { knowledge: { state: () => ({ knowledge: 'set', scopeRef: 'x', restartRequired: false }) } };
+  const read = (rows, extra = {}) => { const { login, reason } = setupState({ ...known, accountDirectory: { listAccounts: () => rows, ...extra }, lifecycle: { remaining: () => ({}), storageReady: () => true } }); return [login, reason]; };
+  const row = (id, code, expiry) => ({ id, health: { last_check_code: code }, refreshTokenExpiresAt: expiry });
+  assert.deepEqual(read([]), ['none', 'login_required']);
+  assert.deepEqual(read([row(1, 'auth_expired')]), ['expired', 'login_expired']); assert.deepEqual(read([row(1, 'ok', '2001-01-01')]), ['expired', 'login_expired']);
+  assert.deepEqual(read([row(1, 'account_not_checked')]), ['unknown', 'login_unknown']); assert.deepEqual(read([row(1, 'auth_expired'), row(2, 'upstream_temporary')]), ['unknown', 'login_unknown']);
+  assert.equal(read([row(1, 'auth_expired'), row(2, 'ok')])[0], 'ready');
+  assert.deepEqual(read([row(1, 'ok')], { persistenceReady: false }), ['unknown', 'storage_unavailable']);
+});
+
+test('real browser: the picture is shown, the scan is followed, and closing the window is noticed', { skip: !process.env.CHROME_PATH && 'set CHROME_PATH' }, async t => {
+  const fixture = await installed(t, '--knowledge-base-id', ID), wrapper = path.join(fixture.directory, 'browser'), seen = path.join(fixture.control, 'browsers.jsonl');
+  // Name lookup is off, so nothing the page does can leave this machine.
+  fs.writeFileSync(wrapper, `#!/bin/sh\nfor a in "$@"; do case "$a" in --user-data-dir=*) printf '"%s"\\n' "\${a#*=}" >> '${seen}';; esac; done\nexec '${process.env.CHROME_PATH}' '--host-resolver-rules=MAP * ~NOTFOUND' "$@"\n`, { mode: 0o700 });
+  browserPath(fixture); fs.writeFileSync(fixture.config, fs.readFileSync(fixture.config, 'utf8').replace(process.execPath, wrapper)); fixture.show({});
+  // On macOS a browser hangs without the real home directory. Its profile is a temporary one all the same.
+  const service = await start(fixture, { env: { SYNTHETIC_BROWSER: 'real', HOME: process.env.HOME } });
+  const first = await service.login(); await service.reaches(first.attemptId, 'waiting_scan');
+  assert.equal((await service.setup('GET', `/login/${first.attemptId}/qr`)).status, 200);
+  fixture.show({ text: '扫描成功' }); await service.reaches(first.attemptId, 'waiting_confirm');
+  fixture.show({ who: 'WECHAT-1' }); await service.reaches(first.attemptId, 'done');
+  assert.equal((await service.state()).login, 'ready'); await until(() => !fixture.remains().length, 'the browser to be gone');
+  fixture.show({}); const second = await service.login(); await service.reaches(second.attemptId, 'waiting_scan');
+  const profile = fixture.browsers().at(-1), own = execFileSync('/bin/ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 1 << 24 }).split('\n').filter(line => line.includes(`--user-data-dir=${profile}`) && !line.includes('--type='));
+  assert.equal(own.length, 1); process.kill(Number(own[0].trim().split(/\s+/u)[0]), 'SIGTERM');
+  const last = await until(async () => { const { value } = await service.setup('GET', `/login/${second.attemptId}`); return ENDED.includes(value.state) && value; }, 'the closed browser');
+  assert.deepEqual([last.state, last.reason], ['failed', 'browser_closed']);
+  const third = await service.login(); await service.reaches(third.attemptId, 'waiting_scan'); await end(service);
+  assert.deepEqual(fixture.remains(), []); assert.deepEqual(fixture.questions(), []);
+});

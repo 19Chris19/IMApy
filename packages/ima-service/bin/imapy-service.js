@@ -116,7 +116,9 @@ async function start(options) {
   // Nothing but the one result line may reach stdout, whatever a library prints.
   console.log = (...values) => note(values.join(' '));
   const givenPort = options.config ? read(process.env, 'PORT') : '';
-  const { store, envLoad } = configure(options);
+  const { store, envLoad, configFile } = configure(options);
+  // Given by whoever runs this as a local module, never by a file.
+  const moduleToken = configFile ? read(process.env, 'LOCAL_MODULE_TOKEN') : '';
   if (options.config && read(process.env, 'IMA_WEB_AGENT_RUNTIME_ENV_PATH')) {
     const runtime = read(process.env, 'IMA_WEB_AGENT_RUNTIME_ENV_PATH');
     if (stat(runtime)) for (const [name, value] of Object.entries(readConfigFile(runtime))) if (!Object.hasOwn(process.env, name)) process.env[name] = value;
@@ -143,7 +145,7 @@ async function start(options) {
       waiting = false;
     }
     if (signal.aborted) throw cancelled();
-    const service = await require('../provider-a-server').main({ config, envLoad, log: note, requireTasks: true, signal });
+    const service = await require('../provider-a-server').main({ config, envLoad, log: note, requireTasks: true, signal, setup: moduleToken ? { configFile, token: moduleToken } : null });
     if (signal.aborted) { await service.stop(); throw cancelled(); }
     started = true;
   } catch (error) {

@@ -37,8 +37,8 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "0a878c4885a4eaeb61e15927892153bb9a358febdd023bd1cb522898e1a75878",
-   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问"
+   "sha256": "33f6700492f8f3aa28cd155ddabe3e426ae341bcaa8ae5675ffb79f441d46ea0",
+   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口"
   },
   {
    "path": "Dockerfile",
@@ -378,8 +378,8 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "b850564dcab5f07d53a2ce28dc1f0e7922d3e55a6e6e8bc427f0f04033235bb9",
-   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消"
+   "sha256": "5c9512e44fd83a9e5ff510580c40a62b9fac7f3b665660377aa3b2ac7dd3f903",
+   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录"
   },
   {
    "path": "public/admin-legacy.css",
@@ -1076,8 +1076,8 @@
    "path": "src/web-agent-enrollment.js",
    "sourceSha256": "278ec1d5e4587ff4398066a3b3c00982e4c7413158df57f883a38a98e0dca26b",
    "changed": true,
-   "sha256": "98c013787821e14067e4eeed972c315e29ec34a0181d4dce2f69dcc85e584ade",
-   "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期"
+   "sha256": "bd00412ad76811cf69864fc15413a63fb4ebde1aaebd57e59fcce278e75156b0",
+   "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；新登录可保存设备信息；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；引导接口可跟随进度、不发起测试提问，并等浏览器收干净"
   },
   {
    "path": "src/web-readiness.js",
@@ -1855,6 +1855,18 @@
   {
    "path": "test/restore-instance.test.mjs",
    "reason": "恢复成新实例：路径、端口、令牌、不重问、中断重来、原项目可读"
+  },
+  {
+   "path": "src/ops/setup.js",
+   "reason": "装机引导接口：填知识库 ID、扫码登录、进度和结局"
+  },
+  {
+   "path": "test/setup-api.test.mjs",
+   "reason": "装机引导接口：令牌、原子写、登录各种结局、强杀和停止、真实 Chromium"
+  },
+  {
+   "path": "test-support/synthetic-login.cjs",
+   "reason": "合成的 IMA 登录页和代替浏览器的进程"
   }
  ],
  "leftBehind": [

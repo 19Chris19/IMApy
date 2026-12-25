@@ -50,4 +50,4 @@ function readiness({ lifecycle, webReadiness, accountDirectory, pool, now = Date
     active: left.active, queued: left.queued };
 }
 
-module.exports = { readiness, UNKNOWN };
+module.exports = { readiness, accountLogins, UNKNOWN };

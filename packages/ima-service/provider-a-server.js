@@ -21,9 +21,10 @@ const { readiness } = require('./src/ops/readiness');
 const { DeviceContextStore } = require('./src/device-context-store');
 const { RefreshJournal } = require('./src/refresh-journal');
 const { protocolPrincipal } = require('./src/imapy-kernel');
+const { registerSetupRoutes } = require('./src/ops/setup');
 
 // `requireTasks` refuses to run without the durable task store instead of serving direct questions only.
-async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = console.log, requireTasks = false, signal } = {}) {
+async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = console.log, requireTasks = false, signal, setup = null } = {}) {
   const envLoad = suppliedEnvLoad || loadRuntimeEnv();
   const config = suppliedConfig || getConfig(process.env);
   assertProviderA(config);
@@ -152,6 +153,9 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     accountPoolExerciseManager,
     webReadiness,
   });
+  // For the program that runs this as a local module on the same machine; otherwise these routes do not exist.
+  const setupLogin = setup && ['127.0.0.1', '::1'].includes(config.listenAddress) ? registerSetupRoutes(app, { ...setup, config, lifecycle, webReadiness,
+    accountDirectory, pool: imaWebAgentClient, manager: enrollmentManager }) : null;
   airRuntime?.start();
 
   if (setupRequired) log('No knowledge base ID yet: pages are available, questions are refused');
@@ -173,6 +177,9 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   const shutdown = () => stopping ||= (async () => {
     unsubscribeScheduling();
     imaWebAgentClient.stopAutoRefresh();
+    lifecycle.begin();
+    // Nobody is left to finish this sign-in, and waiting for it could take minutes.
+    await setupLogin?.stop().catch(() => {});
     const saved = await lifecycle.shutdown([
       () => imaWebAgentClient.closeScheduling(),
       () => lifecycle.tasks?.close(),
@@ -202,7 +209,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
       describe: { servicePort: config.port, version, revision, startedAt: new Date().toISOString() },
       actions: {
         'GET /status': status,
-        'POST /drain': () => { lifecycle.begin(); return status(); },
+        'POST /drain': () => { lifecycle.begin(); void setupLogin?.stop().catch(() => {}); return status(); },
         'POST /resume': () => ({ ...status(), ok: lifecycle.resume(), draining: lifecycle.draining }),
         'POST /stop': async () => {
           const saved = await shutdown();

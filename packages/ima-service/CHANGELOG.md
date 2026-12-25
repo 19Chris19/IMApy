@@ -24,6 +24,7 @@
 - 启动还没完成时，`status` 返回 `starting`，`stop` 和 `SIGTERM` 能让它干净退出。`module.json` 的 `start` 写明 `timeoutSeconds`。
 - `restore` 之后不再自动提问：备份时没做完的任务成为 `indeterminate`，没有结果的回执成为 `unknown`，同一请求键不会重问。普通重启不变。
 - `restore` 新增 `--target-dir` 和 `--port`，恢复成一个新实例：路径写最终目录，只监听本机，不带备份里的内部令牌。`module.json` 增加可选动作 `restore`。
+- 新增 `/internal/setup/*`，给装机引导填知识库 ID、扫码登录，复用管理页的扫码流程。只在作为本地模块、带 `LOCAL_MODULE_TOKEN`、只听本机时存在；登录不发起提问，账号仍要验证后才启用。只用合成页面测过。
 - `npm run test:concurrency` 必须写明服务地址才运行，不再默认连本机 3117 端口。
 - 启动更严格：四个数据路径必须是绝对路径，账号库遗失时拒绝启动；全新安装须登记一次。已有安装须先把相对路径改为绝对路径。
 

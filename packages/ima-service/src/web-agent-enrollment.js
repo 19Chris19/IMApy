@@ -17,6 +17,7 @@ const IMA_LOGIN_PROMPT_TIMEOUT_MS = 30 * 1000;
 const DEFAULT_EMBEDDED_QR_FALLBACK_MS = 20 * 1000;
 const DEFAULT_BROWSER_LAUNCH_TIMEOUT_MS = 75 * 1000;
 const DEFAULT_BROWSER_CLOSE_TIMEOUT_MS = 1500;
+const PROFILE_PREFIX = 'ima-qa-enrollment-';
 const JOB_RETENTION_MS = 60 * 1000;
 const IMA_WEB_BASE_URL = 'https://ima.qq.com';
 const SAFE_ENROLLMENT_STAGES = new Set([
@@ -123,6 +124,9 @@ class WebAgentEnrollmentManager {
       matchExistingAccount,
       autoMatchExistingAccount,
       reactivateMatchedAccount,
+      // Given only by the installation guide (src/ops/setup.js): it follows the job, and signing in asks no question.
+      observer: options.observer || null,
+      withoutQuestion: options.withoutQuestion === true,
       state: 'launching_browser',
       createdAt: this.now(),
       updatedAt: this.now(),
@@ -352,7 +356,13 @@ class WebAgentEnrollmentManager {
     // Login expiry ends here. The declared QA probe owns a separate bounded timeout.
     await this._cleanup(job);
     if (job.state === 'cancelled') return;
-    if (this.onEnrolled) {
+    if (job.withoutQuestion) {
+      // The session opened for this library a moment ago is what a login check establishes.
+      try {
+        await this.accountDirectory.recordAccountHealth(job.account.id, { operation: 'check', code: 'ok', sessionValid: true, knowledgeReady: true });
+      } catch { /* The login itself is saved; its state then reads "unknown". */ }
+    }
+    if (this.onEnrolled && !job.withoutQuestion) {
       job.detail = '授权通过，正在执行已声明的一次知识库问答验证'; this._touch(job);
       const result = await this.onEnrolled(job.account.id, job.testQuestion);
       if (!isPending(job)) return;
@@ -508,7 +518,8 @@ class WebAgentEnrollmentManager {
       throw enrollmentError('未找到可用浏览器，请配置 IMA_WEB_AGENT_BROWSER_PATH', 503);
     }
     this._setState(job, 'launching_browser', '正在启动独立的临时浏览器');
-    job.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ima-qa-enrollment-'));
+    job.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
+    job.observer?.profile(job.userDataDir);
     const loginUrl = `${IMA_WEB_BASE_URL}/wikis?knowledgeBaseId=${encodeURIComponent(job.knowledgeBaseId)}&isUseKnowledgeBaseQa=1`;
     const browserMode = String(this.config.webAgent?.enrollmentBrowserMode || 'background');
     const headless = options.headless !== undefined ? Boolean(options.headless) : browserMode !== 'visible';
@@ -594,6 +605,10 @@ class WebAgentEnrollmentManager {
     }
     job.context = context;
     job.page = job.context.pages?.()[0] || await job.context.newPage();
+    if (job.observer) {
+      const closed = () => { if (isPending(job) && !job.cleanupRequested) void this._fail(job, enrollmentError('登录窗口已关闭，请重新发起接入', 409, { code: 'browser_closed' })); };
+      job.context.on?.('close', closed); job.page.on?.('close', closed);
+    }
     if (this.deviceContexts) {
       job.deviceLogin = await createDeviceLogin({ context, page: job.page, deviceCaptureTimeoutMs: this.deviceCaptureTimeoutMs,
         onProgress: phase => {
@@ -778,6 +793,7 @@ class WebAgentEnrollmentManager {
       if (!isPending(job) || job.cleanupRequested || this.now() >= job.expiresAt) return null;
       if (screenshot) {
         job.qr = screenshot;
+        job.observer?.qr(screenshot);
         this._touch(job);
       }
       return screenshot;
@@ -804,6 +820,7 @@ class WebAgentEnrollmentManager {
     }
     const diagnostic = describeEnrollmentFailure(error, job.state);
     this._recordDiagnostic(job, diagnostic);
+    job.observer?.failed(diagnostic.code, error);
     this._setState(job, 'failed', diagnostic.message);
     job.qr = null;
     job.error = diagnostic.message;
@@ -954,6 +971,7 @@ class WebAgentEnrollmentManager {
         Boolean(job.diagnostics.browserFallbackAvailable);
     }
     this._touch(job, now);
+    job.observer?.state(publicJob(job, now));
   }
 
   _touch(job, now = this.now()) {
@@ -1783,6 +1801,21 @@ function terminateBrowserProfile(directory) {
   });
 }
 
+const isBrowserProfile = directory => typeof directory === 'string' && path.isAbsolute(directory) &&
+  new RegExp(`^${PROFILE_PREFIX}[A-Za-z0-9]{6}$`, 'u').test(path.basename(directory));
+
+// Unlike the best-effort cleanup above, resolves once no process uses the profile and the profile is gone.
+async function closeBrowserProfile(directory, { timeoutMs = 5000 } = {}) {
+  const started = Date.now();
+  for (;;) {
+    const pids = await findBrowserProcessIds(directory), elapsed = Date.now() - started;
+    if (!pids.length || elapsed > timeoutMs) break;
+    for (const pid of pids) { try { process.kill(pid, elapsed > 1500 ? 'SIGKILL' : 'SIGTERM'); } catch { /* Already gone. */ } }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  removeProfileDirectory(directory);
+}
+
 function findBrowserProcessIds(directory) {
   if (!directory) {
     return Promise.resolve([]);
@@ -1868,6 +1901,8 @@ module.exports = {
   DEFAULT_ENROLLMENT_TIMEOUT_MS,
   WebAgentEnrollmentManager,
   captureLoginScreenshot,
+  closeBrowserProfile,
+  isBrowserProfile,
   captureAuthFromContext,
   classifyImaLoginMode,
   classifyImaScanState,
