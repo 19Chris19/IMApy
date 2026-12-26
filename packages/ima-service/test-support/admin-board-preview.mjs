@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import board from '../src/admin-board.js';
 
-const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error']);
+const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error', 'found', 'nobackup', 'backup', 'broken']);
 const names = ['Hy4.1 flash', 'Hy4', 'DeepSeek-V4.1-Flash', 'GLM-5.3-Flash'];
 const modelItems = names.map((name, index) => ({
   modelRef: String(index + 1).repeat(64), name, isNew: index === 0, modes: ['quick', 'deep'],
@@ -43,6 +43,10 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       loginExpiresAt: timestamp(time + (state === 'needs_login' ? -600_000 : (index + 2) * 3_600_000)),
       loginFailedAt: state === 'needs_login' ? timestamp(time - 600_000) : null,
       loginFailedBy: state === 'needs_login' ? 'check' : null,
+      knowledge: state === 'unconfirmed' ? false : true,
+      renewal: { automatic: state !== 'needs_login' && index !== 2, state: state === 'needs_login' ? 'needs_scan' : state === 'disabled' ? 'off' : index === 2 ? 'retry_wait' : 'scheduled',
+        lastRenewedAt: timestamp(time - (index + 1) * 2_400_000), lastCheckAt: timestamp(time - 200_000), nextCheckAt: timestamp(time + 400_000),
+        tokenExpiresAt: timestamp(time + 5_400_000), untilAt: state === 'disabled' ? null : timestamp(time + (index === 3 ? 2 : 14 + index * 3) * 86_400_000), failures: index === 2 ? 1 : 0 },
       limit: 2, today: index < 5 ? { succeeded: [40, 29, 23, 27, 7][index],
         failed: [1, 0, 2, 0, 1][index], medianMs: 4800 + index * 725 } : { succeeded: 0, failed: 0, medianMs: null },
       manuallyDisabled: state === 'disabled',
@@ -52,7 +56,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
   let modelsAt = now() - 120_000;
   function fixture(scene) {
     if (!fixtures.has(scene)) {
-      const accounts = scene === 'setup' ? [] : ['available', 'answering', 'resting', 'available', 'disabled'].map((state, i) =>
+      const accounts = scene === 'setup' ? [] : (scene === 'backup' ? ['needs_login', 'resting', 'needs_login', 'available', 'unconfirmed'] : ['available', 'answering', 'resting', scene === 'broken' ? 'needs_login' : 'available', 'disabled']).map((state, i) =>
         makeAccount(`demo-${i + 1}`, i, scene === 'all' || (scene === 'one' && i === 3) ? 'needs_login' : state));
       const policy = { followOfficial: true, defaultModelRef: modelItems[2].modelRef, allowedModelRefs: modelItems.map(row => row.modelRef) };
       const events = accounts.length ? codes.map((code, i) => {
@@ -60,7 +64,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
         return { at: timestamp(now() - (i + 1) * 100_000), code,
           accountId: code === 'model_added' ? null : account.id, accountName: code === 'model_added' ? null : account.name, detail: '模拟事件' };
       }) : [];
-      fixtures.set(scene, { accounts, policy, events });
+      fixtures.set(scene, { accounts, policy, events, backup: ['ok', 'backup', 'broken'].includes(scene) ? { accountId: 'demo-4', modelRef: 'c'.repeat(64), coversModelRef: modelItems[2].modelRef } : null, lastTest: null });
     }
     return fixtures.get(scene);
   }
@@ -71,6 +75,17 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     data.events.length = Math.min(data.events.length, 20);
   }
 
+  // One account carries the owner's own model; it answers only when the official way is closed.
+  function backupView(scene) {
+    const { accounts, backup, lastTest } = fixture(scene), keeper = accounts.find(row => row.id === 'demo-4'), covers = { modelRef: modelItems[2].modelRef, name: modelItems[2].name };
+    const base = { accountId: null, accountName: null, name: null, covers: null, reason: null, today: null, lastTest: null, candidates: [], unreadable: [] };
+    if (!backup) return keeper && scene !== 'nobackup' ? { ...base, state: 'found', candidates: [{ accountId: keeper.id, accountName: keeper.name, modelRef: 'c'.repeat(64), name: '我的 DeepSeek', coversModelRef: covers.modelRef, coversName: covers.name }] } : { ...base, state: 'none' };
+    const works = ['available', 'answering'].includes(keeper?.state);
+    return { ...base, state: !works ? 'unusable' : scene === 'backup' ? 'active' : 'standby', reason: !keeper ? 'backup_account_missing' : works ? null : 'account_needs_login', accountId: 'demo-4', accountName: keeper?.name || null,
+      name: '我的 DeepSeek', covers: modelItems.find(row => row.modelRef === backup.coversModelRef) ? { modelRef: backup.coversModelRef, name: modelItems.find(row => row.modelRef === backup.coversModelRef).name } : covers,
+      today: { succeeded: scene === 'backup' ? 12 : 0, failed: 0 }, lastTest };
+  }
+
   function snapshot(scene, utcOffset = 0) {
     const { accounts, policy, events } = fixture(scene);
     const available = accounts.filter(row => ['answering', 'available'].includes(row.state));
@@ -78,7 +93,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       || (row.state === 'disabled' && !row.manuallyDisabled));
     const service = !accounts.length ? { state: 'setup', reasons: ['library_unconfigured'] } :
       !available.length ? { state: 'down', reasons: ['no_account_can_answer'] } :
-        attention ? { state: 'attention', reasons: ['accounts_need_attention'] } : { state: 'ok', reasons: [] };
+        scene === 'backup' ? { state: 'attention', reasons: ['running_on_backup'] } : attention ? { state: 'attention', reasons: ['accounts_need_attention'] } : { state: 'ok', reasons: [] };
     const currentHour = new Date(now() + utcOffset * 60_000).getUTCHours();
     const hours = hourlyCounts.map((count, hour) => ({ hour, succeeded: accounts.length && hour <= currentHour ? count : 0,
       failed: accounts.length && hour <= currentHour && [6, 11, 14, 20].includes(hour) ? 1 : 0 }));
@@ -88,10 +103,11 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
         answering: accounts.reduce((sum, row) => sum + (row.answering?.count || 0), 0), queued: 0 },
       today: { timezone: `UTC${utcOffset < 0 ? '-' : '+'}${String(Math.abs(utcOffset) / 60).padStart(2, '0')}:00`, hours,
         succeeded: hours.reduce((sum, row) => sum + row.succeeded, 0), failed: hours.reduce((sum, row) => sum + row.failed, 0) },
-      accounts: accounts.map(({ manuallyDisabled, ...row }) => ({ ...row, actions: ['answering', 'checking'].includes(row.state)
+      accounts: accounts.map(({ manuallyDisabled, ...row }) => ({ ...row, official: { ok: scene !== 'backup' && ['available', 'answering'].includes(row.state), reason: null }, actions: ['answering', 'checking'].includes(row.state)
         ? [] : ['scan', 'check', 'test', row.state === 'disabled' ? 'enable' : 'disable', 'delete'] })),
       models: { followOfficial: policy.followOfficial, defaultModelRef: policy.defaultModelRef,
-        items: modelItems.map(({ modes, ...row }) => ({ ...row, enabled: policy.allowedModelRefs.includes(row.modelRef) })),
+        items: modelItems.map(({ modes, ...row }) => ({ ...row, enabled: policy.allowedModelRefs.includes(row.modelRef), route: scene !== 'backup' ? 'official' : row.modelRef === modelItems[2].modelRef ? 'backup' : 'none' })),
+        backup: backupView(scene),
         checkedAt: timestamp(modelsAt) },
       library: { configured: scene !== 'setup', name: scene === 'setup' ? null : '模拟共享知识库', accessible: scene === 'setup' ? null : available.length > 0 },
       events,
@@ -222,50 +238,12 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     }
     modelStatus(req, res);
   });
-  // The owner's own models: same answers as the service, nothing is sent anywhere.
-  const owns = new Map();
-  const ownOf = scene => {
-    if (!owns.has(scene)) owns.set(scene, { library: scene === 'ok' ? { clientId: 'demo1234', keySet: true, knowledgeBaseId: 'demo-library' } : null, defaultModelRef: null,
-      models: scene === 'ok' ? [
-        { modelRef: 'a'.repeat(64), name: '模拟模型甲', baseUrl: 'https://model.example/v1', model: 'demo-large', visible: true, dailyLimit: 200, usedToday: 37, tokensToday: { input: 118000, output: 24000 }, lastError: null, lastOkAt: timestamp(now() - 240_000) },
-        { modelRef: 'b'.repeat(64), name: '模拟模型乙', baseUrl: 'https://other.example/v1', model: 'demo-small', visible: false, dailyLimit: 50, usedToday: 3, tokensToday: null, lastError: { code: 'own_model_balance', at: timestamp(now() - 900_000) }, lastOkAt: null }] : [] });
-    return owns.get(scene);
-  };
-  const ownView = scene => {
-    const { library, defaultModelRef, models } = ownOf(scene);
-    return { ready: Boolean(library && models.length), reason: library ? null : 'own_library_not_configured', defaultModelRef, models: models.map(row => ({ ...row, keySet: true })),
-      library: { configured: Boolean(library), clientId: library ? `…${library.clientId.slice(-4)}` : null, keySet: Boolean(library), knowledgeBaseId: library?.knowledgeBaseId || null, quotaExhaustedUntil: null } };
-  };
-  app.get('/api/admin/own-models', (req, res) => res.json(ownView(req.scene)));
-  app.put('/api/admin/own-models/library', (req, res) => {
-    const data = ownOf(req.scene), { clientId = data.library?.clientId, knowledgeBaseId } = req.body;
-    if (!clientId || !knowledgeBaseId) return res.status(400).json({ error: 'own_model_invalid' });
-    data.library = { clientId, knowledgeBaseId }; res.json(ownView(req.scene));
-  });
-  app.post('/api/admin/own-models/library/test', async (_req, res) => { await wait(900); res.json({ ok: true, code: 'ok', found: 6 }); });
-  app.post('/api/admin/own-models', async (req, res) => {
-    const { name, baseUrl, model, apiKey, dailyLimit = 200 } = req.body, data = ownOf(req.scene);
-    await wait(500);
-    if (!name || !model || !apiKey || !(dailyLimit >= 1)) return res.status(400).json({ error: 'own_model_invalid' });
-    if (!/^https:/u.test(baseUrl)) return res.status(400).json({ error: 'own_model_address_denied' });
-    data.models.push({ modelRef: randomUUID().replaceAll('-', '').repeat(2), name, baseUrl, model, visible: false, dailyLimit, usedToday: 0, tokensToday: null, lastError: null, lastOkAt: null });
-    res.json(ownView(req.scene));
-  });
-  app.post('/api/admin/own-models/:ref/test', async (req, res) => {
-    const row = ownOf(req.scene).models.find(item => item.modelRef === req.params.ref);
-    await wait(1100); res.json(row?.lastError ? { ok: false, code: row.lastError.code, firstTextMs: null } : { ok: true, code: 'ok', firstTextMs: 820 });
-  });
-  app.patch('/api/admin/own-models/:ref', async (req, res) => {
-    const data = ownOf(req.scene), row = data.models.find(item => item.modelRef === req.params.ref), { isDefault, apiKey, ...change } = req.body;
-    await wait(300);
-    if (!row) return res.status(404).json({ error: 'own_model_not_found' });
-    if (change.baseUrl && change.baseUrl !== row.baseUrl && !apiKey) return res.status(400).json({ error: 'own_model_key_required' });
-    Object.assign(row, change);
-    if (isDefault) { data.defaultModelRef = row.modelRef; row.visible = true; } else if (isDefault === false && data.defaultModelRef === row.modelRef) data.defaultModelRef = null;
-    res.json(ownView(req.scene));
-  });
-  app.delete('/api/admin/own-models/:ref', (req, res) => {
-    const data = ownOf(req.scene); data.models = data.models.filter(row => row.modelRef !== req.params.ref); res.json(ownView(req.scene));
+  app.put('/api/admin/model-policy/backup', async (req, res) => { await wait(500); fixture(req.scene).backup = req.body; res.json(backupView(req.scene)); });
+  app.delete('/api/admin/model-policy/backup', async (req, res) => { await wait(300); fixture(req.scene).backup = null; res.json(backupView(req.scene)); });
+  app.post('/api/admin/model-policy/backup/test', async (req, res) => {
+    if (req.body?.confirm !== true) return res.status(400).json({ error: 'confirmation_required' });
+    await wait(1800); const result = { ok: req.scene !== 'broken', code: req.scene === 'broken' ? 'account_needs_login' : 'ok', firstTextMs: 2100 };
+    fixture(req.scene).lastTest = { ok: result.ok, code: result.code, at: timestamp(now()) }; res.json(result);
   });
 
   // Same shapes as the real updater and the two-way lookup; nothing is downloaded or replaced.
@@ -307,15 +285,15 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
   const trailBase = now();
   function trailRows(data, scene) {
     return refs.map((ref, i) => {
-      const account = data.accounts[i % data.accounts.length] || null, at = trailBase - (i * 7 + 2) * 60_000;
+      const account = (scene === 'backup' && i < 3 ? data.accounts[3] : data.accounts[i % data.accounts.length]) || null, at = trailBase - (i * 7 + 2) * 60_000;
       const lost = scene === 'one' && i === 3, failed = lost || i === 8, active = i === 1 && scene === 'ok';
       const took = 24_000 + (i * 7919) % 38_000;
       return { taskId: `${ref}-0000-4000-8000-000000000000`, conversationId: `demo-conversation-${i % 4}`, application: 'ordinary', internal: false,
-        ownModel: scene === 'ok' && i === 4 ? '模拟模型甲' : null, model: scene === 'ok' && i === 4 ? { ref: 'a'.repeat(64), name: '模拟模型甲' } : { ref: modelItems[i % 4].modelRef, name: modelItems[i % 4].name }, web: i % 5 === 0,
+        backup: scene === 'backup' && i < 3, model: { ref: modelItems[i % 4].modelRef, name: modelItems[i % 4].name }, web: i % 5 === 0,
         status: active ? 'running' : failed ? 'failed' : 'succeeded', reason: lost ? 'auth_expired' : failed ? 'rate_limited' : null,
         receivedAt: timestamp(at), startedAt: timestamp(at + 400), sentAt: timestamp(at + 900),
         firstTextAt: failed ? null : timestamp(at + 6300), finishedAt: active ? null : timestamp(at + (failed ? 1900 : took)),
-        account: scene === 'ok' && i === 4 ? null : account && { id: account.id, name: account.name, deleted: false, stateNow: account.state },
+        account: account && { id: account.id, name: account.name, deleted: false, stateNow: account.state },
         accountChanges: lost ? [{ at: timestamp(at + 1900), accountId: account.id, accountName: account.name,
           from: 'available', to: 'needs_login', cause: 'question', taskId: `${ref}-0000-4000-8000-000000000000` }] : [] };
     });
