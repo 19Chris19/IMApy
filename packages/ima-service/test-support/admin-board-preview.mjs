@@ -222,6 +222,52 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     }
     modelStatus(req, res);
   });
+  // The owner's own models: same answers as the service, nothing is sent anywhere.
+  const owns = new Map();
+  const ownOf = scene => {
+    if (!owns.has(scene)) owns.set(scene, { library: scene === 'ok' ? { clientId: 'demo1234', keySet: true, knowledgeBaseId: 'demo-library' } : null, defaultModelRef: null,
+      models: scene === 'ok' ? [
+        { modelRef: 'a'.repeat(64), name: '模拟模型甲', baseUrl: 'https://model.example/v1', model: 'demo-large', visible: true, dailyLimit: 200, usedToday: 37, tokensToday: { input: 118000, output: 24000 }, lastError: null, lastOkAt: timestamp(now() - 240_000) },
+        { modelRef: 'b'.repeat(64), name: '模拟模型乙', baseUrl: 'https://other.example/v1', model: 'demo-small', visible: false, dailyLimit: 50, usedToday: 3, tokensToday: null, lastError: { code: 'own_model_balance', at: timestamp(now() - 900_000) }, lastOkAt: null }] : [] });
+    return owns.get(scene);
+  };
+  const ownView = scene => {
+    const { library, defaultModelRef, models } = ownOf(scene);
+    return { ready: Boolean(library && models.length), reason: library ? null : 'own_library_not_configured', defaultModelRef, models: models.map(row => ({ ...row, keySet: true })),
+      library: { configured: Boolean(library), clientId: library ? `…${library.clientId.slice(-4)}` : null, keySet: Boolean(library), knowledgeBaseId: library?.knowledgeBaseId || null, quotaExhaustedUntil: null } };
+  };
+  app.get('/api/admin/own-models', (req, res) => res.json(ownView(req.scene)));
+  app.put('/api/admin/own-models/library', (req, res) => {
+    const data = ownOf(req.scene), { clientId = data.library?.clientId, knowledgeBaseId } = req.body;
+    if (!clientId || !knowledgeBaseId) return res.status(400).json({ error: 'own_model_invalid' });
+    data.library = { clientId, knowledgeBaseId }; res.json(ownView(req.scene));
+  });
+  app.post('/api/admin/own-models/library/test', async (_req, res) => { await wait(900); res.json({ ok: true, code: 'ok', found: 6 }); });
+  app.post('/api/admin/own-models', async (req, res) => {
+    const { name, baseUrl, model, apiKey, dailyLimit = 200 } = req.body, data = ownOf(req.scene);
+    await wait(500);
+    if (!name || !model || !apiKey || !(dailyLimit >= 1)) return res.status(400).json({ error: 'own_model_invalid' });
+    if (!/^https:/u.test(baseUrl)) return res.status(400).json({ error: 'own_model_address_denied' });
+    data.models.push({ modelRef: randomUUID().replaceAll('-', '').repeat(2), name, baseUrl, model, visible: false, dailyLimit, usedToday: 0, tokensToday: null, lastError: null, lastOkAt: null });
+    res.json(ownView(req.scene));
+  });
+  app.post('/api/admin/own-models/:ref/test', async (req, res) => {
+    const row = ownOf(req.scene).models.find(item => item.modelRef === req.params.ref);
+    await wait(1100); res.json(row?.lastError ? { ok: false, code: row.lastError.code, firstTextMs: null } : { ok: true, code: 'ok', firstTextMs: 820 });
+  });
+  app.patch('/api/admin/own-models/:ref', async (req, res) => {
+    const data = ownOf(req.scene), row = data.models.find(item => item.modelRef === req.params.ref), { isDefault, apiKey, ...change } = req.body;
+    await wait(300);
+    if (!row) return res.status(404).json({ error: 'own_model_not_found' });
+    if (change.baseUrl && change.baseUrl !== row.baseUrl && !apiKey) return res.status(400).json({ error: 'own_model_key_required' });
+    Object.assign(row, change);
+    if (isDefault) { data.defaultModelRef = row.modelRef; row.visible = true; } else if (isDefault === false && data.defaultModelRef === row.modelRef) data.defaultModelRef = null;
+    res.json(ownView(req.scene));
+  });
+  app.delete('/api/admin/own-models/:ref', (req, res) => {
+    const data = ownOf(req.scene); data.models = data.models.filter(row => row.modelRef !== req.params.ref); res.json(ownView(req.scene));
+  });
+
   // Same shapes as the real updater and the two-way lookup; nothing is downloaded or replaced.
   const core = { version: '0.9.0-alpha.1', previous: null, checkedAt: now() - 1_800_000, operation: null };
   const NEXT = '0.9.0-alpha.2';
@@ -265,11 +311,11 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       const lost = scene === 'one' && i === 3, failed = lost || i === 8, active = i === 1 && scene === 'ok';
       const took = 24_000 + (i * 7919) % 38_000;
       return { taskId: `${ref}-0000-4000-8000-000000000000`, conversationId: `demo-conversation-${i % 4}`, application: 'ordinary', internal: false,
-        model: { ref: modelItems[i % 4].modelRef, name: modelItems[i % 4].name }, web: i % 5 === 0,
+        ownModel: scene === 'ok' && i === 4 ? '模拟模型甲' : null, model: scene === 'ok' && i === 4 ? { ref: 'a'.repeat(64), name: '模拟模型甲' } : { ref: modelItems[i % 4].modelRef, name: modelItems[i % 4].name }, web: i % 5 === 0,
         status: active ? 'running' : failed ? 'failed' : 'succeeded', reason: lost ? 'auth_expired' : failed ? 'rate_limited' : null,
         receivedAt: timestamp(at), startedAt: timestamp(at + 400), sentAt: timestamp(at + 900),
         firstTextAt: failed ? null : timestamp(at + 6300), finishedAt: active ? null : timestamp(at + (failed ? 1900 : took)),
-        account: account && { id: account.id, name: account.name, deleted: false, stateNow: account.state },
+        account: scene === 'ok' && i === 4 ? null : account && { id: account.id, name: account.name, deleted: false, stateNow: account.state },
         accountChanges: lost ? [{ at: timestamp(at + 1900), accountId: account.id, accountName: account.name,
           from: 'available', to: 'needs_login', cause: 'question', taskId: `${ref}-0000-4000-8000-000000000000` }] : [] };
     });

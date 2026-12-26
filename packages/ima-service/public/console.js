@@ -10,7 +10,7 @@
 
   let token = '';
   try { token = sessionStorage.getItem(TOKEN) || ''; } catch { /* Storage can be blocked inside a frame. */ }
-  let board = null, core = null, trail = null, boot = null;
+  let board = null, core = null, trail = null, boot = null, own = null;
   let offlineSince = 0, timer = 0, opened = '', asked = '', scan = null, pop = null, switching = false;
   let filter = { account: '', status: '', q: '' }, trailVersion = 0, failedLoads = 0;
   const busy = new Map(), problems = new Map(), seen = new Set();
@@ -95,6 +95,12 @@
     disk_full: '磁盘满了', permission_denied: '没有写入权限', backup_write_failed: '备份没有写成功',
     switch_failed: '切换版本没有成功', update_failed: '更新没有成功', start_failed: '新程序没能启动',
     healthcheck_failed: '新程序启动后没有正常回应',
+    own_model_invalid: '有一项填得不对，请再看一眼', own_model_not_found: '这个模型已经删掉了', own_model_limit_reached: '最多添加 8 个，先删一个再加',
+    own_model_is_default: '它是默认模型，先换一个默认', own_model_key_required: '换了地址，要重新填一次密钥', own_model_storage_unavailable: '没有存好，请检查服务器的磁盘',
+    own_model_address_denied: '这个地址不能用，要填公网的 https 地址', own_model_key_rejected: '模型商不认这个密钥', own_model_balance: '模型商那边余额不足',
+    own_model_rate_limited: '模型商提示太频繁', own_model_not_available: '模型商那边没有这个模型，请核对模型名', own_model_timeout: '等模型回应超时',
+    own_model_unreachable: '连不上模型的地址', own_model_response_invalid: '模型的回答格式不对或中途断开', own_model_daily_limit: '今天的题数用完了',
+    own_library_not_configured: '还没连接知识库', own_library_key_rejected: 'IMA 不认这组接口密钥', own_library_not_found: '找不到这个知识库，请核对编号',
   };
   const FAMILIES = [[/^(?:upstream|protocol)_/u, 'IMA 的回答不完整或格式变了'], [/^model_/u, '模型暂时不能用'], [/^bot_/u, '机器人设置有问题']];
   const reasonText = code => {
@@ -149,26 +155,37 @@
   function openPop(from, content) {
     if (pop?.from === from) { closePop(true); return; }
     closePop();
-    const node = el('div', { class: 'pop', role: 'dialog', 'aria-label': content.title },
+    const node = el('div', { class: `pop ${content.form ? 'form' : ''}`, role: 'dialog', 'aria-label': content.title },
       el('b', {}, content.title), content.text && el('p', {}, content.text), content.extra,
       el('div', { class: 'acts' }, el('button', { class: 'do', type: 'button', onclick: () => closePop(true) }, '取消'),
-        el('button', { class: `do main ${content.red ? 'red' : ''}`, type: 'button', onclick: () => { if (content.run() !== false) closePop(true); } }, content.ok)));
+        el('button', { class: `do main ${content.red ? 'red' : ''}`, type: 'button', onclick: () => void go() }, content.ok)));
+    async function go() {
+      const main = node.querySelector('.main'), result = content.run();
+      if (result === false) return;
+      if (!result?.then) { closePop(true); return; }
+      const note = node.querySelector('.err') || el('p', { class: 'err', role: 'alert' });
+      note.remove(); main.disabled = true;
+      try { await result; if (pop?.node === node) closePop(true); } catch (error) { note.textContent = say(error); node.lastChild.before(note); main.disabled = false; }
+    }
     page.append(node);
-    const base = page.getBoundingClientRect(), at = from.getBoundingClientRect(), box = node.getBoundingClientRect();
+    const base = page.getBoundingClientRect(), at = from.getBoundingClientRect();
     const width = node.offsetWidth, height = node.offsetHeight;
     const left = Math.min(Math.max(at.left + at.width / 2 - width / 2, 16), document.documentElement.clientWidth - width - 16);
-    const below = at.bottom + height + 16 < innerHeight || at.top < height + 16;
-    const top = below ? at.bottom + 8 : at.top - height - 8;
+    const below = at.bottom + height + 24 < innerHeight || at.top < height + 24;
+    // A tall form that fits on neither side stays inside the screen, over the button.
+    const top = below ? Math.max(16, Math.min(at.bottom + 8, innerHeight - height - 16)) : at.top - height - 8;
     node.style.left = `${left - base.left}px`; node.style.top = `${top - base.top}px`;
-    node.style.transformOrigin = `${at.left + at.width / 2 - left}px ${below ? -8 : box.height + 8}px`;
+    node.style.transformOrigin = `${at.left + at.width / 2 - left}px ${at.top + at.height / 2 - top}px`;
     from.setAttribute('aria-expanded', 'true');
     pop = { node, from };
     (node.querySelector('input') || node.querySelector('.main')).focus({ preventScroll: true });
     node.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target.tagName === 'INPUT') node.querySelector('.main').click(); });
+    // A press outside must not throw away something half typed.
+    node.addEventListener('input', () => { node.dataset.typed = '1'; });
   }
   document.addEventListener('keydown', event => { if (event.key === 'Escape') closePop(true); });
-  document.addEventListener('pointerdown', event => { if (pop && !pop.node.contains(event.target) && !pop.from.contains(event.target)) closePop(); });
-  window.addEventListener('resize', () => { if (pop && !pop.node.contains(document.activeElement)) closePop(); });
+  document.addEventListener('pointerdown', event => { if (pop && !pop.node.dataset.typed && !pop.node.contains(event.target) && !pop.from.contains(event.target)) closePop(); });
+  window.addEventListener('resize', () => { if (pop && !pop.node.classList.contains('form') && !pop.node.contains(document.activeElement)) closePop(); });
 
   // ---- page frame ----
   function frame() {
@@ -183,13 +200,13 @@
     ui.filters = el('div', { class: 'find' });
     ui.asks = el('ul', { class: 'asks' }); ui.asksNote = el('div');
     ui.asksPart = el('section', { hidden: true }, el('div', { class: 'bar' }, el('h2', {}, '提问记录'), ui.filters), ui.asks, ui.asksNote);
-    ui.settings = el('div'); ui.core = el('div', { class: 'core' }); ui.log = el('ul', { class: 'log' });
+    ui.settings = el('div'); ui.own = el('div'); ui.core = el('div', { class: 'core' }); ui.log = el('ul', { class: 'log' });
     ui.top = el('header', { class: 'top' }, el('div', { class: 'say' }, ui.lamp, el('div', {}, ui.title, ui.sub)), ui.nums);
     ui.news = el('div', { class: 'news' }, el('div'));
     page.replaceChildren(ui.top, ui.news, ui.day, ui.axis,
       el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '账号'), ui.add), ui.grid),
       ui.asksPart,
-      el('div', { class: 'low' }, el('section', {}, el('h2', {}, '回答设置'), ui.settings, ui.core),
+      el('div', { class: 'low' }, el('section', {}, el('h2', {}, '回答设置'), ui.settings, ui.own, ui.core),
         el('section', {}, el('h2', {}, '最近发生'), ui.log)),
       embedded ? '' : el('p', { class: 'old' }, el('a', { href: 'admin.html' }, '旧版后台')));
     let typing;
@@ -205,6 +222,7 @@
     if (offlineSince) return ['bad', '连不上问答服务', `下面是 ${clock(board.receivedAt)} 的数据，正在重新连接。`];
     const can = capacity.canAnswerAtOnce === null ? '' : `现在最多同时回答 ${capacity.canAnswerAtOnce} 个问题。`;
     const usable = `${known(capacity.accountsAvailable)} 个账号可用，${can}`;
+    if (service.state === 'down' && ownWorks()) return ['warn', '只有你自己的模型能回答', '官方模型暂时用不了。扫码恢复任意一个账号，就都能用了。'];
     switch (service.state) {
       case 'ok': return ['ok', '一切正常，可以提问', usable];
       case 'attention': return ['warn', '可以提问，有账号要处理', broken ? `${broken} 个账号要重新扫码。${usable}` : usable];
@@ -485,7 +503,7 @@
   function pathOf(row) {
     const who = row.account ? row.account.name || '已删除的账号' : '', steps = [];
     const add = (at, text, tone = '') => { if (at) steps.push([time(at), at, text, tone]); };
-    add(row.receivedAt, '收到问题'); add(row.startedAt, who ? `交给 ${who}` : '开始处理'); add(row.sentAt, '发给 IMA'); add(row.firstTextAt, '开始出字');
+    add(row.receivedAt, '收到问题'); add(row.startedAt, who ? `交给 ${who}` : '开始处理'); add(row.sentAt, row.ownModel ? `发给 ${row.ownModel}` : '发给 IMA'); add(row.firstTextAt, '开始出字');
     for (const change of row.accountChanges || []) if (change.from || change.to !== 'available') add(change.at, `${change.accountName || who} ${CHANGES[change.to] || CHANGES[change.kind] || '状态变化'}`, ['available', 'login_restored', 'renewed'].includes(change.to) ? 'good' : 'warn');
     if (row.finishedAt) add(row.finishedAt, row.status === 'succeeded' ? `答完，共用 ${span(time(row.finishedAt) - time(row.receivedAt))}` : `${ENDS[row.status]?.[0] || '结束'}${row.reason ? `：${reasonText(row.reason)}` : ''}`, row.status === 'succeeded' ? 'good' : 'bad');
     steps.sort((a, b) => a[0] - b[0]);
@@ -493,7 +511,7 @@
     return el('div', { class: 'path' }, el('ol', {}, ...steps.map(([, at, text, tone]) => el('li', { class: tone }, el('time', {}, clock(at, true)), el('span', {}, text)))),
       el('div', { class: 'last' }, now && el('span', { 'data-tone': now[1] }, `${who} 现在：`, el('span', { class: 'state' }, now[0])),
         row.account && !row.account.deleted && el('button', { class: 'link', type: 'button', onclick: () => showAccount(row.account.id) }, '去看这个账号'),
-        !row.account && el('span', {}, '没有记下用了哪个账号'),
+        !row.account && el('span', {}, row.ownModel ? '用的是你自己的模型，没有占用 IMA 账号' : '没有记下用了哪个账号'),
         el('button', { class: 'link', type: 'button', onclick: event => copy(event.currentTarget, row.taskId) }, '复制问题编号')));
   }
   async function copy(from, text) {
@@ -507,7 +525,7 @@
     const detail = row.status === 'failed' || row.status === 'indeterminate' ? reasonText(row.reason) : '';
     return el('li', {}, el('button', { class: 'ask', type: 'button', 'aria-expanded': String(open), onclick: () => { asked = open ? '' : row.taskId; drawTrail(); } },
       el('time', { title: day(row.receivedAt) }, clock(row.receivedAt)), el('span', { class: `state ${row.status === 'running' ? 'live' : ''}`, 'data-tone': tone }, label),
-      el('span', {}, `${row.account ? row.account.name || '已删除的账号' : '账号未知'}${detail ? ` · ${detail}` : took}`),
+      el('span', {}, `${row.account ? row.account.name || '已删除的账号' : row.ownModel ? '自己的模型' : '账号未知'}${detail ? ` · ${detail}` : took}`),
       el('span', { class: 'model-name' }, `${row.model?.name || '—'}${row.web ? ' · 联网' : ''}`), el('span', { class: 'code' }, ref(row))), open && pathOf(row));
   }
   function drawTrail() {
@@ -575,13 +593,13 @@
     return savePolicy({ allowedModelRefs: shown, hiddenModelRefs: [...hidden] }, ref);
   }
   function drawSettings() {
-    const { models, library } = board, key = JSON.stringify([models.followOfficial, models.defaultModelRef, models.items, !board.capacity.accountsAvailable, library, savingModel, ui.modelProblem, modelNews, models.checkedAt && ago(models.checkedAt)]);
+    const { models, library } = board, key = JSON.stringify([models.followOfficial, models.defaultModelRef, models.items, !board.capacity.accountsAvailable, library, savingModel, ui.modelProblem, modelNews, models.checkedAt && ago(models.checkedAt), Boolean(own?.defaultModelRef)]);
     if (ui.setKey === key) return;
     ui.setKey = key;
     const hold = ui.settings.contains(document.activeElement) && document.activeElement.getAttribute('data-hold');
     const items = [...models.items].sort((a, b) => (b.modelRef === models.defaultModelRef) - (a.modelRef === models.defaultModelRef));
     ui.settings.replaceChildren(
-      el('div', { class: 'set' }, el('span', {}, '模型', el('small', { 'aria-live': 'polite' }, savingModel === 'read' ? '正在从 IMA 官方拉取…' : modelNews
+      el('div', { class: 'set' }, el('span', {}, '官方模型', el('small', { 'aria-live': 'polite' }, savingModel === 'read' ? '正在从 IMA 官方拉取…' : modelNews
         || (items.length ? `共 ${items.length} 个，${items.filter(item => item.enabled !== false).length} 个给用户看${models.checkedAt ? ` · ${ago(models.checkedAt)}同步` : ''}` : board.capacity.accountsAvailable ? '还没有拉取过，点右边的按钮' : '有可用账号后才能拉取'))),
         el('button', { class: `tool ${savingModel === 'read' ? 'turning' : ''}`, type: 'button', 'data-hold': 'read', 'aria-label': '从 IMA 官方同步模型', title: '从 IMA 官方同步模型', disabled: Boolean(savingModel) || !board.capacity.accountsAvailable, onclick: () => void readModels() }, icon('sync'))),
       el('div', { class: 'set' }, el('span', {}, '官方新模型自动开放', el('small', {}, '关掉后，新出的模型要你打开才给用户看')),
@@ -590,13 +608,111 @@
       items.length ? el('ul', { class: 'models' }, items.map(item => {
         const def = item.modelRef === models.defaultModelRef, name = item.name || '未命名模型', on = item.enabled !== false;
         return el('li', { class: on ? '' : 'no' }, el('span', {}, name, item.isNew && el('sup', {}, '新')),
-          def ? el('small', {}, '默认') : on && el('button', { class: 'link', type: 'button', disabled: Boolean(savingModel), onclick: () => void savePolicy({ defaultModelRef: item.modelRef }, item.modelRef) }, '设为默认'),
+          def && el('small', {}, own?.defaultModelRef ? '机器人默认' : '默认'), on && (!def || own?.defaultModelRef) && el('button', { class: 'link', type: 'button', disabled: Boolean(savingModel), onclick: () => void officialDefault(item.modelRef) }, '设为默认'),
           el('button', { class: 'switch', type: 'button', role: 'switch', 'data-hold': item.modelRef, 'aria-checked': String(on), 'aria-label': `用户能看到 ${name}`, title: def ? '默认模型要让用户看到' : on ? '用户能看到' : '用户看不到', disabled: def || Boolean(savingModel),
             onclick: () => void showModel(item.modelRef, !on) }));
       })) : '',
       ui.modelProblem ? el('p', { class: 'err', role: 'alert' }, ui.modelProblem) : '',
       el('div', { class: 'set' }, el('span', {}, '提问的知识库'), el('span', {}, !library.configured ? '还没填' : `${library.name || '已设置'} · ${library.accessible === true ? '能访问' : library.accessible === false ? '账号看不了' : '还没核对'}`)));
     if (hold) ui.settings.querySelector(`[data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });
+  }
+
+  async function officialDefault(modelRef) {
+    if (modelRef !== board.models.defaultModelRef) await savePolicy({ defaultModelRef: modelRef }, modelRef);
+    if (own?.defaultModelRef && !ui.modelProblem) await changeOwn(own.defaultModelRef, { isDefault: false });
+  }
+
+  // ---- the owner's own models: set up once here, no IMA account needed ----
+  let ownBusy = '', ownProblem = '';
+  const ownPath = ref => `own-models${ref ? `/${encodeURIComponent(ref)}` : ''}`;
+  const exhausted = () => time(own?.library.quotaExhaustedUntil) > serverNow();
+  const ownWorks = () => Boolean(own?.ready && !exhausted() && own.models.some(row => row.visible && row.usedToday < row.dailyLimit));
+  async function loadOwn() {
+    try { own = await api('own-models'); } catch (error) { if (error.status === 404) own = null; }
+    if (ui.ready && board) { drawTop(); drawSettings(); drawOwn(); }
+  }
+  const keepOwn = value => { own = value; ownProblem = ''; drawTop(); drawSettings(); drawOwn(); };
+  async function changeOwn(ref, body) {
+    ownBusy = ref; drawOwn();
+    try { keepOwn(await api(ownPath(ref), { method: 'PATCH', body })); } catch (error) { ownProblem = say(error); }
+    ownBusy = ''; drawOwn();
+  }
+  function field(label, props, hint) {
+    const input = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', ...props });
+    return { input, node: el('label', {}, el('span', {}, label), input, hint && el('small', {}, hint)), get value() { return input.value.trim(); } };
+  }
+  const missing = fields => { const empty = fields.find(item => !item.value); empty?.input.focus(); return Boolean(empty); };
+  // One small real request, only when pressed.
+  function tryIt(path, label, good) {
+    const note = el('span', { role: 'status' });
+    return el('div', { class: 'try' }, button(label, async event => {
+      const from = event.currentTarget; from.disabled = true; note.className = ''; note.textContent = '正在试…';
+      try { const result = await api(path, { method: 'POST', body: {} }); note.className = result.ok ? 'good' : 'bad'; note.textContent = result.ok ? good(result) : reasonText(result.code) || '没有通'; }
+      catch (error) { note.className = 'bad'; note.textContent = say(error); }
+      from.disabled = false; void loadOwn();
+    }), note);
+  }
+  function editOwn(from, row) {
+    const name = field('显示的名字', { maxlength: '40', value: row?.name || '' }, '用户在模型列表里看到的');
+    const address = field('接口地址', { inputmode: 'url', value: row?.baseUrl || '' }, '模型商给的 OpenAI 兼容地址，一般以 /v1 结尾');
+    const model = field('模型名', { value: row?.model || '' }, '照模型商写的填，一个字都不能差');
+    const secret = field('密钥', { type: 'password', autocomplete: 'new-password', placeholder: row ? '不改就空着' : '' }, '加密存在服务器上，之后不会再显示');
+    const limit = field('每天最多答几题', { type: 'text', inputmode: 'numeric', value: String(row?.dailyLimit || 200) }, '花的是你自己的钱，用完当天就停');
+    openPop(from, { title: row ? row.name : '添加自己的模型', form: true, ok: row ? '保存' : '添加',
+      extra: el('div', { class: 'fields' }, name.node, address.node, model.node, secret.node, limit.node,
+        row && el('div', { class: 'also' }, tryIt(`${ownPath(row.modelRef)}/test`, '试一下', result => `通了，${((result.firstTextMs || 0) / 1000).toFixed(1)} 秒出字`),
+          row.modelRef !== own.defaultModelRef && button('删除', () => openPop(from.isConnected ? from : ui.own, { title: `删除“${row.name}”？`, text: '用户不能再选它。以前的对话还能看，密钥会一起删掉。', ok: '删除', red: true,
+            run: async () => { keepOwn(await api(ownPath(row.modelRef), { method: 'DELETE' })); } }), 'red'))),
+      run: () => {
+        if (missing([name, address, model, ...(row ? [] : [secret]), limit])) return false;
+        const baseUrl = /^[a-z]+:[/]{2}/iu.test(address.value) ? address.value : `https:${'/'.repeat(2)}${address.value}`;
+        const body = { name: name.value, baseUrl, model: model.value, dailyLimit: Number(limit.value), ...(secret.value ? { apiKey: secret.value } : {}) };
+        return api(ownPath(row?.modelRef), { method: row ? 'PATCH' : 'POST', body }).then(keepOwn);
+      } });
+  }
+  function editLibrary(from) {
+    const { library } = own;
+    const client = field('Client ID', { placeholder: library.configured ? `现在是 ${library.clientId || '已填'}，不改就空着` : '' });
+    const secret = field('API Key', { type: 'password', autocomplete: 'new-password', placeholder: library.keySet ? '不改就空着' : '' }, '加密存在服务器上，之后不会再显示');
+    const base = field('知识库编号', { value: library.knowledgeBaseId || '' }, '开放接口用的编号，和扫码账号用的那个不一样');
+    openPop(from, { title: '连接知识库', text: '自己的模型不走扫码账号，要用 IMA 官方开放接口查资料。只填一次，所有自己的模型共用。', form: true, ok: '保存',
+      extra: el('div', { class: 'fields' }, client.node, secret.node, base.node, library.configured && el('div', { class: 'also' }, tryIt('own-models/library/test', '搜一次试试', result => `通了，找到 ${result.found} 份资料`))),
+      run: () => {
+        if (missing([...(library.configured ? [] : [client, secret]), base])) return false;
+        if (client.value && !secret.value) { secret.input.focus(); return false; }
+        return api('own-models/library', { method: 'PUT', body: { knowledgeBaseId: base.value, ...(client.value ? { clientId: client.value } : {}), ...(secret.value ? { apiKey: secret.value } : {}) } }).then(keepOwn);
+      } });
+  }
+  const tokens = count => count < 10000 ? String(count) : `${(count / 10000).toFixed(1)} 万`;
+  function ownState(row) {
+    if (row.lastError && !(time(row.lastOkAt) > time(row.lastError.at))) return ['bad', `${ago(row.lastError.at)}没答成：${reasonText(row.lastError.code)}`];
+    if (row.usedToday >= row.dailyLimit) return ['bad', `今天 ${row.dailyLimit} 题用完了，明天恢复`];
+    const words = row.tokensToday ? `，用了 ${tokens(row.tokensToday.input + row.tokensToday.output)} token` : '';
+    return ['', `今天 ${row.usedToday} / ${row.dailyLimit} 题${words}`];
+  }
+  function drawOwn() {
+    const key = own && JSON.stringify([own, ownBusy, ownProblem, exhausted(), own.models.map(ownState)]);
+    ui.own.hidden = !own;
+    if (!own || ui.ownKey === key) return;
+    ui.ownKey = key;
+    const hold = ui.own.contains(document.activeElement) && document.activeElement.getAttribute('data-hold');
+    const { library, models } = own, broken = own.reason && own.reason !== 'own_library_not_configured' && own.reason !== 'openapi_quota_exceeded';
+    ui.own.replaceChildren(
+      el('div', { class: 'set' }, el('span', {}, '自己的模型', el('small', {}, broken ? reasonText(own.reason) : models.length ? '在这里配一次就行，不占 IMA 账号' : '接上你自己买的模型，和官方的一起给用户选')),
+        el('button', { class: 'do', type: 'button', 'data-hold': 'own-add', onclick: event => editOwn(event.currentTarget) }, '＋ 添加')),
+      models.length ? el('ul', { class: 'models own' }, models.map(row => {
+        const def = row.modelRef === own.defaultModelRef, [tone, text] = ownState(row), off = Boolean(ownBusy);
+        return el('li', { class: row.visible ? '' : 'no' },
+          el('button', { class: 'name', type: 'button', 'data-hold': `own-edit-${row.modelRef}`, 'aria-label': `修改 ${row.name}`, onclick: event => editOwn(event.currentTarget, row) }, el('span', {}, row.name), el('em', { class: tone }, text)),
+          def ? el('small', {}, '默认') : row.visible && el('button', { class: 'link', type: 'button', disabled: off, onclick: () => void changeOwn(row.modelRef, { isDefault: true }) }, '设为默认'),
+          el('button', { class: 'switch', type: 'button', role: 'switch', 'data-hold': `own-${row.modelRef}`, 'aria-checked': String(row.visible), 'aria-label': `用户能看到 ${row.name}`,
+            title: def ? '默认模型要让用户看到' : !library.configured ? '先连接知识库' : row.visible ? '用户能看到' : '用户看不到', disabled: def || off || (!library.configured && !row.visible), onclick: () => void changeOwn(row.modelRef, { visible: !row.visible }) }));
+      })) : '',
+      models.length || library.configured ? el('div', { class: `set ${library.configured ? '' : 'todo'}` }, el('span', {}, library.configured ? '自己的模型查资料' : '还差一步：连接知识库',
+        el('small', { class: exhausted() ? 'bad' : '' }, !library.configured ? '连上以后，自己的模型才能给用户看' : exhausted() ? `IMA 开放接口今天的额度用完了，${day(library.quotaExhaustedUntil)}恢复` : '走 IMA 官方开放接口')),
+      el('button', { class: `do ${library.configured ? '' : 'main'}`, type: 'button', 'data-hold': 'own-library', onclick: event => editLibrary(event.currentTarget) }, library.configured ? '修改' : '去连接')) : '',
+      ownProblem ? el('p', { class: 'err', role: 'alert' }, ownProblem) : '');
+    if (hold) ui.own.querySelector(`[data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });
   }
 
   // ---- core version ----
@@ -685,7 +801,7 @@
   }
 
   // ---- reading ----
-  function draw() { frame(); drawTop(); drawDay(); drawAccounts(); drawTrail(); drawSettings(); drawCore(); drawLog(); }
+  function draw() { frame(); drawTop(); drawDay(); drawAccounts(); drawTrail(); drawSettings(); drawOwn(); drawCore(); drawLog(); }
   let rounds = 0, loading = null, again = false;
   function wake(ms) { clearTimeout(timer); timer = setTimeout(() => void load(), ms); }
   function load() {
@@ -706,6 +822,7 @@
       draw();
       // Questions refresh with the board; the core version rarely changes unless it is being replaced.
       if (!trail?.pages && !filter.q) void loadTrail();
+      if (rounds % 5 === 0) void loadOwn();
       if (rounds++ % 20 === 0 || operationRunning()) void loadCore();
       wake(operationRunning() ? 1000 : POLL_MS);
     } catch (error) {
