@@ -65,9 +65,10 @@ function taskIndex(store, now) {
       bucket.unattributed[row.outcome] += delta;
       return;
     }
-    const account = bucket.accounts.get(row.accountId) || { ...histogram(), durations: new Map() };
+    const account = bucket.accounts.get(row.accountId) || { ...histogram(), backup: histogram(), durations: new Map() };
     bucket.accounts.set(row.accountId, account);
     account[row.outcome] += delta;
+    if (row.backup) account.backup[row.outcome] += delta;
     if (delta === 1 && row.duration !== null) account.durations.set(row.id, row.duration);
     if (delta < 0) account.durations.delete(row.id);
     if (!account.succeeded && !account.failed) bucket.accounts.delete(row.accountId);
@@ -88,7 +89,7 @@ function taskIndex(store, now) {
       const hour = Math.floor(end / HOUR);
       if (hour <= current - RETAIN_HOURS) return;
       const received = count(trace.receivedAt);
-      row = { id, hour, accountId, outcome: status,
+      row = { id, hour, accountId, outcome: status, backup: task.backup === true,
         duration: status === 'succeeded' && received !== null && end >= received ? end - received : null };
     } else return;
     entries.set(id, row);
@@ -127,10 +128,12 @@ function taskIndex(store, now) {
           totals.unattributed[field] += bucket.unattributed[field];
         }
         for (const [id, row] of bucket.accounts) {
-          const account = totals.accounts.get(id) || { ...histogram(), durations: [] };
+          const account = totals.accounts.get(id) || { ...histogram(), backup: histogram(), durations: [] };
           totals.accounts.set(id, account);
           account.succeeded += row.succeeded;
           account.failed += row.failed;
+          account.backup.succeeded += row.backup.succeeded;
+          account.backup.failed += row.backup.failed;
           for (const duration of row.durations.values()) account.durations.push(duration);
         }
       }
@@ -165,7 +168,28 @@ function actionList(state, pool, readiness, enroll) {
   return actions;
 }
 
-function modelFacts(kernel) {
+function renewalFacts(row, raw, account, state, history, time, unconfirmed) {
+  const auth = account?.client?.getAuthStatus?.(time);
+  const maintenance = auth?.maintenance;
+  const stored = raw?.runtime;
+  const tokenExpiresAt = instant((auth?.tokenExpiresAt ?? stored?.tokenExpiresAt) || null);
+  const hasRefresh = stored?.hasRefreshCredentials ?? row.health?.refreshable ??
+    account?.client?.hasUsableRefreshCredentials?.(time);
+  const untilAt = hasRefresh ? instant((auth?.refreshTokenExpiresAt ?? stored?.refreshTokenExpiresAt) || null) : null;
+  const expired = untilAt !== null && Date.parse(untilAt) <= time;
+  const automatic = Boolean(hasRefresh && !expired && !unconfirmed && state !== 'needs_login' && state !== 'disabled' &&
+    (account?.client?.hasUsableRefreshCredentials?.(time) ?? false) &&
+    ['scheduled', 'checking', 'retry_wait'].includes(maintenance?.state));
+  const live = instant(auth?.lastRefreshAt);
+  const recorded = history?.byAccount?.get(row.id)?.findLast(event => event.to === 'renewed')?.at;
+  const lastRenewedAt = !recorded || (live && live > recorded) ? live : recorded;
+  return { automatic, state: state === 'disabled' ? 'off' : expired || unconfirmed || state === 'needs_login' ? 'needs_scan' :
+    automatic ? maintenance.state : 'off', lastRenewedAt, lastCheckAt: instant(maintenance?.lastCheckAt),
+    nextCheckAt: automatic ? instant(maintenance?.nextCheckAt) : null,
+    tokenExpiresAt, untilAt, failures: count(maintenance?.failures) };
+}
+
+function modelFacts(kernel, today) {
   const status = kernel?.adminStatus?.();
   const followOfficial = status?.policy?.followOfficial === true;
   const policy = followOfficial ? status?.officialPolicy : status?.policy;
@@ -178,8 +202,21 @@ function modelFacts(kernel) {
         enabled: Array.isArray(policy?.allowedModelRefs) ? policy.allowedModelRefs.includes(row.modelRef) : null });
     }
   }
+  const backupId = status?.policy?.backup?.accountId;
+  const backup = kernel?.backupStatus?.(backupId && today ? today.accounts.get(backupId)?.backup || histogram() : null) ??
+    { state: 'none', accountId: null, accountName: null, name: null, covers: null, reason: null, today: null, lastTest: null, candidates: [], unreadable: [] };
+  const alias = status?.policy?.backup && kernel?.coveredOfficial?.(status.policy.backup, true)?.modelRef;
+  if (alias && alias !== backup.covers.modelRef) items.delete(alias);
+  if (backup.covers) items.set(backup.covers.modelRef, { ...items.get(backup.covers.modelRef),
+    modelRef: backup.covers.modelRef, name: backup.covers.name, isNew: items.get(backup.covers.modelRef)?.isNew ?? false,
+    enabled: policy?.allowedModelRefs?.includes(backup.covers.modelRef) && !status.policy.hiddenModelRefs?.includes(backup.covers.modelRef) });
+  for (const row of items.values()) {
+    const route = kernel?.routes?.(kernel.pool.accounts, { modelRef: row.modelRef, mode: 'quick' }, false, true)?.[0]
+      || kernel?.routes?.(kernel.pool.accounts, { modelRef: row.modelRef, mode: 'deep' }, false, true)?.[0];
+    row.route = route ? route.backup ? 'backup' : 'official' : 'none';
+  }
   return {
-    followOfficial,
+    backup, followOfficial,
     defaultModelRef: /^[a-f0-9]{64}$/u.test(policy?.defaultModelRef || '') ? policy.defaultModelRef : null,
     items: [...items.values()],
     hiddenModelRefs: status?.policy?.hiddenModelRefs || [],
@@ -187,12 +224,13 @@ function modelFacts(kernel) {
   };
 }
 
-function serviceState({ hasEvidence, configured, total, maintenance, ready, limit, needsAttention, accountsAvailable }) {
+function serviceState({ hasEvidence, configured, total, maintenance, ready, limit, needsAttention, accountsAvailable, onBackup }) {
   if (!hasEvidence) return { state: 'unknown', reasons: ['account_evidence_unavailable'] };
   if (maintenance) return { state: 'maintenance', reasons: ['maintenance_active'] };
   if (!configured || total === 0) return { state: 'setup', reasons: [configured ? 'no_accounts_configured' : 'library_unconfigured'] };
   if (ready === false) return { state: 'down', reasons: ['persistence_unavailable'] };
   if (limit === null || accountsAvailable === null) return { state: 'unknown', reasons: ['capacity_unavailable'] };
+  if (onBackup) return { state: 'attention', reasons: ['running_on_backup'] };
   if (!limit || !accountsAvailable) return { state: 'down', reasons: ['no_account_can_answer'] };
   if (needsAttention) return { state: 'attention', reasons: ['accounts_need_attention'] };
   return { state: 'ok', reasons: [] };
@@ -217,6 +255,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
     const queue = askQueue?.stats?.();
     const today = stats?.available ? stats.today(time, utcOffset) : null;
     const unknownToday = !stats?.available;
+    const models = modelFacts(kernel, today);
     const activeByAccount = new Map();
     let pending = 0;
     for (const row of stats?.available ? stats.active.values() : []) {
@@ -246,6 +285,9 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       const resting = count(pooled?.cooldownUntil);
       return {
         id: row.id, name: row.name, state,
+        knowledge: typeof pooled?.knowledgeReady === 'boolean' ? pooled.knowledgeReady : row.health?.knowledge_ready ?? null,
+        renewal: renewalFacts(row, raw.get(row.id), pooled, state, accountHistory, time, pool?.refreshJournal?.unconfirmed(row.id)),
+        official: kernel?.officialStatus?.(pooled) ?? { ok: null, reason: 'policy_unavailable' },
         evidence: { kind: text(observed?.evidence?.kind), at: instant(observed?.evidence?.at) },
         answering: answeringCount > 0 ? { count: answeringCount,
           startedAt: hasAllStarts ? instant(Math.min(...active.map(row => row.start))) : null,
@@ -262,7 +304,8 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
 
     const hasEvidence = typeof accountEvidence === 'function' && accounts.every(row => row.state !== null);
     const accountsAvailable = hasEvidence && Array.isArray(ready?.accounts)
-      ? accounts.filter(row => ['available', 'answering'].includes(row.state) &&
+      ? accounts.filter(row => (['available', 'answering'].includes(row.state) ||
+          (models.backup.state === 'active' && models.backup.accountId === row.id && row.state === 'unconfirmed')) &&
         ['ready', 'busy'].includes(policyReady.get(row.id)?.state)).length : null;
     const readinessCapacity = count(ready?.capacity), maximum = count(queue?.maxConcurrent);
     const limit = readinessCapacity === null || maximum === null ? null : Math.min(readinessCapacity, maximum);
@@ -273,14 +316,14 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       schema: 'imapy_admin_board_v1',
       observedAt: instant(time),
       service: serviceState({ hasEvidence, configured, total: rows.length, maintenance: maintenance(),
-        ready: accountDirectory.persistenceReady, limit, accountsAvailable, needsAttention }),
+        ready: accountDirectory.persistenceReady, limit, accountsAvailable, needsAttention, onBackup: models.backup.state === 'active' }),
       capacity: { accountsAvailable, accountsTotal: rows.length, canAnswerAtOnce: hasEvidence ? limit : null,
         answering: count(queue?.activeRequests), queued: queued === null || unknownToday ? null : queued + pending },
       today: { timezone: timezone(utcOffset), succeeded: unknownToday ? null : today?.counts.succeeded ?? 0,
         failed: unknownToday ? null : today?.counts.failed ?? 0,
         hours: unknownToday ? perHour().map(({ hour }) => ({ hour, succeeded: null, failed: null })) : today?.hours || perHour() },
       accounts,
-      models: modelFacts(kernel),
+      models,
       library: { configured, name: null, accessible: access.includes(true) ? true :
         access.length > 0 && access.every(value => value === false) ? false : null },
       events,

@@ -15,8 +15,8 @@
     {
       "file": "packages/ima-core/src/ima-web-protocol-client.js",
       "originalSha256": "420b09e44583ae4dd60b56eb1ec765a9baa88ec745e22361f5db25c27b1eac8a",
-      "currentSha256": "1228a68f04e673523c6aee0e7fb21595277a5504a7b21fac499167e39755e41e",
-      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration. Filter the official built-in model catalog per row while preserving model references and the catalog digest format; synthetic only."
+      "currentSha256": "f4b613b9c6338eba934fc14d1920658a30e4bdbaf95aed17c441cffa317c57bb",
+      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration. Filter the official built-in model catalog per row while preserving model references and the catalog digest format; synthetic only. Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only."
     },
     {
       "file": "packages/ima-core/src/scoped-agent-checkpoint.js",
@@ -65,6 +65,18 @@
       "originalSha256": "2cc6a9021c5808c7392f5fa97c06637275368c970a13acc78beca5c6d17241c1",
       "currentSha256": "3e5b305796bbaa69517f41ff4e0fb3ccf9081e74ae7bf46b573f6a3298076255",
       "reason": "Release metadata version only; protocol behavior unchanged."
+    },
+    {
+      "file": "packages/ima-core/src/general-session-checkpoint.js",
+      "originalSha256": "51cb0dafce05f2b95c92c7ff9dea7275faeaab0b9e9b69ef141d7630af7fca7e",
+      "currentSha256": "16f719b1eef74c4d6d536bcb370223be451f7065ec3fcabe4f3e5f53a5d96a17",
+      "reason": "Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only."
+    },
+    {
+      "file": "packages/ima-core/src/session-checkpoint.js",
+      "originalSha256": "56be8be82cdcf22c836c80a6bdf8842ad4c8b05fdc34813fce0b6f28007caddb",
+      "currentSha256": "6d3b0b5a1d12b658017f017f9d3d57a69aced5ae0b781cd68a4b2a84c2266506",
+      "reason": "Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only."
     }
   ],
   "addedFiles": [

@@ -56,7 +56,7 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
   const failedRow = record => ({ taskId: record.taskId, accountId: record.accountId, conversationId: record.conversationId,
     application: record.application, internal: true, status: 'failed', reason: reasonOf(record.reason),
     receivedAt: record.receivedAt || record.at, startedAt: null, sentAt: null, firstTextAt: null,
-    finishedAt: record.at, web: null, model: null });
+    finishedAt: record.at, web: null, model: null, backup: record.backup === true });
   const put = (id, task) => {
     const old = indexed.get(id);
     if (old) place(old, true);
@@ -70,7 +70,7 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
     const ref = modelRefOf(task);
     const row = { taskId: id, conversationId: conversationOf(task), application: task.applicationKey || task.scope,
       internal: task.scope === 'internal', model: /^[a-f0-9]{64}$/u.test(ref || '') ? { ref, name: null } : null,
-      web: webOf(task), status: task.status, reason: reasonOf(trace.terminalReason),
+      web: webOf(task), backup: task.backup === true, status: task.status, reason: reasonOf(trace.terminalReason),
       receivedAt: iso(trace.receivedAt ?? task.createdAt), startedAt: iso(trace.executionStartedAt ?? task.accountAcquiredAt),
       sentAt: iso(trace.dispatchedAt), firstTextAt: iso(trace.firstAnswerDeltaAt), finishedAt: iso(trace.terminalAt),
       accountId: accountOf(task), requestKey: task.requestKey };

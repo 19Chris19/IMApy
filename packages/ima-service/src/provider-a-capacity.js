@@ -13,7 +13,7 @@ function providerAExecutionCapacity({ pool, webReadiness, airPolicyCapacity }) {
     return cap(pool, airPolicyCapacity.accounts().reduce((sum, account) => {
       if (seen.has(account.id)) return sum;
       seen.add(account.id);
-      if (account.disabled || account.loginFailed || account.maintenanceOperation || account.cooldownUntil > now) return sum;
+      if (account.disabled || account.loginFailed || account.knowledgeReady === false || account.maintenanceOperation || account.cooldownUntil > now) return sum;
       const slots = [];
       if (classicAccounts.has(account.id)) slots.push(pool.accountCapacity?.(account, { mode: 'classic_knowledge' }) ?? account.maxConcurrent);
       for (const policy of POLICIES) {
@@ -22,7 +22,7 @@ function providerAExecutionCapacity({ pool, webReadiness, airPolicyCapacity }) {
         slots.push(pool.accountCapacity?.(account, { retrievalPolicy: policy }) ?? account.maxConcurrent);
       }
       const kernelSlots = pool.kernelAccountCapacity?.(account) ?? 0;
-      if (kernelSlots && pool.imapyKernel.baseEligible(account)) slots.push(kernelSlots);
+      if (kernelSlots && pool.imapyKernel.accountStatus(pool.accounts.find(a => a.id === account.id) || account).ready) slots.push(kernelSlots);
       return sum + Math.max(0, ...slots);
     }, 0));
   }

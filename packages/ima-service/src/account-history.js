@@ -14,7 +14,7 @@ const REFUSALS = new Set(['queue_full', 'no_ready_account', 'service_draining', 
   'idempotency_key_required', 'idempotency_conflict', 'conversation_busy', 'conversation_not_found', 'invalid_application_identity',
   'knowledge_agent_unavailable', 'model_selection_required', 'model_selection_invalid', 'bot_mode_unavailable', 'bot_policy_unavailable']);
 const STATES = new Set(['available', 'resting', 'needs_login', 'disabled']);
-const EVENTS = new Set(['added', 'deleted', 'login_restored', 'renewed', 'check_failed']);
+const EVENTS = new Set(['added', 'deleted', 'login_restored', 'renewed', 'check_failed', 'backup_on', 'backup_off']);
 const CAUSES = new Set(['startup', 'account_sync', 'question', 'check', 'refresh', 'cooldown_elapsed']);
 const iso = value => {
   const time = typeof value === 'number' ? value : Date.parse(value);
@@ -30,7 +30,7 @@ function project(row) {
   if (!at) return null;
   if (row.kind === 'refused') return { at, kind: row.kind, code: REFUSALS.has(row.code) ? row.code : safeTaskFailureReason(row.code, 'task_request_failed'),
     application: application(row.application), conversationId: identifier(row.conversationId), requestKey: requestKey(row.requestKey) };
-  if (row.kind === 'ask_failed' && identifier(row.taskId)) return { at, kind: row.kind, taskId: row.taskId,
+  if (row.kind === 'ask_failed' && identifier(row.taskId)) return { at, kind: row.kind, taskId: row.taskId, ...(row.backup === true ? { backup: true } : {}),
     conversationId: identifier(row.conversationId), application: application(row.application),
     accountId: text(row.accountId), reason: identifier(row.reason), receivedAt: iso(row.receivedAt) };
   if (!text(row.accountId) || !(STATES.has(row.to) || EVENTS.has(row.to)) || !CAUSES.has(row.cause)) return null;

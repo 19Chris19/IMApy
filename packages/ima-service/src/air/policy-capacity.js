@@ -33,10 +33,10 @@ class AirPolicyCapacity {
     return { generation: this.generation, ...value };
   }
 
-  eligible(account, policy) {
+  eligible(account, policy, { ignoreTransient = false } = {}) {
     if (this.directory.persistenceReady === false) return false;
-    if (!POLICIES.includes(policy) || !account || account.loginFailed || account.disabled || account.maintenanceOperation
-        || Number(account.cooldownUntil || 0) > this.now()) return false;
+    if (!POLICIES.includes(policy) || !account || account.loginFailed || account.disabled || account.knowledgeReady === false ||
+        (!ignoreTransient && (account.maintenanceOperation || Number(account.cooldownUntil || 0) > this.now()))) return false;
     if (policy === 'knowledge_agent') return this.nativeQualified(account);
     const lane = account.routingLane || 'flex';
     if (lane !== 'flex' && lane !== (policy === 'group_knowledge' ? 'knowledge' : 'agent')) return false;

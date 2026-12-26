@@ -62,6 +62,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 选对库 | 两个库，确认不会串 | 原项目 `480d7d3` 的 `docs/IMAPY_BOT_TWO_LIBRARY_ACCEPTANCE.md` |
 | 问答 | 机器人走新内核 | 原项目 `480d7d3` 的 `test/bot-knowledge-imapy.test.js` |
 | 问答 | 服务版 `deep-ask` 转持久任务（默认关闭）：响应和事件与旧路逐项对照；断开、排队、停止、三处崩溃、开关前后切换和换回旧程序，同一请求键都只问一次 | `packages/ima-service/test/deep-ask-task.test.mjs`、`deep-ask-task-contract.test.js` |
+| 兜底账号 | 服务版用合成名单和本机假 IMA 验证官方优先、额度拒绝后下一题改派、恢复官方、同账号续问和重启、旧模型消失时保留恢复错误，以及管理接口和普通用户模型标识 | `packages/ima-service/test/backup-account.test.js` |
 | 引用 | 最近几次来源计数修复，含旧协议漏计；服务版换用 `ima-core` 前后逐字段对照 | `tests/unit/context-reference-sources.test.mjs`、`packages/ima-service/test/core-replacement.test.js` |
 | 续期 | 服务版续期先记录再发出（默认关闭）：发出前、发出后没收到、收到后没存好三处崩溃，重启后都不再续期，账号标成等人重新登录；退回检查会拒绝 | `packages/ima-service/test/refresh-journal.test.mjs` |
 | 断线恢复 | 问题已发出后进程崩溃，不重复提问 | [持久任务测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/durable-qa-tasks.test.js) |
@@ -85,6 +86,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 扫码 | 服务版新登录对真实 IMA 扫码；后台无界面浏览器取得的设备信息能不能用来提问 | 没有 |
 | 装机引导接口 | 主程序的引导页；对真实 IMA 扫码和测试提问；真实 IMA 对不属于该库的账号、额度用完时怎么回答 | 没有 |
 | 问答 | 服务版 `deep-ask` 转持久任务接真实机器人和真实 IMA | 没有 |
+| 兜底账号 | 真实自定义模型条目结构、真实共享知识库问答、真实端点调用和费用 | 没有 |
 | 续期 | 服务版续期先记录再发出，对真实 IMA 续期 | 没有 |
 | 续期 | 跨天自动续期 | [refresh.json](../reports/public/refresh.json) 写明未验证；服务版没有找到专门记录 |
 | 账号过期提醒 | 主动通知到人；目前没有这个功能 | [后台说明](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/ADMIN_OPERATIONS.md)写明不具备 |

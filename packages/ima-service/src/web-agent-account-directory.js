@@ -136,6 +136,7 @@ class WebAgentAccountDirectory {
         loginFailed: loginFailed(account.runtime),
         loginFailedBy: account.runtime.loginFailedBy,
         lastCheckAt: account.runtime.lastCheckAt,
+        knowledgeReady: account.runtime.knowledgeReady,
         lastAnswerAt: account.runtime.lastAnswerAt,
         disabled: account.runtime.disabled,
         disabledReason: account.runtime.disabledReason,
@@ -439,7 +440,7 @@ class WebAgentAccountDirectory {
       account.runtime.sessionValid = outcome.sessionValid;
     }
     if (outcome.checkedAt && outcome.code === 'ok') account.runtime.lastSuccessfulCheckAt = checkedAt;
-    if (outcome.knowledgeReady === null || typeof outcome.knowledgeReady === 'boolean') {
+    if (typeof outcome.knowledgeReady === 'boolean') {
       account.runtime.knowledgeReady = outcome.knowledgeReady;
     }
     if (outcome.webReady === null || typeof outcome.webReady === 'boolean') {

@@ -8,6 +8,9 @@ const { readDeviceContexts } = require('./device-context-store');
 const { parseIMAWebAgentStream } = require('../../ima-core/src/ima-upstream-protocol');
 const { classifyIMAKnowledgeAgentSource } = require('../../ima-core/src/ima-knowledge-agent-contract');
 const chat = require('./chat-presentation');
+const { DEFAULT_QUESTION, runOneQuestionProbe } = require('./web-readiness');
+const { classifyAccountHealthError } = require('./account-health');
+const { safeTaskFailureReason } = require('./durable-qa-failure');
 const VERSION = 'imapy_chat_v1';
 const fault = (code, statusCode = 409) => Object.assign(new Error(code), { code, statusCode });
 function selection(value) {
@@ -17,6 +20,10 @@ function selection(value) {
   return { modelRef: value.modelRef, mode: value.mode };
 }
 const clone = v => structuredClone(v);
+const refValid = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
+const normalizedName = value => value.toLowerCase().replace(/[\s_-]/gu, '');
+const OFFICIAL_RETRY_MS = 10 * 60 * 1000;
+const publicModel = (model, ref, name) => ({ ...model, modelRef: ref, name });
 // Provider stores a keyed base64url identity; the independent SDK requires hex.
 // Keep Provider's persisted identity unchanged and derive only the protocol binding.
 function protocolPrincipal(value){
@@ -88,6 +95,8 @@ class ImapyKernel {
     this.protocolFactory = protocolFactory; this.catalogs = new Map(); this.inflight = new Map();
     this.policy = { defaultModelRef: '', allowedModelRefs: [] };
     this.policyReady = true;
+    this.refusedOfficial = new Map();
+    this.lastBackupTest = null;
     if (policyPath) {
       try {
         const st = fs.lstatSync(policyPath, { throwIfNoEntry: false });
@@ -117,22 +126,30 @@ class ImapyKernel {
         (v.followOfficial !== undefined && typeof v.followOfficial !== 'boolean') ||
         (v.hiddenModelRefs !== undefined && (!Array.isArray(v.hiddenModelRefs) || v.hiddenModelRefs.length > 256 ||
           v.hiddenModelRefs.some(x => !/^[a-f0-9]{64}$/.test(x)) || v.hiddenModelRefs.includes(v.defaultModelRef)))) throw fault('model_policy_invalid', 400);
+    const backup = Object.hasOwn(v, 'backup') ? v.backup : this.policy.backup;
+    if (backup !== undefined && backup !== null && (!backup || typeof backup.accountId !== 'string' || !backup.accountId ||
+        !refValid(backup.modelRef) || !refValid(backup.coversModelRef) || typeof backup.coversName !== 'string' ||
+        !backup.coversName.trim() || backup.coversName.length > 256 || /[\u0000-\u001f\u007f]/u.test(backup.coversName))) throw fault('model_policy_invalid', 400);
     return { defaultModelRef: v.defaultModelRef, allowedModelRefs: [...new Set(v.allowedModelRefs)],
+      ...(backup ? { backup: { accountId: backup.accountId, modelRef: backup.modelRef,
+        coversModelRef: backup.coversModelRef, coversName: backup.coversName } } : {}),
       ...(v.followOfficial === true ? { followOfficial: true } : {}),
-      ...(v.followOfficial === true && v.hiddenModelRefs?.length ? { hiddenModelRefs: [...new Set(v.hiddenModelRefs)] } : {}) };
+      ...(v.hiddenModelRefs?.length ? { hiddenModelRefs: [...new Set(v.hiddenModelRefs)] } : {}) };
   }
   setPolicy(value) {
     // A caller that does not know about hidden models must not make them visible again.
     if (value?.followOfficial === true && value.hiddenModelRefs === undefined && this.policy.hiddenModelRefs) {
       value = { ...value, hiddenModelRefs: this.policy.hiddenModelRefs.filter(ref => ref !== value.defaultModelRef) };
     }
-    let next = this.validatePolicy(value);
-    const models = next.followOfficial ? [...this.officialModels().values()] :
-      [...this.catalogs.values()].filter(c => c.expiresAt > this.now()).flatMap(c => c.catalog.models);
+    const next = this.validatePolicy(value && { ...value, backup: this.policy.backup });
+    const models = [...this.visibleModels(this.eligibleAccounts({}), false, next).values()];
     if (!models.some(m => m.modelRef === next.defaultModelRef && m.modes.quick)) throw fault('model_default_quick_unavailable');
-    const refs = new Set(models.map(m => m.modelRef));
-    if (next.followOfficial) next = this.validatePolicy({ ...next, allowedModelRefs: [...refs].filter(ref => !next.hiddenModelRefs?.includes(ref)) });
-    else if (next.allowedModelRefs.some(x => !refs.has(x))) throw fault('model_policy_catalog_unproved');
+    const known = new Set(models.map(m => m.modelRef));
+    if (next.followOfficial) next.allowedModelRefs = [...known];
+    else if (next.allowedModelRefs.some(ref => !known.has(ref))) throw fault('model_policy_catalog_unproved');
+    return this.savePolicy(next);
+  }
+  savePolicy(next) {
     if (!this.policyPath) throw fault('model_policy_storage_unavailable', 503);
     fs.mkdirSync(path.dirname(this.policyPath), { recursive: true, mode: 0o700 });
     const temp = this.policyPath + '.' + randomUUID(); let fd;
@@ -142,9 +159,133 @@ class ImapyKernel {
     } catch { this.policyReady = false; throw fault('model_policy_storage_unavailable', 503); }
     finally { if (fd !== undefined) fs.closeSync(fd); if (fs.existsSync(temp)) fs.unlinkSync(temp); }
   }
+  setBackup(value) {
+    const account = this.pool.accounts.find(a => a.id === value?.accountId);
+    const custom = account && this.cached(account)?.customModels?.find(m => m.modelRef === value.modelRef);
+    if (!custom) throw fault('backup_model_unproved');
+    const official = this.officialModels(undefined, true).get(value.coversModelRef);
+    if (!official) throw fault('backup_cover_unproved');
+    const backup = { accountId: account.id, modelRef: custom.modelRef, coversModelRef: official.modelRef, coversName: official.name };
+    // Older readers require a valid default and a nonempty allow list. Use
+    // today's effective default when bootstrapping a follow-official file.
+    const defaultModelRef = this.policy.defaultModelRef || this.officialPolicy(undefined, true).defaultModelRef || official.modelRef;
+    const allowedModelRefs = [...new Set([...this.policy.allowedModelRefs, defaultModelRef])];
+    this.savePolicy(this.validatePolicy({ ...this.policy, backup, defaultModelRef, allowedModelRefs }));
+    this.lastBackupTest = null;
+    this.pool._notifyAvailability?.();
+  }
+  deleteBackup() {
+    if (!this.policy.backup) return;
+    this.savePolicy(this.validatePolicy({ ...this.policy, backup: null }));
+    this.lastBackupTest = null;
+    this.pool._notifyAvailability?.();
+  }
+  accountRouteReason(a) {
+    if (!a) return 'account_missing';
+    if (a.loginFailed) return 'login_expired';
+    if (a.disabled) return 'account_disabled';
+    if (a.knowledgeReady === false) return 'knowledge_base_unavailable';
+    if (!this.device(a)) return 'device_context_missing';
+    if (!protocolPrincipal(a.principalFingerprint)) return 'principal_unproved';
+    if (!this.baseEligible(a)) return 'account_unavailable';
+    return this.resting(a) ? 'account_resting' : null;
+  }
+  officialStatus(a) {
+    if (!this.enabled || !this.policyReady) return { ok: null, reason: 'policy_unavailable' };
+    const backup = this.policy.backup, covered = this.coveredOfficial(backup, true);
+    const ref = backup ? covered?.modelRef : this.effectivePolicy(undefined, true).defaultModelRef;
+    const reason = this.accountRouteReason(a);
+    if (reason) return { ok: false, reason };
+    const catalog = this.cached(a, true);
+    if (!catalog) return { ok: null, reason: 'catalog_unavailable' };
+    if (!ref || !catalog.models.some(m => m.modelRef === ref && m.modes.quick)) return { ok: false, reason: 'model_unavailable' };
+    if (!this.allowed(backup?.coversModelRef || ref, this.policy, covered)) return { ok: false, reason: 'model_hidden' };
+    if (this.refused(a, ref)) return { ok: false, reason: 'model_refused' };
+    return { ok: true, reason: null };
+  }
+  backupStatus(today = null) {
+    const official = this.officialModels(undefined, true);
+    const candidates = [], unreadable = [];
+    for (const a of this.pool.accounts) {
+      const catalog = this.cached(a, true);
+      for (const m of catalog?.customModels || []) {
+        const match = this.uniqueName(official.values(), m.name);
+        candidates.push({ accountId: a.id, accountName: a.name, modelRef: m.modelRef, name: m.name,
+          coversModelRef: match?.modelRef ?? null, coversName: match?.name ?? null });
+      }
+      for (const { fields } of catalog?.customUnreadable || []) unreadable.push({ accountId: a.id, accountName: a.name, fields });
+    }
+    const backup = this.policy.backup;
+    const a = backup && this.pool.accounts.find(account => account.id === backup.accountId);
+    const catalog = a && this.cached(a, true);
+    const custom = catalog?.customModels?.find(m => m.modelRef === backup.modelRef);
+    const covered = this.coveredOfficial(backup, true);
+    const reason = backup ? this.accountRouteReason(a) || (!this.allowed(backup.coversModelRef, this.policy, covered) ? 'model_hidden' :
+      !catalog ? 'catalog_unavailable' : !custom ? 'custom_model_unavailable' : !custom.modes.quick ? 'quick_unavailable' : null) : null;
+    const state = backup ? reason ? 'unusable' : this.pool.accounts.some(account => this.officialStatus(account).ok !== false) ? 'standby' : 'active'
+      : candidates.length || unreadable.length ? 'found' : 'none';
+    return { state, accountId: backup?.accountId ?? null, accountName: a?.name ?? null, name: custom?.name ?? null,
+      covers: backup ? { modelRef: backup.coversModelRef, name: backup.coversName } : null, reason, today,
+      lastTest: this.lastBackupTest, candidates, unreadable };
+  }
+  async testBackup(timeoutMs = 60000) {
+    const backup = this.policy.backup;
+    const a = backup && this.pool.accounts.find(account => account.id === backup.accountId);
+    if (!a || this.accountRouteReason(a) || !this.cached(a)?.customModels?.some(m => m.modelRef === backup.modelRef && m.modes.quick)) {
+      throw fault('backup_model_unproved');
+    }
+    return this.pool._runMaintenanceOperation(a, 'backup_test', async () => {
+      const controller = new AbortController(), started = this.now();
+      const modelRoute = { account: a, modelRef: backup.modelRef, publicRef: backup.coversModelRef,
+        name: backup.coversName, backup: true, key: this.key(a) };
+      let firstTextMs = null, code = 'ok';
+      try {
+        const { requests, terminals } = await runOneQuestionProbe({
+          controller, timeoutMs, stream: options => this.stream(a, { ...options, modelRoute,
+            modelSelection: { modelRef: backup.coversModelRef, mode: 'quick' }, question: DEFAULT_QUESTION, backupProbe: true }),
+          onEvent: event => {
+            if (event.type === 'delta' && event.text?.trim()) firstTextMs ??= Math.max(0, this.now() - started);
+          },
+        });
+        if (requests !== 1 || terminals !== 1 || firstTextMs === null) code = 'probe_evidence_insufficient';
+      } catch (error) {
+        if (error.code === 'ima_web_auth_denied' && this.key(a) === modelRoute.key) {
+          await this.pool._recordQuestionAuthFailure(a, error).catch(() => {});
+        }
+        code = ['probe_timeout', 'probe_duplicate_request', 'probe_cancelled'].includes(error.message) ? error.message :
+          safeTaskFailureReason(error.code, classifyAccountHealthError(error));
+      } finally { controller.abort(); }
+      const ok = code === 'ok';
+      if (this.policy.backup === backup) this.lastBackupTest = { ok, code, at: new Date(this.now()).toISOString() };
+      return { ok, code, firstTextMs };
+    });
+  }
+  onRoutedQuestion(route, taskId) {
+    const backup = this.policy.backup;
+    if (!route.backup && route.publicRef !== backup?.coversModelRef) return;
+    if (Boolean(this.runningOnBackup) === route.backup) return;
+    this.runningOnBackup = route.backup;
+    this.accountHistory?.append({ accountId: route.account.id, accountName: route.account.name, cause: 'question',
+      to: route.backup ? 'backup_on' : 'backup_off', taskId });
+  }
+  attachAccountHistory(history) {
+    this.accountHistory = history;
+    this.runningOnBackup = history?.changes.findLast(row => ['backup_on', 'backup_off'].includes(row.to))?.to === 'backup_on';
+  }
   key(account) { return createHash('sha256').update(JSON.stringify([account.id, account.principalFingerprint, account.client.credentialGeneration, account.client.headers])).digest('hex'); }
-  baseEligible(a) { return !a.disabled && !a.maintenanceOperation && this.pool.persistenceReady?.() !== false &&
-    !a.client.pendingCredentialPersistence && !a.client.credentialWritesSuspended && (!this.pool.webReadiness || this.pool.webReadiness(a)); }
+  baseEligible(a) {
+    return !a.disabled && !a.loginFailed && a.knowledgeReady !== false && this.pool.persistenceReady?.() !== false &&
+      !a.client.pendingCredentialPersistence && !a.client.credentialWritesSuspended &&
+      (!this.pool.webReadiness || this.pool.webReadiness(a, { ignoreTransient: true }));
+  }
+  resting(a) {
+    const state = this.pool.elastic?.state(a);
+    return a.cooldownUntil > this.now() || Boolean(state?.failureStreak && state.nextStartAt > this.now());
+  }
+  cached(a, allowExpired = false) {
+    const row = this.catalogs.get(a.id);
+    return row?.key === this.key(a) && (allowExpired || row.expiresAt > this.now()) ? row.catalog : null;
+  }
   device(a) { const d = this.deviceProvider(a); return d && typeof d.uskey === 'string' && d.uskey.length && typeof d.uskey_bus_infos_input === 'string' && d.uskey_bus_infos_input.length ? d : null; }
   protocolHeaders(account) {
     const headers = { ...account.client.headers, extension_version: '' };
@@ -156,7 +297,7 @@ class ImapyKernel {
     return headers;
   }
   async checkAccount(a, signal) {
-    const client = this.protocolFactory({ headers: this.protocolHeaders(a), deviceInfo: this.device(a), now: this.now,
+    const client = this.protocolFactory({ customModels: true, headers: this.protocolHeaders(a), deviceInfo: this.device(a), now: this.now,
       fetchImpl: (url, options) => a.client._fetch(url, options) });
     const result = { code: 'ok', sessionValid: null, knowledgeReady: null, webReady: null };
     const key = this.key(a);
@@ -168,8 +309,8 @@ class ImapyKernel {
       result.sessionValid = true;
       client.selectKnowledgeBase({ catalog: libraries, knowledgeBaseId: a.knowledgeBaseId || a.client.knowledgeBaseId });
       result.knowledgeReady = true;
-      result.webReady = Boolean(protocolPrincipal(a.principalFingerprint) && this.policyReady && models.models.some(model =>
-        (this.policy.followOfficial ? !this.policy.hiddenModelRefs?.includes(model.modelRef) : this.policy.allowedModelRefs.includes(model.modelRef)) && Object.keys(model.modes).length));
+      result.webReady = Boolean(protocolPrincipal(a.principalFingerprint) && this.policyReady &&
+        this.visibleModels([a], false, this.policy, true).size);
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
       if (error.code === 'ima_web_auth_denied') {
@@ -196,7 +337,7 @@ class ImapyKernel {
     // The bounded shared read owns its timeout; cancelling one browser does not cancel another caller.
     if (!this.inflight.has(key)) {
       const pending = (async () => {
-        const p = this.protocolFactory({ headers: this.protocolHeaders(a), now: this.now,
+        const p = this.protocolFactory({ customModels: true, headers: this.protocolHeaders(a), now: this.now,
           fetchImpl: (u, o) => a.client._fetch(u, o) });
         const catalog = await p.getModels({ signal: AbortSignal.timeout(10000) });
         if (!this.keepCatalog(a, key, catalog)) throw fault('model_catalog_stale');
@@ -218,49 +359,144 @@ class ImapyKernel {
     }
     return models;
   }
-  officialPolicy(accounts, allowExpired = false) {
+  coveredOfficial(backup, allowExpired) {
+    if (!backup) return null;
+    // Compare every current catalog for this credential, even on an account
+    // that cannot dispatch right now. An ambiguous name must never be guessed.
+    const models = new Map();
+    for (const a of this.pool.accounts) {
+      for (const m of this.cached(a, allowExpired)?.models || []) models.set(m.modelRef, m);
+    }
+    return models.get(backup.coversModelRef) || this.uniqueName(models.values(), backup.coversName);
+  }
+  uniqueName(models, name) {
+    const matches = [...models].filter(model => normalizedName(model.name) === normalizedName(name));
+    return matches.length === 1 ? matches[0] : null;
+  }
+  allowed(ref, policy, covered) {
+    const refs = covered && ref === policy.backup?.coversModelRef ? [ref, covered.modelRef] : [ref];
+    return refs.every(item => !policy.hiddenModelRefs?.includes(item)) &&
+      (policy.followOfficial || refs.some(item => policy.allowedModelRefs.includes(item)));
+  }
+  officialRef(a, ref) {
+    return JSON.stringify([a.id, this.key(a), ref]);
+  }
+  refused(a, ref) {
+    const key = this.officialRef(a, ref);
+    const until = this.refusedOfficial.get(key);
+    if (until > this.now()) return true;
+    if (until !== undefined) this.refusedOfficial.delete(key);
+    return false;
+  }
+  nextOfficialRetry() {
+    let next = Infinity;
+    for (const until of this.refusedOfficial.values()) if (until > this.now()) next = Math.min(next, until);
+    return next;
+  }
+  noteOfficial(route, a, rejected) {
+    if (route.key !== this.key(a)) return;
+    const key = this.officialRef(a, route.modelRef);
+    for (const [key, until] of this.refusedOfficial) if (until <= this.now()) this.refusedOfficial.delete(key);
+    if (rejected) this.refusedOfficial.set(key, this.now() + OFFICIAL_RETRY_MS);
+    else this.refusedOfficial.delete(key);
+  }
+  routes(accounts, value, web, allowExpired = false, canWait = false) {
+    if (!this.enabled || !this.policyReady) return [];
+    const policy = this.policy, backup = policy.backup;
+    const covered = this.coveredOfficial(backup, allowExpired);
+    const isCovered = backup && (value.modelRef === backup.coversModelRef || value.modelRef === covered?.modelRef);
+    const publicRef = isCovered ? backup.coversModelRef : value.modelRef;
+    if (!this.allowed(publicRef, policy, covered)) return [];
+    const routes = [], backups = [], resting = [];
+    for (const a of accounts) {
+      if (!this.baseEligible(a) || !this.device(a) || !protocolPrincipal(a.principalFingerprint) || (this.resting(a) && !canWait)) continue;
+      const pause = isCovered && this.resting(a);
+      const catalog = this.cached(a, allowExpired);
+      if (!catalog) continue;
+      const officialRef = isCovered ? covered?.modelRef : value.modelRef;
+      const official = catalog.models.find(model => model.modelRef === officialRef);
+      const custom = isCovered && a.id === backup.accountId && catalog.customModels?.find(model => model.modelRef === backup.modelRef);
+      const matches = model => model?.modes?.[value.mode] && (!web || model.modes[value.mode].enable_enhancement);
+      if (matches(official) && !this.refused(a, officialRef)) (pause ? resting : routes).push({ account: a, modelRef: officialRef,
+        publicRef, covered: Boolean(isCovered), name: isCovered ? backup.coversName : official.name, backup: false, web, key: this.key(a) });
+      if (matches(custom) && !pause) backups.push({ account: a, modelRef: custom.modelRef, publicRef, name: backup.coversName, backup: true, web, key: this.key(a) });
+    }
+    // A rest ends by itself: with no other way open, waiting beats failing.
+    return routes.length ? routes : backups.length ? backups : resting;
+  }
+  visibleModels(accounts, allowExpired, policy = this.policy, checking = false) {
+    const backup = policy.backup, covered = this.coveredOfficial(backup, allowExpired);
     const models = this.officialModels(accounts, allowExpired);
-    for (const ref of this.policy.hiddenModelRefs || []) models.delete(ref);
+    if (checking) for (const a of accounts) for (const model of this.cached(a, allowExpired)?.models || []) models.set(model.modelRef, model);
+    if (backup) {
+      const a = accounts.find(account => account.id === backup.accountId);
+      const custom = a && this.cached(a, allowExpired)?.customModels?.find(model => model.modelRef === backup.modelRef);
+      if (covered && models.has(covered.modelRef)) {
+        models.delete(covered.modelRef);
+        models.set(backup.coversModelRef, publicModel(covered, backup.coversModelRef, backup.coversName));
+      } else if (custom) models.set(backup.coversModelRef, publicModel(custom, backup.coversModelRef, backup.coversName));
+    }
+    for (const ref of models.keys()) if (!this.allowed(ref, policy, covered)) models.delete(ref);
+    return models;
+  }
+  officialPolicy(accounts = this.eligibleAccounts({}), allowExpired = false) {
+    const models = this.visibleModels(accounts, allowExpired, { ...this.policy, followOfficial: true });
     const quick = [...models.values()].filter(m => m.modes.quick);
-    const preferred = models.get(this.policy.defaultModelRef);
+    const covered = this.coveredOfficial(this.policy.backup, allowExpired);
+    const preferredRef = this.policy.defaultModelRef === covered?.modelRef ? this.policy.backup.coversModelRef : this.policy.defaultModelRef;
+    const preferred = models.get(preferredRef);
     const fallback = quick.find(m => m.isDefault) || quick[0];
     return { defaultModelRef: (preferred?.modes.quick ? preferred : fallback)?.modelRef || '',
       allowedModelRefs: [...models.keys()] };
   }
   effectivePolicy(accounts, allowExpired = false) {
     if (!this.policyReady) return { defaultModelRef: '', allowedModelRefs: [] };
-    return this.policy.followOfficial ? this.officialPolicy(accounts, allowExpired) : this.policy;
+    if (this.policy.followOfficial) return this.officialPolicy(accounts, allowExpired);
+    const backup = this.policy.backup;
+    return backup && this.policy.defaultModelRef === this.coveredOfficial(backup, allowExpired)?.modelRef
+      ? { ...this.policy, defaultModelRef: backup.coversModelRef } : this.policy;
   }
   supports(a, value, web, allowExpired = false) {
-    if (!this.enabled || !this.policyReady || !this.baseEligible(a) || !this.device(a) || !protocolPrincipal(a.principalFingerprint)) return false;
-    const cached = this.catalogs.get(a.id);
-    if (!cached || cached.key !== this.key(a) || (!allowExpired && cached.expiresAt <= this.now())) return false;
-    const m = cached.catalog.models.find(m => m.modelRef === value.modelRef), info = m?.modes[value.mode];
-    return Boolean(info && (!web || info.enable_enhancement) &&
-      this.effectivePolicy([a], allowExpired).allowedModelRefs.includes(value.modelRef));
+    return this.routes([a], value, web, allowExpired).length > 0;
   }
-  async capabilities({ upstream = {}, signal, fresh = false } = {}) {
+  async capabilities({ upstream = {}, lastPublicSelection, signal, fresh = false } = {}) {
     if (!this.enabled) return { version: VERSION, enabled: false, models: [], reason: 'kernel_disabled' };
     if (upstream.sessionId && upstream.kernelVersion !== VERSION) return { version: VERSION, enabled: true, legacy: true, models: [], reason: 'legacy_session' };
     for (const id of this.catalogs.keys()) if (!this.pool.accounts.some(a => a.id === id)) this.catalogs.delete(id);
     const accounts = this.pool.accounts.filter(a => this.baseEligible(a) && (!upstream.accountId || a.id === upstream.accountId));
     for (const a of accounts) { if (!a.activeRequests) { try { await this.catalog(a, signal, fresh); } catch {} } }
-    const { defaultModelRef, allowedModelRefs } = this.effectivePolicy(accounts);
-    const found = new Map(); const reasons = new Set();
+    const { defaultModelRef } = this.effectivePolicy(accounts);
+    const found = new Map(), reasons = new Set();
     for (const a of accounts) {
-      const c = this.catalogs.get(a.id); if (!c || c.key !== this.key(a) || c.expiresAt <= this.now()) { reasons.add('catalog_unavailable'); continue; }
-      if(!protocolPrincipal(a.principalFingerprint)){reasons.add('principal_unproved');continue;}
-      if (!this.device(a)) { reasons.add('device_context_missing'); continue; }
-      for (const m of c.catalog.models) {
-        if (!allowedModelRefs.includes(m.modelRef)) continue;
-        const row = found.get(m.modelRef) || { modelRef: m.modelRef, name: m.name, isNew: m.isNew === true, modes: {} };
-        for (const [mode, info] of Object.entries(m.modes)) row.modes[mode] = { webSearch: Boolean(row.modes[mode]?.webSearch || info.enable_enhancement) };
-        found.set(m.modelRef, row);
-      }
+      if (!this.cached(a)) reasons.add('catalog_unavailable');
+      if (!protocolPrincipal(a.principalFingerprint)) reasons.add('principal_unproved');
+      if (!this.device(a)) reasons.add('device_context_missing');
     }
-    return { version: VERSION, enabled: true, defaultSelection: upstream.kernelCheckpoint?.selection ? { modelRef: upstream.kernelCheckpoint.selection.modelRef, mode: upstream.kernelCheckpoint.selection.mode } : defaultModelRef ? { modelRef: defaultModelRef, mode: 'quick' } : null,
+    for (const m of this.visibleModels(accounts, false).values()) {
+      const row = { modelRef: m.modelRef, name: m.name, isNew: m.isNew === true, modes: {} };
+      for (const mode of ['quick', 'deep']) {
+        const value = { modelRef: m.modelRef, mode };
+        if (this.routes(accounts, value, false, false, true).length) {
+          row.modes[mode] = { webSearch: this.routes(accounts, value, true, false, true).length > 0 };
+        }
+      }
+      if (Object.keys(row.modes).length) found.set(m.modelRef, row);
+    }
+    const saved = upstream.kernelCheckpoint?.selection;
+    const boundRef = saved && this.externalSelection(saved, upstream.accountId, lastPublicSelection);
+    return { version: VERSION, enabled: true, defaultSelection: boundRef && found.get(boundRef)?.modes[saved.mode]
+      ? { modelRef: boundRef, mode: saved.mode } : found.get(defaultModelRef)?.modes.quick ? { modelRef: defaultModelRef, mode: 'quick' } : null,
       models: [...found.values()], reason: !this.policyReady ? 'policy_unavailable' : !defaultModelRef ? 'default_not_configured' : !found.has(defaultModelRef) ? 'default_unavailable' : null,
       ...(found.size ? {} : { unavailableReasons: [...reasons] }) };
+  }
+  externalSelection(saved, accountId, lastPublicSelection) {
+    const backup = this.policy.backup;
+    if (backup?.accountId === accountId && saved.modelRef === backup.modelRef) return backup.coversModelRef;
+    const account = this.pool.accounts.find(a => a.id === accountId);
+    if (saved.modelInfo.model_type === 1000000 || (account && this.cached(account, true)?.customModels?.some(m => m.modelRef === saved.modelRef))) {
+      return refValid(lastPublicSelection?.modelRef) ? lastPublicSelection.modelRef : null;
+    }
+    return saved.modelRef;
   }
   accountStatus(a) {
     const c=this.catalogs.get(a.id),contextReady=Boolean(this.device(a));
@@ -268,8 +504,8 @@ class ImapyKernel {
     const catalogCurrent=Boolean(catalogKnown&&c.expiresAt>this.now());
     // Cache expiry requires validation on the next dispatch. It does not undo
     // the last confirmed model support for these same account credentials.
-    const { defaultModelRef } = this.effectivePolicy([a], true);
-    const reason=!this.enabled?'kernel_disabled':!this.policyReady?'policy_unavailable':!this.baseEligible(a)?'account_unavailable':!protocolPrincipal(a.principalFingerprint)?'principal_unproved':!contextReady?'device_context_missing':!catalogKnown?'catalog_unavailable':!defaultModelRef?'default_not_configured':!this.supports(a,{modelRef:defaultModelRef,mode:'quick'},false,true)?'default_unavailable':null;
+    const { defaultModelRef } = this.effectivePolicy(undefined, true);
+    const reason=!this.enabled?'kernel_disabled':!this.policyReady?'policy_unavailable':!this.baseEligible(a)?'account_unavailable':!protocolPrincipal(a.principalFingerprint)?'principal_unproved':!contextReady?'device_context_missing':!catalogKnown?'catalog_unavailable':!defaultModelRef?'default_not_configured':!this.routes(this.eligibleAccounts({}),{modelRef:defaultModelRef,mode:'quick'},false,true,true).some(row => row.account === a)?'default_unavailable':null;
     return {enabled:this.enabled,contextReady,catalogCurrent,catalogRefreshRequired:catalogKnown&&!catalogCurrent,ready:reason===null,reason};
   }
   adminStatus() {
@@ -282,7 +518,7 @@ class ImapyKernel {
   eligibleAccounts(upstream, scopeRef, retrievalPolicy) {
     return this.pool.accounts.filter(a => this.baseEligible(a) && (!upstream.accountId || a.id === upstream.accountId) &&
       matchesKnowledgeScope(a, scopeRef) &&
-      (!retrievalPolicy || !this.pool.policyEligibility || this.pool.policyEligibility(a, { retrievalPolicy })));
+      (!retrievalPolicy || !this.pool.policyEligibility || this.pool.policyEligibility(a, { retrievalPolicy, ignoreTransient: true })));
   }
   async prepare(upstream = {}, signal, scopeRef, retrievalPolicy) {
     if (!this.enabled) throw fault('model_kernel_unavailable');
@@ -313,11 +549,14 @@ class ImapyKernel {
         return cached?.key === this.key(a) && cached.expiresAt > this.now();
       })) throw fault('model_catalog_unavailable', 503);
     }
-    if (!eligible.some(a => this.supports(a, s, web))) throw fault('model_selection_unavailable');
+    if (!this.routes(eligible, s, web, false, true).length) throw fault('model_selection_unavailable');
     return s;
   }
   async *stream(a, options) {
-    const selected = selection(options.modelSelection), key = this.key(a), signal = options.signal;
+    const requested = selection(options.modelSelection), key = this.key(a), signal = options.signal;
+    const route = options.modelRoute || this.routes([a], requested, options.sourceIntent === 'web_requested', true)[0];
+    if (!route || route.account !== a || route.key !== key) throw fault('model_selection_unavailable');
+    const selected = { modelRef: route.modelRef, mode: requested.mode };
     const web = options.sourceIntent === 'web_requested';
     const scopedBot = options.retrievalPolicy === 'knowledge_agent' && options.kernelScopeRef !== undefined;
     const knowledgeBaseId = a.knowledgeBaseId || a.client.knowledgeBaseId;
@@ -333,7 +572,8 @@ class ImapyKernel {
       throw mapped;
     }
     if (scopedBot && !this.device(a)) throw fault('model_device_context_missing', 503);
-    if (!this.supports(a, selected, web)) throw fault('model_selection_unavailable');
+    const actual = (route.backup ? this.cached(a)?.customModels : this.cached(a)?.models)?.find(m => m.modelRef === route.modelRef);
+    if (!this.baseEligible(a) || !actual?.modes[selected.mode] || (web && !actual.modes[selected.mode].enable_enhancement)) throw fault('model_selection_unavailable');
     const principal=protocolPrincipal(a.principalFingerprint);if(!principal)throw fault('model_principal_unproved');
     const modelCatalog = this.catalogs.get(a.id).catalog;
     // getModels is fed through a cache-only adapter below; no additional model HTTP request per turn.
@@ -341,13 +581,13 @@ class ImapyKernel {
     const fetchImpl = async (url, request) => {
       if (this.key(a) !== key || !this.baseEligible(a)) throw fault('credential_generation_stale');
       if (new URL(url).pathname === '/cgi-bin/model_manage/get_models') {
-        const models = modelCatalog.models.map(m => ({ model_name: m.name, is_default: m.isDefault, is_new: m.isNew, ...m.base,
+        const models = [...modelCatalog.models, ...(modelCatalog.customModels || [])].map(m => ({ model_name: m.name, is_default: m.isDefault, is_new: m.isNew, ...m.base,
           sub_model_infos: Object.fromEntries(Object.entries(m.modes).map(([k,v]) => [k === 'quick' ? '0' : '1', v])),
           sub_model_types: Object.fromEntries(Object.entries(m.modes).map(([k,v]) => [k === 'quick' ? '0' : '1', v.model_type])) }));
         return new Response(JSON.stringify({ code: 0, models, version: modelCatalog.version }));
       }
       const ask = new URL(url).pathname === '/cgi-bin/assistant/qa';
-      if (ask) options.onDispatch?.();
+      if (ask) options.onDispatch?.(route.backup);
       const response = await a.client._fetch(url, { ...request, ...(options.transportTimeouts ? { transportTimeouts: options.transportTimeouts } : {}), onActivity: options.onActivity });
       if (!ask || !scopedBot || !response.ok || !response.body) return response;
       const replay = { chunks: [], bytes: 0, overflow: false };
@@ -363,13 +603,16 @@ class ImapyKernel {
       }));
       return { body, ok: response.ok, status: response.status };
     };
-    const client = this.protocolFactory({ headers, deviceInfo: this.device(a), principalFingerprint: principal, now: this.now, fetchImpl });
+    const client = this.protocolFactory({ customModels: true, headers, deviceInfo: this.device(a), principalFingerprint: principal, now: this.now, fetchImpl });
     await client.getModels({ signal });
-    let library;
+    let library, libraryCatalog;
     try {
-      const catalog = await client.listKnowledgeBases({ signal });
-      library = client.selectKnowledgeBase({ catalog, knowledgeBaseId });
+      libraryCatalog = await client.listKnowledgeBases({ signal });
+      library = client.selectKnowledgeBase({ catalog: libraryCatalog, knowledgeBaseId });
+      if (!options.backupProbe && a.knowledgeReady !== true) await this.pool.observeKnowledge?.(a, true, key);
+
     } catch (error) {
+      if (!options.backupProbe && error.code === 'ima_web_library_not_in_catalog' && libraryCatalog?.complete) await this.pool.observeKnowledge?.(a, false, key);
       if (!scopedBot || signal?.aborted) throw error;
       const mapped = fault(error.code === 'ima_web_library_not_in_catalog' ? 'model_knowledge_scope_mismatch' : 'model_library_catalog_unavailable', 503);
       if (error.code === 'ima_web_auth_denied') Object.defineProperty(mapped, 'cause', { value: error });
@@ -388,8 +631,7 @@ class ImapyKernel {
     const checkpoint = client.getScopedAgentCheckpoint({ session });
     options.onKernelCheckpoint?.({ kernelVersion: VERSION, kernelCheckpoint: checkpoint, sessionId: session.sessionId, sessionAnswerProfile: 'ima_agent_auto' });
     options.onSession?.(session.sessionId, { answerProfile: 'ima_agent_auto' });
-    const name = modelCatalog.models.find(m => m.modelRef === selected.modelRef).name;
-    const modelSelection = { ...selected, name, kernelVersion: VERSION, reported: null };
+    const modelSelection = { ...requested, modelRef: route.publicRef, name: route.name, kernelVersion: VERSION, reported: null };
     yield { type: 'selection', modelSelection };
     for await (const event of client.streamAsk({ session, question: options.question, clientId: options.requestId || randomUUID(), signal, timeoutMs: null,
       onCheckpoint: saved => { if (this.key(a) !== key) throw fault('credential_generation_stale');

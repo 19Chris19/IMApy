@@ -119,7 +119,7 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
           await kernel.prepare(upstream, undefined, scopeRef, extended ? input.retrieval_policy : undefined);
           const concurrentReplay = tasks.store.find(owner, scope, key, input, applicationKey);
           if (concurrentReplay) return sendTask(res, tasks.store.publicTask(concurrentReplay), false);
-          const choice = bound ? checkpointSelection : {
+          const choice = bound ? { ...checkpointSelection, modelRef: kernel.externalSelection(checkpointSelection, upstream.accountId, conversation.turns.at(-1)?.modelSelection) } : {
             modelRef: kernel.effectivePolicy(kernel.eligibleAccounts(upstream, scopeRef, extended ? input.retrieval_policy : undefined)).defaultModelRef,
             mode: 'quick',
           };
