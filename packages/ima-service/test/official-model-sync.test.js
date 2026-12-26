@@ -85,7 +85,7 @@ test('missing policy follows current official order and picks a quick model afte
 
   kernel.setPolicy({ followOfficial: true, defaultModelRef: refs[0], allowedModelRefs: [refs[0]] });
   assert.deepEqual(JSON.parse(fs.readFileSync(f.policyPath)), {
-    defaultModelRef: refs[0], allowedModelRefs: [refs[1], refs[0], refs[2]], followOfficial: true,
+    defaultModelRef: refs[0], allowedModelRefs: [refs[1], refs[0], refs[2]], backups: [], followOfficial: true,
   });
   updated = true;
   f.advance(299999);
