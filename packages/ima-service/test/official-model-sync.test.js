@@ -102,6 +102,34 @@ test('missing policy follows current official order and picks a quick model afte
   assert.deepEqual(f.upstreams.map(u => u.calls.length), [2, 2]);
 });
 
+test('a hidden model disappears for users, stays hidden, and new official models still appear', async t => {
+  let updated = false;
+  const f = await fixture(t, () => {}, payload => {
+    const [first, second, third] = payload.models;
+    payload.models = updated ? [first, third, second] : [first, second];
+  });
+  const kernel = f.kernel();
+  await kernel.capabilities();
+  const seen = async value => (await value.capabilities()).models.map(m => m.modelRef);
+  const before = await seen(kernel), hide = before.find(ref => ref !== refs[0]);
+  assert.throws(() => kernel.setPolicy({ followOfficial: true, defaultModelRef: refs[0], allowedModelRefs: before, hiddenModelRefs: [refs[0]] }), { code: 'model_policy_invalid' });
+  kernel.setPolicy({ followOfficial: true, defaultModelRef: refs[0], allowedModelRefs: before, hiddenModelRefs: [hide] });
+  assert.deepEqual(await seen(kernel), before.filter(ref => ref !== hide));
+  assert.equal(f.accounts.some(a => kernel.supports(a, { modelRef: hide, mode: 'quick' })), false);
+  assert.ok(!JSON.parse(fs.readFileSync(f.policyPath)).allowedModelRefs.includes(hide));
+  // The older admin page does not send the hidden list.
+  kernel.setPolicy({ followOfficial: true, defaultModelRef: refs[0], allowedModelRefs: before });
+  assert.deepEqual(kernel.policy.hiddenModelRefs, [hide]);
+  const reopened = f.kernel(); updated = true; f.advance(300000);
+  assert.equal((await seen(reopened)).includes(hide), false);
+  // The admin still sees who is visible after the five-minute list has expired.
+  f.advance(300000);
+  assert.ok(reopened.adminStatus().officialPolicy.allowedModelRefs.length);
+  await reopened.capabilities();
+  reopened.setPolicy({ followOfficial: true, defaultModelRef: refs[0], allowedModelRefs: before, hiddenModelRefs: [] });
+  assert.ok((await seen(reopened)).includes(hide));
+});
+
 test('an official deep-only default is bypassed in favor of the first quick model', async t => {
   const f = await fixture(t, payload => {
     const [first, second] = payload.models;

@@ -79,7 +79,7 @@
     upstream_bad_request: 'IMA 不接受这个提问', upstream_headers_timeout: '等 IMA 回应超时', upstream_idle_timeout: 'IMA 答到一半没有动静了',
     upstream_connection_interrupted: '回答中途断开', upstream_empty_answer: 'IMA 返回了空回答',
     model_account_unavailable: '没有账号能用这个模型', model_selection_unavailable: '这个模型现在不能用', model_kernel_unavailable: '这个模型现在不能用',
-    model_selection_required: '没有选模型', model_selection_invalid: '选的模型不存在', model_catalog_unavailable: '没拿到官方模型列表',
+    model_selection_required: '没有选模型', model_default_quick_unavailable: '这个模型没有快速模式，不能设为默认', model_selection_invalid: '选的模型不存在', model_catalog_unavailable: '没拿到官方模型列表',
     model_library_catalog_unavailable: '没拿到知识库列表', model_knowledge_scope_mismatch: '账号看不了这个知识库',
     recent_context_unavailable: '接不上之前的对话', kernel_session_conflict: '接不上之前的对话',
     credential_generation_stale: '答题时账号换了新登录',
@@ -546,18 +546,19 @@
       // The service only accepts a choice it can compare with a list read in the last minutes.
       await api('model-policy/refresh', { method: 'POST' });
       await api('model-policy', { method: 'PUT', body: { followOfficial: models.followOfficial, defaultModelRef: models.defaultModelRef,
-        allowedModelRefs: models.items.filter(item => item.enabled).map(item => item.modelRef), ...change } });
+        allowedModelRefs: models.items.filter(item => item.enabled).map(item => item.modelRef),
+        // Switching between the two modes never changes what users see now.
+        hiddenModelRefs: [...new Set([...(models.hiddenModelRefs || []), ...models.items.filter(item => !item.enabled).map(item => item.modelRef)])], ...change } });
       ui.modelProblem = '';
     } catch (error) { ui.modelProblem = say(error); }
     savingModel = ''; await load();
   }
-  function modelMenu(event, item) {
-    const { models } = board, def = item.modelRef === models.defaultModelRef;
-    if (def) return;
-    const allowed = models.items.filter(row => row.enabled).map(row => row.modelRef);
-    const off = item.enabled ? allowed.filter(value => value !== item.modelRef) : [...allowed, item.modelRef];
-    openPop(event.currentTarget, { title: item.name, text: item.enabled ? '新对话默认用它，用户仍可以自己换。' : '现在没有开放给用户。', ok: '设为默认', run: () => { void savePolicy({ defaultModelRef: item.modelRef, allowedModelRefs: [...new Set([...allowed, item.modelRef])] }, item.modelRef); },
-      extra: models.followOfficial ? null : el('div', { class: 'acts' }, button(item.enabled ? '不开放给用户' : '开放给用户', () => { closePop(true); void savePolicy({ allowedModelRefs: off }, item.modelRef); })) });
+  function showModel(ref, visible) {
+    const { items, hiddenModelRefs = [] } = board.models;
+    const shown = items.filter(item => item.modelRef === ref ? visible : item.enabled).map(item => item.modelRef);
+    // Models missing from the official list right now stay hidden if they return.
+    const hidden = new Set([...hiddenModelRefs, ...items.map(item => item.modelRef)].filter(value => !shown.includes(value)));
+    return savePolicy({ allowedModelRefs: shown, hiddenModelRefs: [...hidden] }, ref);
   }
   function drawSettings() {
     const { models, library } = board, key = JSON.stringify([models.followOfficial, models.defaultModelRef, models.items, !board.capacity.accountsAvailable, library, savingModel, ui.modelProblem]);
@@ -566,14 +567,16 @@
     const hold = ui.settings.contains(document.activeElement) && document.activeElement.getAttribute('data-hold');
     const items = [...models.items].sort((a, b) => (b.modelRef === models.defaultModelRef) - (a.modelRef === models.defaultModelRef));
     ui.settings.replaceChildren(
-      el('div', { class: 'set' }, el('span', {}, '跟随官方内置模型', el('small', {}, '官方增减模型，这里自动跟上')),
-        el('button', { class: 'switch', type: 'button', role: 'switch', 'data-hold': 'follow', 'aria-checked': String(models.followOfficial), 'aria-label': '跟随官方内置模型', disabled: Boolean(savingModel) || !models.items.length,
+      el('div', { class: 'set' }, el('span', {}, '官方新模型自动开放', el('small', {}, '关掉后，新出的模型要你打开才给用户看')),
+        el('button', { class: 'switch', type: 'button', role: 'switch', 'data-hold': 'follow', 'aria-checked': String(models.followOfficial), 'aria-label': '官方新模型自动开放', disabled: Boolean(savingModel) || !models.items.length,
           onclick: () => void savePolicy({ followOfficial: !models.followOfficial }, 'follow') })),
-      el('div', { class: 'models' }, items.length ? items.map(item => {
-        const def = item.modelRef === models.defaultModelRef;
-        return el('button', { class: `model ${def ? 'def' : ''} ${item.enabled === false ? 'no' : ''}`, type: 'button', 'data-hold': item.modelRef, disabled: Boolean(savingModel), onclick: event => modelMenu(event, item) },
-          `${item.name || '未命名模型'}${def ? ' · 默认' : item.enabled === false ? ' · 未开放' : ''}`, item.isNew && el('sup', {}, '新'));
-      }) : board.capacity.accountsAvailable ? button(savingModel ? '正在读取…' : '读取官方模型', () => void readModels(), '', Boolean(savingModel)) : el('span', { class: 'quiet' }, '有可用账号后，这里会列出官方模型。')),
+      items.length ? el('ul', { class: 'models' }, items.map(item => {
+        const def = item.modelRef === models.defaultModelRef, name = item.name || '未命名模型', on = item.enabled !== false;
+        return el('li', { class: on ? '' : 'no' }, el('span', {}, name, item.isNew && el('sup', {}, '新')),
+          def ? el('small', {}, '默认') : on && el('button', { class: 'link', type: 'button', disabled: Boolean(savingModel), onclick: () => void savePolicy({ defaultModelRef: item.modelRef }, item.modelRef) }, '设为默认'),
+          el('button', { class: 'switch', type: 'button', role: 'switch', 'data-hold': item.modelRef, 'aria-checked': String(on), 'aria-label': `用户能看到 ${name}`, title: def ? '默认模型要让用户看到' : on ? '用户能看到' : '用户看不到', disabled: def || Boolean(savingModel),
+            onclick: () => void showModel(item.modelRef, !on) }));
+      })) : el('div', { class: 'set' }, board.capacity.accountsAvailable ? button(savingModel ? '正在读取…' : '读取官方模型', () => void readModels(), '', Boolean(savingModel)) : el('span', { class: 'quiet' }, '有可用账号后，这里会列出官方模型。')),
       ui.modelProblem ? el('p', { class: 'err', role: 'alert' }, ui.modelProblem) : '',
       el('div', { class: 'set' }, el('span', {}, '提问的知识库'), el('span', {}, !library.configured ? '还没填' : `${library.name || '已设置'} · ${library.accessible === true ? '能访问' : library.accessible === false ? '账号看不了' : '还没核对'}`)));
     if (hold) ui.settings.querySelector(`[data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });

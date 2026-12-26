@@ -90,7 +90,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       accounts: accounts.map(({ manuallyDisabled, ...row }) => ({ ...row, actions: ['answering', 'checking'].includes(row.state)
         ? [] : ['scan', 'check', 'test', row.state === 'disabled' ? 'enable' : 'disable', 'delete'] })),
       models: { followOfficial: policy.followOfficial, defaultModelRef: policy.defaultModelRef,
-        items: modelItems.map(({ modes, ...row }) => ({ ...row, enabled: policy.followOfficial || policy.allowedModelRefs.includes(row.modelRef) })),
+        items: modelItems.map(({ modes, ...row }) => ({ ...row, enabled: policy.allowedModelRefs.includes(row.modelRef) })),
         checkedAt: timestamp(now() - 120_000) },
       library: { configured: scene !== 'setup', name: scene === 'setup' ? null : '模拟共享知识库', accessible: scene === 'setup' ? null : available.length > 0 },
       events,
@@ -216,7 +216,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
   app.post('/api/admin/model-policy/refresh', modelStatus);
   app.put('/api/admin/model-policy', (req, res) => {
     const { policy } = fixture(req.scene);
-    for (const key of ['followOfficial', 'defaultModelRef', 'allowedModelRefs']) {
+    for (const key of ['followOfficial', 'defaultModelRef', 'allowedModelRefs', 'hiddenModelRefs']) {
       if (Object.hasOwn(req.body, key)) policy[key] = req.body[key];
     }
     modelStatus(req, res);

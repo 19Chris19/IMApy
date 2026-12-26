@@ -13,6 +13,7 @@ Provider 继续拥有凭证写入、自动维护、资格管理、账号池、�
 没有策略文件时，默认跟随官方内置模型。没有 `followOfficial` 字段的旧文件继续只开放原来勾选的模型。
 升级后，可在管理页选中「跟随官方内置模型（推荐）」并保存一次。选「只开放我勾选的模型」可继续手动管理。
 跟随模式保存 `followOfficial: true`，也写入所选快速默认模型的 `defaultModelRef` 和当时完整的 `allowedModelRefs`，供旧版程序读取。
+管理页可以单独关掉某个模型。跟随模式把它记在 `hiddenModelRefs`，官方暂时撤下再上架也不会自动重新开放；默认模型不能关掉。
 文件损坏或权限不正确时暂停新内核准入。
 
 分类规则依据 2026-12-26 读取的 IMA 官网公开聊天脚本（`fe-static.ima.myqcloud.com/ima/assets/chat`）。

@@ -114,17 +114,24 @@ class ImapyKernel {
     if (!v || !/^[a-f0-9]{64}$/.test(v.defaultModelRef || '') || !Array.isArray(v.allowedModelRefs) ||
         !v.allowedModelRefs.length || v.allowedModelRefs.length > 64 || v.allowedModelRefs.some(x => !/^[a-f0-9]{64}$/.test(x)) ||
         !v.allowedModelRefs.includes(v.defaultModelRef) ||
-        (v.followOfficial !== undefined && typeof v.followOfficial !== 'boolean')) throw fault('model_policy_invalid', 400);
+        (v.followOfficial !== undefined && typeof v.followOfficial !== 'boolean') ||
+        (v.hiddenModelRefs !== undefined && (!Array.isArray(v.hiddenModelRefs) || v.hiddenModelRefs.length > 256 ||
+          v.hiddenModelRefs.some(x => !/^[a-f0-9]{64}$/.test(x)) || v.hiddenModelRefs.includes(v.defaultModelRef)))) throw fault('model_policy_invalid', 400);
     return { defaultModelRef: v.defaultModelRef, allowedModelRefs: [...new Set(v.allowedModelRefs)],
-      ...(v.followOfficial === true ? { followOfficial: true } : {}) };
+      ...(v.followOfficial === true ? { followOfficial: true } : {}),
+      ...(v.followOfficial === true && v.hiddenModelRefs?.length ? { hiddenModelRefs: [...new Set(v.hiddenModelRefs)] } : {}) };
   }
   setPolicy(value) {
+    // A caller that does not know about hidden models must not make them visible again.
+    if (value?.followOfficial === true && value.hiddenModelRefs === undefined && this.policy.hiddenModelRefs) {
+      value = { ...value, hiddenModelRefs: this.policy.hiddenModelRefs.filter(ref => ref !== value.defaultModelRef) };
+    }
     let next = this.validatePolicy(value);
     const models = next.followOfficial ? [...this.officialModels().values()] :
       [...this.catalogs.values()].filter(c => c.expiresAt > this.now()).flatMap(c => c.catalog.models);
     if (!models.some(m => m.modelRef === next.defaultModelRef && m.modes.quick)) throw fault('model_default_quick_unavailable');
     const refs = new Set(models.map(m => m.modelRef));
-    if (next.followOfficial) next = this.validatePolicy({ ...next, allowedModelRefs: [...refs] });
+    if (next.followOfficial) next = this.validatePolicy({ ...next, allowedModelRefs: [...refs].filter(ref => !next.hiddenModelRefs?.includes(ref)) });
     else if (next.allowedModelRefs.some(x => !refs.has(x))) throw fault('model_policy_catalog_unproved');
     if (!this.policyPath) throw fault('model_policy_storage_unavailable', 503);
     fs.mkdirSync(path.dirname(this.policyPath), { recursive: true, mode: 0o700 });
@@ -162,7 +169,7 @@ class ImapyKernel {
       client.selectKnowledgeBase({ catalog: libraries, knowledgeBaseId: a.knowledgeBaseId || a.client.knowledgeBaseId });
       result.knowledgeReady = true;
       result.webReady = Boolean(protocolPrincipal(a.principalFingerprint) && this.policyReady && models.models.some(model =>
-        (this.policy.followOfficial || this.policy.allowedModelRefs.includes(model.modelRef)) && Object.keys(model.modes).length));
+        (this.policy.followOfficial ? !this.policy.hiddenModelRefs?.includes(model.modelRef) : this.policy.allowedModelRefs.includes(model.modelRef)) && Object.keys(model.modes).length));
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
       if (error.code === 'ima_web_auth_denied') {
@@ -212,6 +219,7 @@ class ImapyKernel {
   }
   officialPolicy(accounts, allowExpired = false) {
     const models = this.officialModels(accounts, allowExpired);
+    for (const ref of this.policy.hiddenModelRefs || []) models.delete(ref);
     const quick = [...models.values()].filter(m => m.modes.quick);
     const preferred = models.get(this.policy.defaultModelRef);
     const fallback = quick.find(m => m.isDefault) || quick[0];
@@ -264,7 +272,7 @@ class ImapyKernel {
     return {enabled:this.enabled,contextReady,catalogCurrent,catalogRefreshRequired:catalogKnown&&!catalogCurrent,ready:reason===null,reason};
   }
   adminStatus() {
-    return { version: VERSION, enabled: this.enabled, policyReady: this.policyReady, policy: clone(this.policy), officialPolicy: this.officialPolicy(),
+    return { version: VERSION, enabled: this.enabled, policyReady: this.policyReady, policy: clone(this.policy), officialPolicy: this.officialPolicy(undefined, true),
       accounts: this.pool.accounts.map(a => { const c = this.catalogs.get(a.id); return { accountId: a.id,
         contextReady: Boolean(this.device(a)), catalogCurrent: Boolean(c && c.key === this.key(a) && c.expiresAt > this.now()),
         models: c?.catalog.models.map(m => ({ modelRef: m.modelRef, name: m.name, isNew: m.isNew === true, modes: Object.keys(m.modes) })) || [] }; }) };

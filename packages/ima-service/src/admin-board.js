@@ -182,6 +182,7 @@ function modelFacts(kernel) {
     followOfficial,
     defaultModelRef: /^[a-f0-9]{64}$/u.test(policy?.defaultModelRef || '') ? policy.defaultModelRef : null,
     items: [...items.values()],
+    hiddenModelRefs: status?.policy?.hiddenModelRefs || [],
     checkedAt: instant(status?.checkedAt ?? policy?.checkedAt),
   };
 }
