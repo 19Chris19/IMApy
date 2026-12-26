@@ -89,7 +89,6 @@
       { "role": "tasks", "besides": "conversations", "suffix": ".tasks", "directory": true, "secret": true },
       { "role": "requestReceipts", "besides": "conversations", "suffix": ".internal-idempotency.json" },
       { "role": "modelPolicy", "setting": "IMA_IMAPY_MODEL_POLICY_PATH", "besides": "conversations", "suffix": ".model-policy.json" },
-      { "role": "ownModels", "besides": "conversations", "suffix": ".own-models.json", "secret": true },
       { "role": "deviceContext", "setting": "IMA_IMAPY_DEVICE_CONTEXT_PATH", "secret": true },
       { "role": "exerciseReports", "setting": "IMA_QA_EXERCISE_REPORT_STORE_PATH", "required": true }
     ],

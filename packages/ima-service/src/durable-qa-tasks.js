@@ -5,7 +5,6 @@ const { DurableQATaskStore, TERMINAL, fault, isImplicitModelTask } = require('./
 const { safeTaskFailureReason } = require('./durable-qa-failure');
 const { taskContext, accountOf, reasonOf } = require('./trail');
 const { DurableQAStreamBuffer } = require('./durable-qa-stream-buffer');
-const { affinity, isOwnConversation } = require('./own-model/service');
 
 class DurableQATasks {
   constructor({ directory, conversations, queue, execute, accountPool = null, mode, operationsMetrics, routingOptions = () => ({}), storeOptions = {}, heartbeatMs = 15000, rotationMs = 240000 }) {
@@ -98,22 +97,6 @@ class DurableQATasks {
       (!TERMINAL.has(task.status) || task.completion || task.bindingPending));
   }
 
-  conversationTaskKind(conversationId, ownerKey) {
-    const task = [...this.store.tasks.values()].find(row => row.ownerKey === ownerKey &&
-      row.input.conversationId === conversationId && (!TERMINAL.has(row.status) || row.completion));
-    return task ? task.input.ownModel ? 'own' : 'official' : null;
-  }
-
-  failQueuedOwnModel(ref) {
-    if (!this.available) return;
-    for (const task of this.store.tasks.values()) {
-      if (task.status !== 'queued' || !task.input.ownModel || task.input.modelSelection.modelRef !== ref ||
-          this.executing.has(task.id)) continue;
-      this.terminal(task.id, 'failed', 'own_model_not_found');
-      this.controllers.get(task.id)?.abort();
-    }
-  }
-
   submit({ ownerKey, scope, applicationKey = scope, key, input, requestInput = input, validateInput = () => {}, validateNew = () => {} }) {
     this.ensure();
     const existing = this.store.find(ownerKey, scope, key, requestInput, applicationKey);
@@ -126,8 +109,7 @@ class DurableQATasks {
         (conversation.activeRequest && (activeTask?.ownerKey !== ownerKey || activeTask?.scope !== scope))) {
       throw fault('conversation_busy', 409);
     }
-    const sameQueuePending = [...this.pending.values()].some(task => Boolean(task.input.ownModel) === Boolean(input.ownModel));
-    if (sameQueuePending || !this.canSchedule({ scope, applicationKey, ownerKey, input, ...(requestInput !== input ? { defaultModel: true } : {}) })) throw fault('queue_full', 429);
+    if (this.pending.size || !this.canSchedule({ scope, applicationKey, ownerKey, input, ...(requestInput !== input ? { defaultModel: true } : {}) })) throw fault('queue_full', 429);
     validateNew();
     const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput });
     this.startTrace(claim.task);
@@ -204,7 +186,6 @@ class DurableQATasks {
     if (!metrics) return;
     const entrypoint = task.scope === 'internal' ? '/internal/provider-a/tasks' : '/api/tasks';
     const trace = metrics.startAsk(task.id, entrypoint, task.input.modelSelection ? 'imapy' : 'legacy', task.trace.receivedAt);
-    if (trace && task.input.ownModel) trace.ownModel = task.input.ownModel;
     metrics.mark(trace, 'admittedAt', task.trace.receivedAt);
   }
 
@@ -233,8 +214,7 @@ class DurableQATasks {
   schedule(task) {
     if (this.holding) { this.pending.set(task.id, task); return; }
     const askTrace = this.traceTask(task);
-    const own = Boolean(task.input.ownModel);
-    if (!own && task.input.modelSelection && !this.preparedModels.has(task.id)) {
+    if (task.input.modelSelection && !this.preparedModels.has(task.id)) {
       this.pending.set(task.id, task);
       if (this.preparingModels.has(task.id)) return;
       this.preparingModels.add(task.id);
@@ -260,24 +240,17 @@ class DurableQATasks {
     void this.queue.run(async accountLease => {
       this.ensure();
       if (controller.signal.aborted || this.holding) return;
-      const accountId = own ? null : this.accountPool?.accountIdForLease?.(accountLease);
+      const accountId = this.accountPool?.accountIdForLease?.(accountLease);
       this.store.update(task.id, current => {
         const now = this.store.now();
         current.trace.executionStartedAt = now;
         if (accountId) Object.assign(current, { accountId, accountAcquiredAt: now });
       }, true);
       this.executing.add(task.id);
-      const conversation = this.conversations.beginRequest(task.input.conversationId, task.ownerKey);
+      this.conversations.beginRequest(task.input.conversationId, task.ownerKey);
       acquired = true;
       this.activeConversations.set(task.input.conversationId, { ownerKey: task.ownerKey, scope: task.scope });
       let upstream = this.conversations.getUpstream(task.input.conversationId, task.ownerKey);
-      if (own && !isOwnConversation(conversation, upstream)) {
-        if (upstream.accountId || upstream.sessionId || upstream.kernelVersion || conversation.turns.length) {
-          throw fault('model_selection_unavailable', 409);
-        }
-        this.conversations.bindTaskUpstream(conversation.id, { accountId: affinity(conversation.id) }, task.ownerKey);
-        upstream = this.conversations.getUpstream(conversation.id, task.ownerKey);
-      }
       let turn;
       const bindUpstream = binding => {
         this.ensure();
@@ -367,7 +340,6 @@ class DurableQATasks {
   queueOptions(task, signal) {
     const options = { signal, enqueuedAt: task.createdAt, applicationKey: task.applicationKey || task.scope,
       visitorKey: task.ownerKey, laneKey: task.input.conversationId };
-    if (task.input.ownModel) return { ...options, ownModel: true };
     if (this.accountPool?.tryAcquireSlot) {
       const accountOptions = () => ({ ...this.routingOptions(task), ...this.conversations.getUpstream(task.input.conversationId, task.ownerKey),
         ...(task.input.modelSelection ? { modelSelection: task.input.modelSelection, sourceIntent: task.input.source_intent, kernelScopeRef: this.kernelScopeRef(task) } : {}),

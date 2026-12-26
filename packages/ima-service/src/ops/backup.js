@@ -66,8 +66,7 @@ function createBackup({ env, configFile, configText, out, version, now = new Dat
     const listed = files.map(entry => {
       const root = rootOf(entry);
       const target = `data/${place(root)}${path.relative(root, entry.file).split(path.sep).join('/')}`;
-      return { path: target, role: entry.role, ...(entry.env ? { env: entry.env } : {}),
-        ...(entry.role === 'ownModels' ? { secret: true } : {}), ...copyNew(entry.file, path.join(stage, target)) };
+      return { path: target, role: entry.role, ...(entry.env ? { env: entry.env } : {}), ...copyNew(entry.file, path.join(stage, target)) };
     });
     const config = Buffer.from(configText);
     writeNew(path.join(stage, CONFIG), config);

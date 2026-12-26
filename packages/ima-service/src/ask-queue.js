@@ -1,5 +1,4 @@
 const { normalizeApplicationScheduling } = require('./application-scheduling');
-const OWN_MODEL_CONCURRENCY = 4;
 class QueueFullError extends Error {
   constructor(message = '当前访问人数较多，请稍后再试') {
     super(message);
@@ -22,11 +21,13 @@ function createAskQueue(options = {}) {
   const scheduling = normalizeApplicationScheduling(options.applicationScheduling);
   const now = options.now || Date.now;
   const setTimer = options.setTimeout || setTimeout, clearTimer = options.clearTimeout || clearTimeout;
-  const official = schedulingGroup();
-  const ownModels = schedulingGroup();
+  const serviceLevels = new Map();
+  let activeRequests = 0;
   const queue = [];
   const activeLanes = new Set();
   const activeEntries = new Set();
+  const applications = new Map();
+  const applicationOrder = [];
   let selecting = false;
   let preparing = false;
   let needsDrain = false;
@@ -38,16 +39,13 @@ function createAskQueue(options = {}) {
   function applicationStats(key) {
     if (!scheduling.enabled) return null;
     const policy = policyFor(key), active = appActive(key), queued = appQueued(key);
-    return { schemaVersion: 1, ...policy, active, queued, available: Math.max(0, Math.min(policy.maxConcurrent - active, maxConcurrent - official.active)), shared: true };
+    return { schemaVersion: 1, ...policy, active, queued, available: Math.max(0, Math.min(policy.maxConcurrent - active, maxConcurrent - activeRequests)), shared: true };
   }
   function appRunnable(entry) { return !scheduling.enabled || appActive(entry.applicationKey) < policyFor(entry.applicationKey).maxConcurrent; }
-  function groupFor(entry) { return entry.ownModel ? ownModels : official; }
-  function hasCapacity(group) { return group.active < (group === ownModels ? OWN_MODEL_CONCURRENCY : maxConcurrent); }
 
   function stats() {
     return {
-      activeRequests: official.active,
-      ...(ownModels.active ? { ownActiveRequests: ownModels.active } : {}),
+      activeRequests,
       queuedRequests: queue.length,
       maxConcurrent,
       queueLimit,
@@ -70,7 +68,6 @@ function createAskQueue(options = {}) {
         task,
         tryAcquire: options.tryAcquire,
         isRunnable: options.isRunnable,
-        ownModel: options.ownModel === true,
         applicationKey: String(options.applicationKey || 'legacy'),
         enqueuedAt: Number.isSafeInteger(options.enqueuedAt) ? options.enqueuedAt : now(),
         visitorKey: String(options.visitorKey || 'legacy'),
@@ -102,7 +99,7 @@ function createAskQueue(options = {}) {
       }
 
       drain();
-      if (hasCapacity(groupFor(entry)) && !activeLanes.has(entry.lane)
+      if (activeRequests < maxConcurrent && !activeLanes.has(entry.lane)
           && appRunnable(entry) && !queue.some(item => entry.lane && item.lane === entry.lane) && prepare(entry)) {
         register(entry);
         start(entry);
@@ -133,7 +130,7 @@ function createAskQueue(options = {}) {
   function canAccept(options = {}) {
     // Every mutation drains runnable work before returning, so free capacity
     // implies that any remaining entries are blocked on active lanes.
-    return !options.signal?.aborted && ((hasCapacity(groupFor(options))
+    return !options.signal?.aborted && ((activeRequests < maxConcurrent
       && !activeLanes.has(laneFor(options))
       && !queue.some(item => laneFor(options) && item.lane === laneFor(options))
       && appRunnable({ ...options, applicationKey: String(options.applicationKey || 'legacy') }) && runnable(options))
@@ -181,14 +178,13 @@ function createAskQueue(options = {}) {
     try {
       do {
         needsDrain = false;
-        while ((hasCapacity(official) || hasCapacity(ownModels)) && queue.length > 0) {
-          const entry = (hasCapacity(official) && selectNext(official)) ||
-            (hasCapacity(ownModels) && selectNext(ownModels));
+        while (activeRequests < maxConcurrent && queue.length > 0) {
+          const entry = selectNext();
           if (!entry) break;
           queue.splice(queue.indexOf(entry), 1);
           start(entry);
         }
-      } while (needsDrain && (hasCapacity(official) || hasCapacity(ownModels)) && queue.length > 0);
+      } while (needsDrain && activeRequests < maxConcurrent && queue.length > 0);
     } finally {
       selecting = false;
       pruneMetadata();
@@ -196,7 +192,6 @@ function createAskQueue(options = {}) {
   }
 
   function register(entry) {
-    const { applications, serviceLevels, applicationOrder } = groupFor(entry);
     if (!applications.has(entry.applicationKey)) {
       applications.set(entry.applicationKey, []);
       serviceLevels.set(entry.applicationKey, serviceLevels.size ? Math.min(...serviceLevels.values()) : 0);
@@ -211,8 +206,7 @@ function createAskQueue(options = {}) {
     items.push(value);
   }
 
-  function selectNext(group) {
-    const { applications, serviceLevels, applicationOrder } = group;
+  function selectNext() {
     rescan: while (true) {
       const firstByLane = new Map();
       for (const entry of queue) if (entry.lane && !firstByLane.has(entry.lane)) firstByLane.set(entry.lane, entry);
@@ -221,7 +215,7 @@ function createAskQueue(options = {}) {
       for (const app of ordered) {
         for (const visitor of applications.get(app)) {
           for (const entry of [...queue]) {
-            if (groupFor(entry) !== group || entry.applicationKey !== app || entry.visitorKey !== visitor || activeLanes.has(entry.lane)
+            if (entry.applicationKey !== app || entry.visitorKey !== visitor || activeLanes.has(entry.lane)
                 || (entry.lane && firstByLane.get(entry.lane) !== entry)) continue;
             if (prepare(entry)) return entry;
             if (entry.rejected) continue rescan;
@@ -233,18 +227,14 @@ function createAskQueue(options = {}) {
   }
 
   function pruneMetadata() {
-    const entries = [...queue, ...activeEntries];
-    for (const group of [official, ownModels]) {
-      const { applications, serviceLevels, applicationOrder } = group;
-      for (const app of [...applicationOrder]) {
-        const visitors = applications.get(app).filter(visitor => entries.some(entry =>
-          groupFor(entry) === group && entry.applicationKey === app && entry.visitorKey === visitor));
-        if (visitors.length) applications.set(app, visitors);
-        else {
-          applications.delete(app);
-          serviceLevels.delete(app);
-          applicationOrder.splice(applicationOrder.indexOf(app), 1);
-        }
+    for (const app of [...applicationOrder]) {
+      const visitors = applications.get(app).filter(visitor => [...queue, ...activeEntries].some(entry =>
+        entry.applicationKey === app && entry.visitorKey === visitor));
+      if (visitors.length) applications.set(app, visitors);
+      else {
+        applications.delete(app);
+        serviceLevels.delete(app);
+        applicationOrder.splice(applicationOrder.indexOf(app), 1);
       }
     }
   }
@@ -261,11 +251,9 @@ function createAskQueue(options = {}) {
   }
 
   function start(entry) {
-    const group = groupFor(entry);
-    const { applications, serviceLevels, applicationOrder } = group;
     entry.started = true;
     cleanupQueuedEntry(entry);
-    group.active += 1;
+    activeRequests += 1;
     activeEntries.add(entry);
     if (scheduling.enabled) serviceLevels.set(entry.applicationKey, serviceLevels.get(entry.applicationKey) + 1 / policyFor(entry.applicationKey).weight);
     if (entry.lane) activeLanes.add(entry.lane);
@@ -279,7 +267,7 @@ function createAskQueue(options = {}) {
       })
       .then(entry.resolve, entry.reject)
       .finally(() => {
-        group.active -= 1;
+        activeRequests -= 1;
         activeEntries.delete(entry);
         if (entry.lane) activeLanes.delete(entry.lane);
         try { entry.resource?.release(); }
@@ -297,10 +285,6 @@ function createAskQueue(options = {}) {
     applicationStats,
     wake: drain,
   };
-}
-
-function schedulingGroup() {
-  return { active: 0, applications: new Map(), serviceLevels: new Map(), applicationOrder: [] };
 }
 
 function laneFor(options) {

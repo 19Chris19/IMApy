@@ -62,7 +62,6 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 选对库 | 两个库，确认不会串 | 原项目 `480d7d3` 的 `docs/IMAPY_BOT_TWO_LIBRARY_ACCEPTANCE.md` |
 | 问答 | 机器人走新内核 | 原项目 `480d7d3` 的 `test/bot-knowledge-imapy.test.js` |
 | 问答 | 服务版 `deep-ask` 转持久任务（默认关闭）：响应和事件与旧路逐项对照；断开、排队、停止、三处崩溃、开关前后切换和换回旧程序，同一请求键都只问一次 | `packages/ima-service/test/deep-ask-task.test.mjs`、`deep-ask-task-contract.test.js` |
-| 问答 | 服务版自有模型，普通和内部任务入口，空账号池、流式回答、取消、重启、配额、加密配置和备份恢复。只模拟 | `packages/ima-service/test/own-model.test.js` |
 | 引用 | 最近几次来源计数修复，含旧协议漏计；服务版换用 `ima-core` 前后逐字段对照 | `tests/unit/context-reference-sources.test.mjs`、`packages/ima-service/test/core-replacement.test.js` |
 | 续期 | 服务版续期先记录再发出（默认关闭）：发出前、发出后没收到、收到后没存好三处崩溃，重启后都不再续期，账号标成等人重新登录；退回检查会拒绝 | `packages/ima-service/test/refresh-journal.test.mjs` |
 | 断线恢复 | 问题已发出后进程崩溃，不重复提问 | [持久任务测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/durable-qa-tasks.test.js) |

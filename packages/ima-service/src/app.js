@@ -15,7 +15,6 @@ const { createAnswerTextStream, sanitizeIMAAnswerText } = require('./answer-text
 const { IMAUpstreamProtocolError } = require('./ima-upstream-protocol');
 const { DurableQATasks } = require('./durable-qa-tasks');
 const { registerDurableQARoutes } = require('./durable-qa-routes');
-const { OwnModels, isOwnConversation, registerOwnModelAdmin } = require('./own-model/service');
 const { registerSourcePreviewRoutes } = require('./source-preview-routes');
 const { releaseMetadata } = require('./release-metadata');
 const { ServiceLifecycle } = require('./ops/lifecycle');
@@ -62,7 +61,6 @@ function createApp({
   observationExporter = null,
   qualificationMonitor = null,
   imapyTestOptions = undefined,
-  ownModelTestOptions = undefined,
   healthCapabilities = {},
   airPolicyCapacity = null,
   lifecycle = new ServiceLifecycle(),
@@ -109,11 +107,6 @@ function createApp({
   const ordinaryAuth = applicationIdentity.middleware('ordinary');
   const internalAuth = applicationIdentity.middleware('internal');
   const conversations = conversationStore || new ConversationStore({ persist: false });
-  const ownModels = new OwnModels({
-    file: config.conversations?.storePath && config.conversations.storePath + '.own-models.json',
-    keyPath: config.webAgent?.accountStoreKeyPath,
-    ...ownModelTestOptions,
-  });
   const imapyKernel = config.qaProvider === 'ima-web-agent' && imaWebAgentClient ? new ImapyKernel({
     pool: imaWebAgentClient, enabled: config.imapy?.enabled === true, deviceContextPath: config.imapy?.deviceContextPath || '',
     policyPath: config.imapy?.policyPath || (config.conversations?.storePath ? config.conversations.storePath + '.model-policy.json' : ''),
@@ -140,33 +133,13 @@ function createApp({
   }
   app.use(createSecurityHeadersMiddleware(config.security?.allowedOrigins));
   app.use(createCorsMiddleware(config.security?.allowedOrigins));
-  registerOwnModelAdmin(app, config.security?.adminToken, ownModels,
-    ref => durableTasks?.failQueuedOwnModel(ref));
   app.use(express.json({ limit: '32kb' }));
   for (const [base, auth] of [['/api/chat-capabilities', ordinaryAuth], ['/internal/provider-a/chat-capabilities', internalAuth]]) {
     app.get(base, auth, async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       try { const owner = getConversationOwnerKey(req, res);
         const upstream = req.query.conversationId ? conversations.getUpstream(req.query.conversationId, owner) : {};
-        const conversation = req.query.conversationId ? conversations.require(req.query.conversationId, owner) : null;
-        const pendingKind = conversation && durableTasks?.conversationTaskKind(conversation.id, owner);
-        const own = conversation && (isOwnConversation(conversation, upstream) || pendingKind === 'own');
-        const official = !own && conversation && (upstream.accountId || upstream.sessionId || upstream.kernelVersion ||
-          conversation.turns.length || pendingKind === 'official');
-        const capabilities = own ? { version: 'imapy_chat_v1', enabled: true, models: [], defaultSelection: null } :
-          imapyKernel ? await imapyKernel.capabilities({ upstream }) : { enabled: false, models: [] };
-        if (official || !durableTasks?.available) return res.json(capabilities);
-        const officialRefs = new Set(capabilities.models.map(model => model.modelRef));
-        const models = ownModels.choices().filter(model => !officialRefs.has(model.modelRef));
-        if (!models.length) return res.json(capabilities);
-        const preferred = ownModels.store.data.defaultModelRef;
-        const prior = conversation?.turns.at(-1)?.modelSelection?.modelRef;
-        // With no official model left, a new conversation starts on the owner's own model instead of on nothing.
-        const modelRef = [own ? prior : null, preferred, own || !capabilities.models.length ? models[0].modelRef : null]
-          .find(ref => models.some(model => model.modelRef === ref));
-        res.json({ ...capabilities, version: 'imapy_chat_v1', enabled: true, reason: null,
-          models: [...capabilities.models, ...models],
-          defaultSelection: modelRef ? { modelRef, mode: 'quick' } : capabilities.defaultSelection ?? null });
+        res.json(imapyKernel ? await imapyKernel.capabilities({ upstream }) : { enabled: false, models: [] });
       } catch (error) { res.status(error.statusCode || 503).json({ error: 'chat_capabilities_unavailable' }); }
     });
   }
@@ -198,10 +171,7 @@ function createApp({
         conversations, queue: askQueue, accountPool: imaWebAgentClient, operationsMetrics,
         mode: webReadiness?.mode || config.webAgent?.mode,
         routingOptions: task => botRoutingOptions(task.input.botContract, task.applicationKey || task.scope, task.ownerKey),
-        execute: ({ task, askTrace, kernelScopeRef, signal, res, accountLease, conversationStore: taskConversations, onDispatch, onUpstreamEvent, onUpstreamBinding, onUpstreamActivity }) => task.input.ownModel ?
-          ownModels.answer({ task, askTrace, signal, response: res, onDispatch, onUpstreamActivity, onUpstreamEvent,
-            conversationStore: taskConversations, metrics: operationsMetrics,
-            history: conversations.require(task.input.conversationId, task.ownerKey).turns }) : dispatchAsk({
+        execute: ({ task, askTrace, kernelScopeRef, signal, res, accountLease, conversationStore: taskConversations, onDispatch, onUpstreamEvent, onUpstreamBinding, onUpstreamActivity }) => dispatchAsk({
           config, imaClient, imaWebAgentClient, localRagClient, mimoClient, isSse: true,
           history: conversations.getHistory(task.input.conversationId, task.ownerKey),
           question: task.input.question,
@@ -243,7 +213,7 @@ function createApp({
       ...(config.sourcePreview?.enabled ? { web_source_preview_v1: true } : {}),
     } });
   });
-  registerDurableQARoutes(app, { tasks: durableTasks, config, conversations, webReadiness, ownModels,
+  registerDurableQARoutes(app, { tasks: durableTasks, config, conversations, webReadiness,
     lifecycle, ordinaryAuth, internalAuth, getConversationOwnerKey, validateAskRequest, botCompatibility, assertBotPolicy, assertBotMode, observeAskRequest,
     checkMaintenance() {
       if (lifecycle.setupRequired) throw taskFault('setup_required', 503);
@@ -464,10 +434,6 @@ function createApp({
         conversationId = conversations.create(ownerKey, { mode: validation.botContract ? botMode(validation.botContract) : validation.retrievalPolicy || webReadiness?.mode }).conversationId;
       }
       try {
-        if (isOwnConversation(conversations.require(conversationId, ownerKey), conversations.getUpstream(conversationId, ownerKey)) ||
-            durableTasks?.conversationTaskKind(conversationId, ownerKey) === 'own') {
-          throw taskFault('model_selection_unavailable', 409);
-        }
         if (req.isInternalProviderADeepAsk &&
             config.imapy?.defaultTaskApplications?.includes(req.applicationKey?.slice(12)) &&
             (conversations.getUpstream(conversationId, ownerKey).kernelVersion ||
@@ -1399,8 +1365,7 @@ function validateAskRequest(body, limits, options = {}) {
   const knowledgeScopeRef = botContract?.knowledgeScopeRef ?? (options.internal ? String(body.knowledge_scope_ref || '').trim() : '');
   const sourceIntent = botContract?.sourceIntent ?? (options.internal ? String(body.source_intent || '').trim() : '');
   if (!botContract && options.internal && (retrievalPolicy || knowledgeScopeRef || sourceIntent)) {
-    if ((retrievalPolicy !== 'knowledge_agent' && !(options.ownModel && !retrievalPolicy)) ||
-        ((!options.ownModel || knowledgeScopeRef) && !/^[a-f0-9]{64}$/u.test(knowledgeScopeRef)) ||
+    if (retrievalPolicy !== 'knowledge_agent' || !/^[a-f0-9]{64}$/u.test(knowledgeScopeRef) ||
         !['', 'web_requested'].includes(sourceIntent)) {
       return { ok: false, error: '原生问答合同字段无效' };
     }
@@ -1409,8 +1374,8 @@ function validateAskRequest(body, limits, options = {}) {
     }
     const configuredScope = String(options.config?.webAgent?.sharedKnowledgeBaseId || options.config?.webAgent?.knowledgeBaseId || '').trim();
     const expected = crypto.createHash('sha256').update(configuredScope).digest('hex');
-    if ((!options.ownModel || knowledgeScopeRef) && (!configuredScope || !safeTokenEqual(knowledgeScopeRef, expected))) {
-      return { ok: false, statusCode: 409, error: options.ownModel ? 'model_knowledge_scope_mismatch' : '知识库范围与当前部署不一致' };
+    if (!configuredScope || !safeTokenEqual(knowledgeScopeRef, expected)) {
+      return { ok: false, statusCode: 409, error: '知识库范围与当前部署不一致' };
     }
   }
 

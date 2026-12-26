@@ -328,7 +328,6 @@ class DurableQATaskStore {
       receipt.events = [];
       receipt.eventsExpired = true;
       receipt.trailModelRef = receipt.input.modelSelection?.modelRef ?? null;
-      if (receipt.input.ownModel) receipt.trailOwnModel = receipt.input.ownModel;
       receipt.trailWeb = receipt.input.source_intent === 'web_requested' || receipt.input.retrieval_policy === 'web';
       receipt.input = { conversationId: receipt.input.conversationId };
     }, true);
