@@ -161,7 +161,8 @@ function createApp({
         if (!models.length) return res.json(capabilities);
         const preferred = ownModels.store.data.defaultModelRef;
         const prior = conversation?.turns.at(-1)?.modelSelection?.modelRef;
-        const modelRef = [own ? prior : null, preferred, own ? models[0].modelRef : null]
+        // With no official model left, a new conversation starts on the owner's own model instead of on nothing.
+        const modelRef = [own ? prior : null, preferred, own || !capabilities.models.length ? models[0].modelRef : null]
           .find(ref => models.some(model => model.modelRef === ref));
         res.json({ ...capabilities, version: 'imapy_chat_v1', enabled: true, reason: null,
           models: [...capabilities.models, ...models],

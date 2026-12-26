@@ -814,3 +814,19 @@ test('backup restores encrypted settings, quota usage and existing history', asy
   assert.equal(store.status().defaultModelRef, f.choice.modelRef);
   assert.equal(new ConversationStore({ storePath: restoredEnv.IMA_QA_CONVERSATION_STORE_PATH }).stats().storedConversations, 1);
 });
+
+test('with no official model available a new conversation starts on a visible own model', async t => {
+  const f = await fixture(t, { capacity: 0 });
+  const ref = await f.configure();
+  const patch = body => f.json(admin + '/' + ref, { method: 'PATCH', body });
+  await patch({ isDefault: false });
+  const read = async () => (await f.json('/api/chat-capabilities')).body;
+  assert.deepEqual((await read()).defaultSelection, f.choice);
+  f.app.locals.imapyKernel.capabilities = async () => ({ version: 'imapy_chat_v1', enabled: true, reason: null,
+    models: [{ modelRef: 'c'.repeat(64), name: '官方合成', isNew: false, modes: { quick: { webSearch: true } } }],
+    defaultSelection: { modelRef: 'c'.repeat(64), mode: 'quick' } });
+  assert.equal((await read()).defaultSelection.modelRef, 'c'.repeat(64));
+  delete f.app.locals.imapyKernel.capabilities;
+  await patch({ visible: false });
+  assert.deepEqual((await read()).models, []);
+});

@@ -810,7 +810,7 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "557236655ca81916f0cef7a33fc891c3b342e0d468168e6747a2d2000f8e98fe",
+   "sha256": "49ed2a150012dcbce192ec3161826146095abcd10b8ef0bdc20a78c59d774e6f",
    "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；接入自有模型和离线验收；自有模型审查修订"
   },
   {
