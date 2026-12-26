@@ -363,10 +363,12 @@ class WebAgentEnrollmentManager {
       } catch { /* The login itself is saved; its state then reads "unknown". */ }
     }
     if (this.onEnrolled && !job.withoutQuestion) {
+      job.testing = true;
       job.detail = '授权通过，正在执行已声明的一次知识库问答验证'; this._touch(job);
       const result = await this.onEnrolled(job.account.id, job.testQuestion);
       if (!isPending(job)) return;
       job.commitApplied = result.commitApplied === true;
+      if (!result.success && !job.commitApplied) job.probeFailed = true;
       job.warning = safeEnrollmentWarning(result.warning);
       try {
         job.account = this.accountDirectory.listAccounts().find(account => account.id === job.account.id) || job.account;
@@ -792,6 +794,7 @@ class WebAgentEnrollmentManager {
       const screenshot = await captureLoginScreenshot(job.page, { fetch: this.fetch, signal: job.loginController.signal });
       if (!isPending(job) || job.cleanupRequested || this.now() >= job.expiresAt) return null;
       if (screenshot) {
+        if (!job.qr?.equals(screenshot)) job.qrUpdatedAt = this.now();
         job.qr = screenshot;
         job.observer?.qr(screenshot);
         this._touch(job);
@@ -1567,6 +1570,23 @@ function safeEnrollmentWarning(warning) {
   return ['pool_sync_failed', 'post_commit_update_failed'].includes(warning) ? warning : null;
 }
 
+function enrollmentStep(job) {
+  if (job.state === 'completed') return 'done';
+  if (job.state === 'failed' || job.state === 'cancelled') return job.state;
+  if (job.testing) return 'test';
+  if (['verifying', 'waiting_for_membership', 'access_unverified', 'identity_conflict'].includes(job.state)) return 'library';
+  if (job.diagnostics?.scanDetected) return 'confirm';
+  return job.state === 'waiting_for_scan' || job.state === 'browser_fallback' ? 'scan' : 'preparing';
+}
+
+const STEP_FAILURE_CODES = new Set([
+  'enrollment_expired', 'browser_closed', 'quick_login_blocked', 'pool_sync_failed',
+  'account_not_found', 'account_name_conflict', 'account_capacity_invalid',
+  'account_credential_encoding_invalid', 'account_headers_invalid',
+  'account_store_unavailable', 'account_store_locked', 'account_store_generation_conflict',
+  'ima_navigation_timeout', 'ima_navigation_network_error', 'knowledge_base_verification_failed',
+]);
+
 function publicJob(job, now = Date.now()) {
   const diagnostics = job.diagnostics || createEnrollmentDiagnostics(job.createdAt || now);
   const stageDurationsMs = { ...diagnostics.stageDurationsMs };
@@ -1576,6 +1596,7 @@ function publicJob(job, now = Date.now()) {
       now - Number(diagnostics.stageStartedAt || now),
     );
   }
+  const failureCode = diagnostics.lastFailure?.code;
   return {
     taskId: job.id,
     name: job.name,
@@ -1585,6 +1606,14 @@ function publicJob(job, now = Date.now()) {
     canContinue: ['waiting_for_membership', 'access_unverified'].includes(job.state) && !job.continuing,
     identityConflict: job.state === 'identity_conflict' ? { actions: job.identityConflictActions || ['add', 'cancel'] } : null,
     state: job.state,
+    step: enrollmentStep(job),
+    qrUpdatedAt: Number.isFinite(job.qrUpdatedAt) ? new Date(job.qrUpdatedAt).toISOString() : null,
+    failure: job.state === 'failed' ? {
+      code: job.probeFailed || job.testing ? 'qualification_failed' :
+        STEP_FAILURE_CODES.has(failureCode) ? failureCode : 'enrollment_failed',
+      canRetryInPlace: false,
+      canRestart: !job.account && diagnostics.lastFailure?.retryable === true,
+    } : null,
     commitApplied: job.commitApplied === true,
     warning: safeEnrollmentWarning(job.warning) || job.deviceWarning || null,
     createdAt: new Date(job.createdAt).toISOString(),

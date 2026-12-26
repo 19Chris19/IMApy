@@ -37,8 +37,8 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "d68b69227a7038c1bd6c846535f8d7918e78c4b6bb470a6d7f7f2ac8d9740c16",
-   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口；版本号改为 0.9.0-alpha.1"
+   "sha256": "33a3fb20aad117933889dd53ee6108977b9b662fbb061df2a3c74a5ea3639411",
+   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口；版本号改为 0.9.0-alpha.1；记录只读管理看板"
   },
   {
    "path": "Dockerfile",
@@ -715,8 +715,8 @@
    "path": "src/admin-routes.js",
    "sourceSha256": "05bb1ab1d36a30957e12106c3a5e0bec3a013a0d662e2e79a96f865988a840f2",
    "changed": true,
-   "sha256": "295b257c2dfe061ab73fa88789bc2d478df2516e073f33f05628e7d2ec2caadd",
-   "reason": "开关打开时，删除账号一并删除它的设备信息；续期未确认只看标记，不写进账号库"
+   "sha256": "331dc9aef3faf9dbdb8a20ffe35563661553ffe4487e5c46f385252e1e063161",
+   "reason": "开关打开时，删除账号一并删除它的设备信息；续期未确认只看标记，不写进账号库；接入只读管理看板及二维码禁缓存；接入时区参数"
   },
   {
    "path": "src/air/account-directory.js",
@@ -883,8 +883,8 @@
    "path": "src/durable-qa-store.js",
    "sourceSha256": "c36a052df0edc6bd8319ee75aa0b1378316f66be02d5f6cd41a2d2f4b675f123",
    "changed": true,
-   "sha256": "eef5c64b3b51f6399329c4c303e72a84f2b751a09cd9011bb2f805d195290fe8",
-   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者；可一次写成已发出的记录，做完即删；持锁时记下持有者；结束任务的写法供恢复共用"
+   "sha256": "3c1ee48892ab6c4463d09079cd58189cc3e01ce43ff548e93413254df0db63e8",
+   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者；可一次写成已发出的记录，做完即删；持锁时记下持有者；结束任务的写法供恢复共用；增加持久提交后的只读看板通知"
   },
   {
    "path": "src/durable-qa-stream-buffer.js",
@@ -1076,8 +1076,8 @@
    "path": "src/web-agent-enrollment.js",
    "sourceSha256": "278ec1d5e4587ff4398066a3b3c00982e4c7413158df57f883a38a98e0dca26b",
    "changed": true,
-   "sha256": "bd00412ad76811cf69864fc15413a63fb4ebde1aaebd57e59fcce278e75156b0",
-   "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；新登录可保存设备信息；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；引导接口可跟随进度、不发起测试提问，并等浏览器收干净"
+   "sha256": "e1b019712998032dd9ef31302a957c280cadf03563a8e71b2baf1848c7828b0b",
+   "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；新登录可保存设备信息；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；增加扫码步骤、二维码版本及安全失败代码"
   },
   {
    "path": "src/web-readiness.js",
@@ -1871,6 +1871,22 @@
   {
    "path": "src/ops/setup-question.js",
    "reason": "装机引导接口里由人点一次才发的测试提问"
+  },
+  {
+   "path": "src/admin-board.js",
+   "reason": "只读管理看板与持久任务索引"
+  },
+  {
+   "path": "test/admin-board.test.js",
+   "reason": "合成看板与扫码合同测试"
+  },
+  {
+   "path": "test-support/admin-board-preview.mjs",
+   "reason": "仅回环的合成管理预览"
+  },
+  {
+   "path": "docs/ADMIN_BOARD.md",
+   "reason": "管理看板和扫码合同说明"
   }
  ],
  "leftBehind": [
