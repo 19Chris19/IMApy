@@ -21,6 +21,8 @@ const { readiness } = require('./src/ops/readiness');
 const { DeviceContextStore } = require('./src/device-context-store');
 const { RefreshJournal } = require('./src/refresh-journal');
 const { protocolPrincipal } = require('./src/imapy-kernel');
+const { AccountHistory } = require('./src/account-history');
+const { taskContext } = require('./src/trail');
 const { registerSetupRoutes } = require('./src/ops/setup');
 
 // `requireTasks` refuses to run without the durable task store instead of serving direct questions only.
@@ -56,6 +58,12 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     synchronizeQueueCapacity();
   };
 
+  const accountHistory = new AccountHistory({ file: accountDirectory.storePath + '.history.jsonl' });
+  let observeHistory = () => {};
+  const questionContext = id => {
+    const context = taskContext.getStore();
+    return context?.accountId === id && context.taskId ? { taskId: context.taskId } : {};
+  };
   const imaWebAgentClient = new IMAWebAgentPool(
     {
       ...config.webAgent,
@@ -66,15 +74,42 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
       managedPersistence: true,
       refreshJournal,
       persistenceReady: () => accountDirectory.persistenceReady,
-      onAccountStateChange(snapshot) {
-        return accountDirectory.recordRuntimeState(snapshot).finally(() => synchronizeQueueCapacity());
+      async onAccountStateChange(snapshot) {
+        const context = questionContext(snapshot.id);
+        const loginFailed = snapshot.disabledReason === 'auth_failed' && context.taskId &&
+          accountHistory.accounts.get(snapshot.id)?.state !== 'needs_login';
+        if (loginFailed) {
+          observeHistory({ accountId: snapshot.id, ...context, ...(context.taskId ? { cause: 'question' } : {}) });
+          await accountDirectory.recordAccountHealth(snapshot.id, { operation: 'question', code: 'auth_rejected', sessionValid: false });
+        }
+        try { return await accountDirectory.recordRuntimeState(snapshot); }
+        finally { observeHistory({ accountId: snapshot.id, ...context }); synchronizeQueueCapacity(); }
       },
-      onAccountHealth: (id, outcome) => accountDirectory.recordAccountHealth(id, outcome),
-      onAccountCredentialsChange(accountId, snapshot) {
-        return accountDirectory.updateCredentialsFromClient(accountId, snapshot);
+      async onAccountHealth(id, outcome) {
+        const account = await accountDirectory.recordAccountHealth(id, outcome);
+        observeHistory({ accountId: id, cause: outcome.operation === 'question' ? 'question'
+          : outcome.operation === 'refresh' ? 'refresh' : 'check',
+          ...(['question', 'refresh'].includes(outcome.operation) ? questionContext(id) : {}),
+          event: outcome.checkedAt && outcome.code !== 'ok' ? 'check_failed' : null });
+        return account;
+      },
+      async onAccountCredentialsChange(accountId, snapshot) {
+        const result = await accountDirectory.updateCredentialsFromClient(accountId, snapshot);
+        if (result) observeHistory({ accountId, ...questionContext(accountId), cause: 'refresh', event: 'renewed' });
+        return result;
       },
     },
   );
+  observeHistory = options => {
+    try { accountHistory.observe(accountDirectory, imaWebAgentClient, options); }
+    catch { accountHistory.report(); }
+  };
+  observeHistory({ cause: 'startup' });
+  const historyTimer = setInterval(() => {
+    observeHistory();
+    try { accountHistory.maintain(); } catch { accountHistory.report(); }
+  }, 60000);
+  historyTimer.unref();
   const airPolicies = airRuntime?.attachPool(imaWebAgentClient, accountDirectory);
   const Readiness = airRuntime ? AirWebReadiness : WebReadiness;
   const webReadiness = new Readiness({ directory: accountDirectory, pool: imaWebAgentClient,
@@ -88,6 +123,8 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     webReadiness,
     lifecycle,
   });
+  app.locals.accountHistory = accountHistory;
+  if (app.locals.durableQATasks) app.locals.durableQATasks.accountHistory = accountHistory;
   const unconfirmed = accountDirectory.listAccounts().filter(account => refreshJournal.unconfirmed(account.id)).length;
   if (unconfirmed) log(`${unconfirmed} account(s) have an unconfirmed login renewal and need a new sign-in; it will not be repeated`);
   // Before any login check or renewal, which would contact IMA.
@@ -113,7 +150,11 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
       webReadiness,
       airPolicyCapacity: airPolicies,
     });
-  const unsubscribeScheduling = imaWebAgentClient.onAvailability(() => synchronizeQueueCapacity());
+  const unsubscribeScheduling = imaWebAgentClient.onAvailability(() => {
+    const context = taskContext.getStore();
+    observeHistory(context?.taskId ? { ...context, cause: 'question' } : undefined);
+    synchronizeQueueCapacity();
+  });
   synchronizeQueueCapacity();
   const accountPoolExerciseManager = new AccountPoolExerciseManager({
     askQueue: app.locals.imaQaAskQueue,
@@ -136,7 +177,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     deviceContexts,
     accountDirectory,
     pool: imaWebAgentClient,
-    onAccountsSynced: synchronizeQueueCapacity,
+    onAccountsSynced: () => { observeHistory(); synchronizeQueueCapacity(); },
     ...(airQualification ? createAirEnrollmentHooks(airQualification.adminOptions.knowledgeAgentQualificationManager) : {
       onEnrolled: (id, question) => webReadiness.verify(id, question),
       onCancelVerification: id => webReadiness.cancel(id),
@@ -149,6 +190,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     accountDirectory,
     imaWebAgentClient,
     askQueue: app.locals.imaQaAskQueue,
+    accountHistory,
     onAccountsSynced: synchronizeQueueCapacity,
     enrollmentManager,
     deviceContexts,
@@ -178,6 +220,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   // Questions already sent run to their end first; unsent tasks stay queued on disk.
   const shutdown = () => stopping ||= (async () => {
     unsubscribeScheduling();
+    clearInterval(historyTimer);
     imaWebAgentClient.stopAutoRefresh();
     lifecycle.begin();
     await imaWebAgentClient.stopIdleChecks();

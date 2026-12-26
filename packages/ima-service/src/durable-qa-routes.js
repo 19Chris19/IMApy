@@ -3,7 +3,9 @@
 const { createHash } = require('node:crypto');
 const express = require('express');
 const chat = require('./chat-presentation');
-const { fault } = require('./durable-qa-store');
+const { identifier, requestKey } = require('./account-history');
+const { fault, hash } = require('./durable-qa-store');
+const { NoAvailableWebAgentAccountError } = require('./ima-web-agent-pool');
 const { selection, VERSION } = require('./imapy-kernel');
 
 function registerDurableQARoutes(app, { tasks, config, conversations, webReadiness,
@@ -23,12 +25,27 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
       return res.status(isNew ? 202 : 200).json({ task });
     };
     router.use(auth);
+    router.post('/', (req, res, next) => {
+      res.once('finish', () => {
+        if (res.statusCode < 400) return;
+        const key = req.get('Idempotency-Key');
+        app.locals.accountHistory?.append({ kind: 'refused', code: res.locals.askFailureReason || 'task_request_failed',
+          application: req.applicationKey || scope, conversationId: identifier(req.body?.conversationId),
+          requestKey: requestKey(key) || (typeof key === 'string' && /^[A-Za-z0-9._:-]{1,128}$/u.test(key) ? hash(key) : null) });
+      });
+      next();
+    });
     if (observeAskRequest) router.post('/', observeAskRequest(base, true));
     router.use((req, res, next) => {
       res.setHeader('Cache-Control', 'no-store');
-      if (!tasks?.available) return res.status(503).json({ error: 'task_store_unavailable', failureReason: 'task_store_unavailable' });
-      if (req.query.presentation !== undefined && req.query.presentation !== 'chat_v1')
+      if (!tasks?.available) {
+        res.locals.askFailureReason = 'task_store_unavailable';
+        return res.status(503).json({ error: 'task_store_unavailable', failureReason: 'task_store_unavailable' });
+      }
+      if (req.query.presentation !== undefined && req.query.presentation !== 'chat_v1') {
+        res.locals.askFailureReason = 'invalid_presentation';
         return res.status(400).json({ error: 'invalid_presentation' });
+      }
       req.taskOwner = getConversationOwnerKey(req, res);
       next();
     });
@@ -36,7 +53,8 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
       try { await handler(req, res); }
       catch (error) {
         if (res.headersSent) { res.end(); return; }
-        const code = /^[a-z_]{1,64}$/u.test(error.code || '') ? error.code :
+        const code = error instanceof NoAvailableWebAgentAccountError ? 'no_ready_account' :
+          /^[a-z_]{1,64}$/u.test(error.code || '') ? error.code :
           error.statusCode === 404 ? 'conversation_not_found' : error.statusCode === 409 ? 'conversation_busy' : 'task_request_failed';
         res.locals.askFailureReason = code;
         res.status(error.statusCode || 503).json({ error: code, failureReason: code });

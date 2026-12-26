@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { DurableQATaskStore, TERMINAL, fault, isImplicitModelTask } = require('./durable-qa-store');
 const { safeTaskFailureReason } = require('./durable-qa-failure');
+const { taskContext, accountOf, reasonOf } = require('./trail');
 const { DurableQAStreamBuffer } = require('./durable-qa-stream-buffer');
 
 class DurableQATasks {
@@ -26,7 +27,7 @@ class DurableQATasks {
     this.draining = false; this.holding = false; this.executing = new Set();
     this.heartbeatMs = heartbeatMs;
     this.rotationMs = rotationMs;
-    this.store = new DurableQATaskStore({ ...storeOptions, directory, onUnavailable: () => this.stopExecution() });
+    this.store = new DurableQATaskStore({ parallelPairRetentionMs: accountPool?.parallelPairRetentionMs, ...storeOptions, directory, onUnavailable: () => this.stopExecution() });
     try {
       // Resolve the completion journal before admitting any new requests.
       for (const task of this.store.tasks.values()) {
@@ -67,10 +68,11 @@ class DurableQATasks {
     }
     // Decide expiry for whole groups before inserting anything into the bounded pool.
     for (const group of groups.values()) {
-      const complete = new Set(group.map(({ routing }) => routing.parallelLeg)).size === 2 &&
-        group.every(({ task }) => TERMINAL.has(task.status) && Number.isFinite(task.trace.terminalAt));
-      const expiresAt = complete ? Math.max(...group.map(({ task }) => task.trace.terminalAt)) +
-        this.accountPool.parallelPairRetentionMs : Infinity;
+      const end = Math.max(...group.map(({ task }) =>
+        TERMINAL.has(task.status) && Number.isFinite(task.trace.terminalAt) ? task.trace.terminalAt : Infinity));
+      const closed = Math.max(...group.map(({ task }) => task.pairClosedAt ?? -Infinity));
+      const bothLegs = new Set(group.map(({ routing }) => routing.parallelLeg)).size === 2;
+      const expiresAt = bothLegs ? end + this.accountPool.parallelPairRetentionMs : end <= closed ? closed : Infinity;
       if (expiresAt <= this.store.now()) continue;
       for (const { task, routing } of group) {
         if (!task.upstreamBinding && !routing.accountId && task.trace?.dispatchedAt == null) continue;
@@ -121,7 +123,8 @@ class DurableQATasks {
   // While it waits in the queue nothing is stored: if the process ends then, it was never sent and never will be.
   async runDirect({ ownerKey, applicationKey = 'internal', key, input, options, run }) {
     this.ensure();
-    let id, upstream = {};
+    let id, accountId, accountAcquiredAt, failure, upstream = {};
+    const context = { taskId: null, accountId: null };
     const conversationStore = {
       getUpstream: (...args) => this.conversations.getUpstream(...args),
       setUpstream: (_id, value) => { upstream = value; },
@@ -140,16 +143,26 @@ class DurableQATasks {
     };
     const onDispatch = () => {
       const { task, isNew } = this.store.create({ ownerKey, scope: 'internal', applicationKey,
-        key: `deep-ask:${key || randomUUID()}`, input, sent: true });
+        key: `deep-ask:${key || randomUUID()}`, input, sent: true, accountId, accountAcquiredAt });
       if (!isNew) throw fault('idempotency_conflict', 409);
-      id = task.id; this.direct.add(id);
+      id = task.id; context.taskId = id; this.direct.add(id);
     };
-    try { return await this.queue.run(accountLease => run({ accountLease, onDispatch, conversationStore }), options); }
+    try {
+      return await this.queue.run(accountLease => {
+        accountId = this.accountPool?.accountIdForLease?.(accountLease);
+        accountAcquiredAt = this.store.now();
+        context.accountId = accountId;
+        return taskContext.run(context, () => run({ accountLease, onDispatch, conversationStore }));
+      }, options);
+    } catch (error) { failure = reasonOf(error?.code); throw error; }
     finally {
       if (id) {
         // The caller has its result and the request key its state. Keeping the record would only use up task capacity.
         if (this.available && !this.store.tasks.get(id).completion) {
-          this.store.finish(id, 'failed', { failureReason: 'execution_failed', conversationId: input.conversationId, requestId: id });
+          const task = this.store.finish(id, 'failed', { failureReason: failure || 'execution_failed', conversationId: input.conversationId, requestId: id });
+          if (task.status === 'failed') this.accountHistory?.append({ kind: 'ask_failed', taskId: id,
+            conversationId: input.conversationId, application: applicationKey, accountId: accountOf(task),
+            reason: task.trace.terminalReason, receivedAt: task.trace.receivedAt });
           this.store.discard(id);
         }
         this.direct.delete(id);
@@ -227,11 +240,16 @@ class DurableQATasks {
     void this.queue.run(async accountLease => {
       this.ensure();
       if (controller.signal.aborted || this.holding) return;
+      const accountId = this.accountPool?.accountIdForLease?.(accountLease);
+      this.store.update(task.id, current => {
+        const now = this.store.now();
+        current.trace.executionStartedAt = now;
+        if (accountId) Object.assign(current, { accountId, accountAcquiredAt: now });
+      }, true);
       this.executing.add(task.id);
       this.conversations.beginRequest(task.input.conversationId, task.ownerKey);
       acquired = true;
       this.activeConversations.set(task.input.conversationId, { ownerKey: task.ownerKey, scope: task.scope });
-      this.store.update(task.id, current => { current.trace.executionStartedAt = this.store.now(); });
       let upstream = this.conversations.getUpstream(task.input.conversationId, task.ownerKey);
       let turn;
       const bindUpstream = binding => {
@@ -271,7 +289,7 @@ class DurableQATasks {
       };
       const response = this.response(task, () => turn);
       const streamBuffer = this.streamBuffers.get(task.id);
-      await this.execute({ task, askTrace, kernelScopeRef: this.kernelScopeRef(task), signal: controller.signal, res: response, conversationStore,
+      await taskContext.run({ taskId: task.id, accountId }, () => this.execute({ task, askTrace, kernelScopeRef: this.kernelScopeRef(task), signal: controller.signal, res: response, conversationStore,
         accountLease,
         onUpstreamBinding: bindUpstream,
         onDispatch: () => {
@@ -286,7 +304,7 @@ class DurableQATasks {
           check();
           streamBuffer.upstream(event);
         },
-      });
+      }));
       if (this.available && !TERMINAL.has(this.store.tasks.get(task.id).status)) this.terminal(task.id, 'failed', 'upstream_terminal_missing');
     }, this.queueOptions(task, controller.signal)).catch(error => {
       if (!this.available || TERMINAL.has(this.store.tasks.get(task.id)?.status)) return;
@@ -297,7 +315,8 @@ class DurableQATasks {
         this.store.unavailable();
         return;
       }
-      try { this.terminal(task.id, 'failed', safeTaskFailureReason(error?.code, 'execution_failed')); }
+      try { this.terminal(task.id, 'failed', error?.name === 'NoAvailableWebAgentAccountError' ? 'no_ready_account' :
+        reasonOf(error?.code) || 'execution_failed'); }
       catch { this.store.unavailable(); }
     }).finally(() => {
       this.executing.delete(task.id);

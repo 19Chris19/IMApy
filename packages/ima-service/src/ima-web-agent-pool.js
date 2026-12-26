@@ -472,6 +472,10 @@ class IMAWebAgentPool {
     return { value, release: record.release };
   }
 
+  accountIdForLease(lease) {
+    return this.taskLeases.get(lease)?.account.id ?? null;
+  }
+
   _consumeTaskLease(lease, options) {
     const record = this.taskLeases.get(lease);
     const account = record?.account;

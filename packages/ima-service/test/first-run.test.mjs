@@ -132,7 +132,13 @@ test('without a knowledge base ID a new installation runs, refuses every questio
   }
   // A copy of it is just as unfinished.
   const out = path.join(fixture.directory, 'backup'), copy = path.join(fixture.directory, 'restored');
-  assert.deepEqual((await command(['backup', '--config', fixture.config, '--out', out])).value.notIncluded, []);
+  const history = fixture.store + '.history.jsonl';
+  const refusals = fs.readFileSync(history, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(refusals.length, 8);
+  assert.ok(refusals.every(row => row.kind === 'refused' && row.code === 'setup_required' && row.requestKey === key));
+  assert.doesNotMatch(JSON.stringify(refusals), /SAMPLE-QUESTION/u);
+  assert.deepEqual((await command(['backup', '--config', fixture.config, '--out', out])).value.notIncluded,
+    [path.basename(history)]);
   const restored = (await command(['restore', '--from', out, '--state-dir', copy])).value;
   const second = await start({ ...fixture, config: restored.config }); assert.deepEqual(second.line.needs, [LIBRARY]); await end(second);
 

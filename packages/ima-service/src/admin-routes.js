@@ -3,6 +3,7 @@ const { buildOperationsOverview } = require('./operations-overview');
 const { operationsReadiness } = require('./operations/runtime-view');
 const { normalizeAccountId, resolveAccountWriteTarget } = require('./web-agent-account-directory');
 const { accountManagementView } = require('./account-management-view');
+const { createTrail } = require('./trail');
 const { createAdminBoard, parseUtcOffset } = require('./admin-board');
 const {
   HEALTH_CODES,
@@ -29,7 +30,7 @@ function registerAdminRoutes(app, options = {}) {
   const sharedKnowledgeBaseId = String(options.config?.webAgent?.sharedKnowledgeBaseId || '').trim();
   const board = createAdminBoard({ accountDirectory, pool: options.imaWebAgentClient, webReadiness,
     askQueue: options.askQueue, kernel: app.locals?.imapyKernel, durableTasks: app.locals?.durableQATasks,
-    sharedKnowledgeBaseId, enrollmentManager, accountEvidence: options.accountEvidence, now: options.now,
+    sharedKnowledgeBaseId, enrollmentManager, accountHistory: options.accountHistory, accountEvidence: options.accountEvidence, now: options.now,
     maintenance: () => Boolean(accountPoolExerciseManager?.isMaintenanceActive?.()
       || app.locals?.knowledgeAgentQualificationManager?.isMaintenanceActive?.()) });
   const noStore = (_req, res, next) => { res.set('Cache-Control', 'no-store, private'); next(); };
@@ -38,6 +39,17 @@ function registerAdminRoutes(app, options = {}) {
     if (utcOffset === null) return res.status(400).json({ error: 'invalid_utc_offset' });
     res.json(board(utcOffset));
   });
+  if (options.accountHistory) {
+    const trail = createTrail({ store: app.locals?.durableQATasks?.store, history: options.accountHistory,
+      models: () => app.locals?.imapyKernel?.adminStatus()?.accounts?.flatMap(row => row.models || []) || [] });
+    app.get('/api/admin/trail', noStore, auth, (req, res) => {
+      try { res.json(trail(req.query)); }
+      catch (error) {
+        if (error.statusCode !== 400) throw error;
+        res.status(400).json({ error: 'invalid_trail_query' });
+      }
+    });
+  }
   const syncPool = () => {
     if (webReadiness) webReadiness.sync();
     else options.imaWebAgentClient?.syncAccounts?.(accountDirectory.getPoolAccounts());
