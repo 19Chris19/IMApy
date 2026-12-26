@@ -87,6 +87,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     webReadiness,
     lifecycle,
   });
+  require('./src/core-routes').registerCoreRoutes(app, config);
   const unconfirmed = accountDirectory.listAccounts().filter(account => refreshJournal.unconfirmed(account.id)).length;
   if (unconfirmed) log(`${unconfirmed} account(s) have an unconfirmed login renewal and need a new sign-in; it will not be repeated`);
   // Before any login check or renewal, which would contact IMA.

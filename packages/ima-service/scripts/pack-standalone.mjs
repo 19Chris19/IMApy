@@ -24,15 +24,44 @@ function commit() {
   } catch { return null; }
 }
 
+function addDependencies(directory, files) {
+  const serviceDir = path.join(directory, 'packages/ima-service');
+  run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], serviceDir);
+  const modules = path.join(serviceDir, 'node_modules');
+  fs.rmSync(path.join(modules, '.bin'), { recursive: true, force: true });
+  for (const entry of fs.readdirSync(modules, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    if (!entry.isFile()) throw Error('pack_dependency_invalid');
+    const relative = path.relative(directory, file).split(path.sep).join('/');
+    files[relative] = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  }
+}
+
+function packManaged(directory, destination, dryRun, version, revision, files) {
+  const filename = `imapy-service-${version}.tgz`, archive = path.join(directory, filename);
+  // List files explicitly to keep empty directories and filesystem metadata out.
+  const fileList = path.join(directory, 'files.txt');
+  fs.writeFileSync(fileList, [...Object.keys(files), 'standalone.json'].sort().map(name => 'package/' + name).join('\n') + '\n');
+  execFileSync('tar', ['-czf', archive, '--format=ustar', '-T', fileList], {
+    cwd: directory, env: { ...process.env, COPYFILE_DISABLE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (!dryRun) fs.copyFileSync(archive, path.join(destination, filename));
+  return { ok: true, version, revision, fileCount: Object.keys(files).length + 1, bytes: fs.statSync(archive).size,
+    ...(dryRun ? {} : { archive: path.join(destination, filename) }) };
+}
+
 function main() {
   if (args.includes('--refuse-plain-pack')) {
     throw Error('service_pack_incomplete：直接 npm pack 不会带上 ima-core 和 ima-login，请改用 npm run pack:standalone');
   }
-  const dryRun = args.includes('--dry-run'), out = args.indexOf('--out');
-  if (args.some((value, index) => !['--dry-run', '--out'].includes(value) && index !== out + 1) || (out >= 0 && !args[out + 1])) throw Error('invalid_arguments');
+  const dryRun = args.includes('--dry-run'), withDependencies = args.includes('--with-dependencies'), out = args.indexOf('--out');
+  if (args.some((value, index) => !['--dry-run', '--out', '--with-dependencies'].includes(value) && (out < 0 || index !== out + 1))
+      || (out >= 0 && (!args[out + 1] || args[out + 1].startsWith('--')))) throw Error('invalid_arguments');
   const destination = path.resolve(out >= 0 ? args[out + 1] : process.cwd());
   const { version } = JSON.parse(fs.readFileSync(path.join(service, 'package.json'), 'utf8'));
-  const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'imapy-service-pack-'));
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'imapy-service-pack-'));
+  const stage = withDependencies ? path.join(temporary, 'package') : temporary;
   try {
     const files = {};
     for (const name of ['ima-core', 'ima-login', 'ima-service']) {
@@ -57,15 +86,25 @@ function main() {
     const revision = commit();
     fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify({ name: 'imapy-service', version, private: true, license: 'MIT',
       description: 'IMApy service edition with its protocol core and login', files: ['packages', 'standalone.json', 'module.json'] }, null, 2) + '\n');
-    fs.writeFileSync(path.join(stage, 'standalone.json'), JSON.stringify({ schemaVersion: 1, name: 'imapy-service', version, revision, files }, null, 1) + '\n');
+    if (withDependencies) {
+      addDependencies(stage, files);
+      files['package.json'] = createHash('sha256').update(fs.readFileSync(path.join(stage, 'package.json'))).digest('hex');
+    }
+    const orderedFiles = withDependencies ? Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : files;
+    fs.writeFileSync(path.join(stage, 'standalone.json'), JSON.stringify({ schemaVersion: 1, name: 'imapy-service', version, revision,
+      ...(withDependencies ? { withDependencies: true } : {}), files: orderedFiles }, null, 1) + '\n');
     if (!dryRun) fs.mkdirSync(destination, { recursive: true });
+    if (withDependencies) {
+      console.log(JSON.stringify(packManaged(temporary, destination, dryRun, version, revision, orderedFiles)));
+      return;
+    }
     const packed = npm(dryRun ? ['--dry-run'] : ['--pack-destination', destination], stage);
     const present = new Set(packed.files.map(file => file.path));
     const missing = Object.keys(files).filter(file => !present.has(file));
     if (missing.length) throw Error(`pack_file_missing：${missing[0]}`);
     console.log(JSON.stringify({ ok: true, version, revision, fileCount: present.size, bytes: packed.size,
       ...(dryRun ? {} : { archive: path.join(destination, packed.filename) }) }));
-  } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+  } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
 }
 
 try { main(); }

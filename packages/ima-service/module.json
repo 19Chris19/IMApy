@@ -15,6 +15,13 @@
   },
   "output": { "format": "json-line", "stream": "stdout", "successExitCode": 0, "failureField": "error" },
   "entry": ["node", "bin/imapy-service.js"],
+  "manager": {
+    "relativeTo": "service-package",
+    "entry": ["node", "bin/imapy-manager.js"],
+    "archive": "pack:standalone -- --with-dependencies",
+    "foreground": ["run", "--home", "{home}"],
+    "documentation": "docs/CORE_UPDATES.md"
+  },
   "actions": {
     "install": { "args": ["init", "--state-dir", "{stateDir}", "--port", "{port}"], "programSetup": ["npm", "ci", "--omit=dev"] },
     "start": { "args": ["start", "--config", "{config}"], "longRunning": true, "timeoutSeconds": 180, "readyWhen": { "state": "started" } },

@@ -13,7 +13,8 @@
   "homepage": "https://github.com/19Chris19/IMApy#readme",
   "main": "provider-a-server.js",
   "bin": {
-    "imapy-service": "bin/imapy-service.js"
+    "imapy-service": "bin/imapy-service.js",
+    "imapy-manager": "bin/imapy-manager.js"
   },
   "files": [
     "assets",
