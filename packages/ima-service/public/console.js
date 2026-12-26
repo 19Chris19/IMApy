@@ -153,7 +153,7 @@
   function openPop(from, content) {
     if (pop?.from === from) { closePop(true); return; }
     closePop();
-    const node = el('div', { class: 'pop', role: 'dialog', 'aria-label': content.title },
+    const node = el('div', { class: `pop ${content.wide ? 'roomy' : ''}`, role: 'dialog', 'aria-label': content.title },
       ...[el('b', {}, content.title), content.text && el('p', {}, content.text), content.extra,
       !content.pick && el('div', { class: 'acts' }, el('button', { class: 'do', type: 'button', onclick: () => closePop(true) }, '取消'),
         el('button', { class: `do main ${content.red ? 'red' : ''}`, type: 'button', onclick: () => void go() }, content.ok))].filter(Boolean));
@@ -193,44 +193,49 @@
     ui.day = el('div', { class: 'day', role: 'img' });
     ui.axis = el('div', { class: 'axis' });
     ui.grid = el('div', { class: 'grid' });
-    ui.add = el('button', { class: 'do main', type: 'button', onclick: () => askName(ui.add) }, '＋ 扫码添加');
-    ui.find = el('input', { type: 'search', placeholder: '粘贴问题编号或会话编号', 'aria-label': '按编号查一次提问', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' });
+    ui.add = el('button', { class: 'do main', type: 'button', onclick: () => askName(ui.add) }, '＋ 添加');
+    ui.find = el('input', { type: 'search', placeholder: '按编号查', 'aria-label': '按编号查一次提问', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' });
     ui.filters = el('div', { class: 'find' });
     ui.asks = el('ul', { class: 'asks' }); ui.asksNote = el('div');
-    ui.asksPart = el('section', { hidden: true }, el('div', { class: 'bar' }, el('h2', {}, '提问记录'), ui.filters), ui.asks, ui.asksNote);
-    ui.default = el('div'); ui.flow = el('div', { class: 'flow' }); ui.settings = el('div', { class: 'kind' }); ui.backup = el('div', { class: 'kind' }); ui.library = el('div'); ui.core = el('div', { class: 'core' }); ui.log = el('ul', { class: 'log' });
+    ui.asksPart = el('section', { hidden: true }, el('div', { class: 'bar' }, el('h2', {}, '提问'), ui.filters), ui.asks, ui.asksNote);
+    ui.default = el('div', { class: 'default' }); ui.settings = el('div', { class: 'kind' }); ui.backup = el('div', { class: 'kind' }); ui.library = el('div'); ui.core = el('div', { class: 'core' }); ui.log = el('ul', { class: 'log' });
     ui.top = el('header', { class: 'top' }, el('div', { class: 'say' }, ui.lamp, el('div', {}, ui.title, ui.sub)), ui.nums);
     ui.news = el('div', { class: 'news' }, el('div'));
-    page.replaceChildren(ui.top, ui.news, ui.day, ui.axis,
+    ui.line = el('section', { class: 'line', hidden: true });
+    ui.week = el('button', { class: 'week-sum', type: 'button', 'aria-haspopup': 'dialog', onclick: event => openPop(event.currentTarget, { title: '近 7 天', pick: true, wide: true, extra: rescueTable() }) });
+    ui.weekPart = el('div', {}, ui.week);
+    const fold = (id, title, ...inside) => {
+      const value = el('span', { class: 'value' }), body = el('div', { class: 'fold-body' }, el('div', {}, ...inside)); body.inert = true;
+      const head = el('button', { class: 'fold-head', type: 'button', 'aria-expanded': 'false', onclick: () => openFold(ui.folds.get(id).head.getAttribute('aria-expanded') === 'true' ? '' : id) }, el('b', {}, title), value, icon('down'));
+      ui.folds.set(id, { head, body, value });
+      return el('div', { class: 'fold' }, head, body);
+    };
+    ui.folds = new Map();
+    page.replaceChildren(ui.top, ui.news, ui.line,
       el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '账号'), ui.add), ui.grid),
-      ui.asksPart,
-      el('section', { class: 'choose' }, el('div', { class: 'bar' }, el('h2', {}, '模型和账号怎么配合'), ui.default), ui.flow,
-        el('div', { class: 'kinds' }, ui.settings, ui.backup)),
-      el('div', { class: 'low' }, el('section', {}, el('h2', {}, '知识库和版本'), ui.library, ui.core),
-        el('section', {}, el('h2', {}, '最近发生'), ui.log)),
+      el('div', { class: 'pair' }, ui.asksPart, el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '答得怎么样')), el('div', { class: 'pulse' }, ui.weekPart, el('div', {}, ui.day, ui.axis)))),
+      el('section', { class: 'folds' }, fold('models', '模型', ui.default, ui.settings), fold('backup', '兜底账号', ui.backup), fold('core', '知识库和版本', ui.library, ui.core), fold('log', '最近发生', ui.log)),
       embedded ? '' : el('p', { class: 'old' }, el('a', { href: 'admin.html' }, '旧版后台')));
     let typing;
     ui.find.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => setFilter({ q: ui.find.value.trim(), account: '', status: '' }), 350); });
-    flowSize.observe(ui.flow);
     ui.ready = true; page.setAttribute('aria-busy', 'false');
   }
 
   // ---- status sentence ----
   function operationRunning() { return core?.operation && !core.operation.result; }
   function headline() {
-    const { service, capacity, accounts } = board, broken = accounts.filter(row => row.state === 'needs_login').length;
+    const { service, accounts } = board, broken = accounts.filter(row => row.state === 'needs_login').length;
     if (switching) return ['blue', '正在换核心，马上回来', '服务会断开一小会儿，这个页面会自己接上。'];
     if (offlineSince) return ['bad', '连不上问答服务', `下面是 ${clock(board.receivedAt)} 的数据，正在重新连接。`];
-    const can = capacity.canAnswerAtOnce === null ? '' : `现在最多同时回答 ${capacity.canAnswerAtOnce} 个问题。`;
-    const usable = `${known(capacity.accountsAvailable)} 个账号可用，${can}`;
-    if (service.state === 'attention' && service.reasons.includes('running_on_backup')) return ['warn', '正在用兜底账号回答', `官方的 ${board.models.backup?.covers?.name || '模型'} 暂时用不了，已自动换成你自己的模型。用户照常提问。`];
+    const held = board.dispatch?.held ? `${board.dispatch.held} 个问题先留着，恢复后自动回答。` : '';
+    if (service.state === 'attention' && service.reasons.includes('running_on_backup')) return ['warn', '兜底账号在答', '官方暂时用不了，用户照常提问。'];
     switch (service.state) {
-      case 'ok': return ['ok', '一切正常，可以提问', usable];
-      case 'attention': return ['warn', '可以提问，有账号要处理', broken ? `${broken} 个账号要重新扫码。${usable}` : usable];
+      case 'ok': return ['ok', '一切正常', ''];
+      case 'attention': return ['warn', '可以提问', held || `${accounts.filter(asksFor).length || ''} 个账号要处理`.replace(/^ 个/u, '有')];
       case 'maintenance': return ['blue', '正在维护', '维护结束后自动恢复提问。'];
       case 'setup': return ['blue', service.reasons.includes('library_unconfigured') ? '先填知识库，再添加账号' : '扫码添加第一个账号，就能开始回答', '添加完会自动试答一题，答对才上岗。'];
-      case 'down': return ['bad', '现在不能提问', service.reasons.includes('persistence_unavailable') ? '数据存不下来，请先检查服务器的磁盘。'
-        : accounts.some(row => row.state === 'resting') && !broken ? '账号都在歇着，到时间会自动恢复。' : '扫码恢复任意一个账号，就能重新开始回答。'];
+      case 'down': return ['bad', board.dispatch && !service.reasons.includes('persistence_unavailable') ? '现在答不了' : '现在不能提问', service.reasons.includes('persistence_unavailable') ? '数据存不下来，请先检查服务器的磁盘。'
+        : held + (accounts.some(row => row.state === 'resting') ? '账号歇好会自动恢复。' : '扫码恢复一个账号就能答。')];
       default: return ['rest', '还不能确定能不能提问', '有些状态没有读到，正在重新读取。'];
     }
   }
@@ -240,7 +245,7 @@
     if (ui.title.textContent !== title) ui.title.textContent = title;
     ui.sub.textContent = text;
     const { capacity, today } = board;
-    ui.nums.replaceChildren(...[['正在回答', capacity.answering], ['排队', capacity.queued], ['今天答成', today.succeeded], ['没答成', today.failed]]
+    ui.nums.replaceChildren(...[['正在答', capacity.answering], capacity.queued && ['排队', capacity.queued], ['今天答成', today.succeeded], ['没答成', today.failed]].filter(Boolean)
       .map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, known(value)))));
   }
   function drawDay() {
@@ -261,6 +266,28 @@
     ui.day.setAttribute('aria-label', `今天每小时答成的问题数，共 ${known(board.today.succeeded)} 题`);
   }
 
+  // ---- how questions got answered, seven days ----
+  const WAYS = [['direct', '一次答成'], ['look_up', '回去查到'], ['new_session', '换 Session'], ['other_account', '换账号'], ['backup', '兜底'], ['failed', '没答成']];
+  const weekSum = name => board.dispatch.rescue.days.reduce((all, item) => all + item[name], 0);
+  function drawRescue() {
+    const days = board.dispatch?.rescue.days || [], key = JSON.stringify(days);
+    ui.weekPart.hidden = !days.length;
+    if (ui.rescueKey === key || !days.length) return;
+    ui.rescueKey = key;
+    const parts = [['ok', '一次答成', weekSum('direct')], ['saved', '换路答成', ['look_up', 'new_session', 'other_account', 'backup'].reduce((all, name) => all + weekSum(name), 0)], ['miss', '没答成', weekSum('failed')]];
+    const bar = el('span', { class: 'share', 'aria-hidden': 'true' }, ...parts.filter(([, , value]) => value).map(([kind, , value]) => { const piece = el('i', { class: kind }); piece.style.flexGrow = value; return piece; }));
+    ui.week.replaceChildren(el('span', { class: 'three' }, ...parts.map(([kind, name, value]) => el('span', { class: kind }, el('b', {}, String(value)), el('small', {}, name)))), bar);
+  }
+  function rescueTable() {
+    const { days } = board.dispatch.rescue;
+    return el('table', { class: 'rescue' }, el('thead', {}, el('tr', {}, ...['', '每天', '今天', '7 天'].map(text => el('th', { scope: 'col' }, text)))),
+      el('tbody', {}, ...WAYS.map(([name, label]) => {
+        const most = Math.max(1, ...days.map(item => item[name]));
+        return el('tr', { class: name === 'failed' ? 'miss' : '' }, el('th', { scope: 'row' }, label), el('td', { class: 'week', 'aria-hidden': 'true' }, el('span', {}, ...days.map(item => { const bar = el('i', { title: `${Number(item.date.slice(5, 7))}月${Number(item.date.slice(8))}日：${item[name]} 题`, class: item[name] ? '' : 'none' }); bar.style.setProperty('--h', `${item[name] / most * 100}%`); return bar; }))),
+          el('td', {}, String(days.at(-1)[name])), el('td', {}, String(weekSum(name))));
+      })));
+  }
+
   // ---- accounts ----
   const STATES = { available: ['可用', 'ok'], answering: ['正在回答', 'blue'], resting: ['歇一会儿', 'rest'], unconfirmed: ['还没确认', 'warn'],
     needs_login: ['要重新扫码', 'warn'], disabled: ['已停用', 'rest'], checking: ['检查中', 'blue'] };
@@ -268,7 +295,7 @@
   const FOUND = { question: '提问时', check: '检查时', refresh: '自动续期时', idle: '检查时' };
   function why(row) {
     const at = row.evidence?.at;
-    if (row.knowledge === false && !['needs_login', 'disabled', 'checking'].includes(row.state)) return '还看不到知识库，先不派题。让这个微信号加入知识库，再点“检查”';
+    if (outside(row)) return '还看不到知识库，先不派题。让这个微信号加入知识库，再点“检查”';
     switch (row.state) {
       case 'answering': return row.answering?.startedAt ? `${PHASES[row.answering.phase] || '正在回答'}，已经 ${span(serverNow() - time(row.answering.startedAt))}`
         : row.answering?.count > 1 ? `正在回答 ${row.answering.count} 个问题` : '正在回答';
@@ -293,7 +320,22 @@
     return renewal.untilAt ? soon(row) ? `${date(renewal.untilAt)}前要重新扫码` : `自动续期，登录到 ${date(renewal.untilAt)}` : '自动续期';
   }
   const renews = row => ['scheduled', 'checking'].includes(row.renewal?.state) && row.renewal.automatic && !['needs_login', 'disabled'].includes(row.state);
-  const isBackup = row => ['standby', 'active', 'unusable'].includes(board.models.backup?.state) && board.models.backup.accountId === row.id;
+  const outside = row => row.knowledge === false && !['needs_login', 'disabled', 'checking'].includes(row.state);
+  const backupAt = row => (board.models.backups?.list || []).findIndex(item => item.accountId === row.id) + 1;
+  const backupName = at => (board.models.backups?.list || []).length > 1 ? `兜底 ${at}` : '兜底';
+  // One mark for each question it may answer at the same time.
+  // What a person has to do comes first, with its button right on the card.
+  const asksFor = row => row.state === 'needs_login' ? ['登录失效', 'scan', 'fix'] : outside(row) ? ['看不到知识库', 'check'] : row.state === 'unconfirmed' ? ['还没确认', 'check']
+    : soon(row) ? [`${date(row.renewal.untilAt)}到期`, 'scan'] : row.renewal?.failures >= 3 ? ['续不上登录', 'scan'] : null;
+  function brief(row) {
+    if (row.state === 'answering') return row.answering?.startedAt ? `正在答 ${span(serverNow() - time(row.answering.startedAt))}` : '正在答';
+    if (row.state === 'resting') return time(row.restingUntil) > serverNow() ? `${span(time(row.restingUntil) - serverNow())}后恢复` : '快恢复了';
+    if (row.state === 'disabled') return '已停用';
+    if (row.state === 'checking') return '检查中';
+    return row.renewal?.untilAt ? date(row.renewal.untilAt) : '';
+  }
+  const slots = row => row.limit > 0 && !['needs_login', 'disabled'].includes(row.state) && el('p', { class: 'slots' }, el('span', { 'aria-hidden': 'true' }, ...Array.from({ length: Math.min(8, row.limit) }, (_, i) => el('i', { class: i < (row.answering?.count || 0) ? 'on' : '' }))),
+    el('span', { class: 'sr' }, `正在答 ${row.answering?.count || 0} 题，最多同时 ${row.limit} 题`));
   const DOING = { check: '检查中…', verify: '正在试答…', enable: '启用中…', disable: '停用中…', delete: '删除中…' };
   async function act(row, action) {
     if (busy.has(row.id)) return;
@@ -311,7 +353,7 @@
   function actionButton(row, action, kind) {
     const off = busy.has(row.id);
     switch (action) {
-      case 'scan': return button(row.state === 'needs_login' ? '扫码恢复' : '重新扫码', () => void startScan({ account: row }), kind, off || Boolean(scan));
+      case 'scan': return button(row.state === 'needs_login' ? '扫码恢复' : '扫码', () => void startScan({ account: row }), kind, off || Boolean(scan));
       case 'check': return button('检查', () => void act(row, 'check'), kind, off);
       case 'test': return button('试答一题', event => openPop(event.currentTarget, { title: '试答一题？', text: '会用这个账号向 IMA 真的提一个固定问题，最长约一分钟。', ok: '开始试答', run: () => { void act(row, 'verify'); } }), kind, off);
       case 'enable': return button('启用', () => void act(row, 'enable'), kind, off);
@@ -321,25 +363,22 @@
     }
   }
   function card(row) {
-    const outside = row.knowledge === false && !['needs_login', 'disabled', 'checking'].includes(row.state);
-    const [label, tone] = outside ? ['没进知识库', 'warn'] : STATES[row.state] || ['不知道', 'rest'], open = opened === row.id;
-    const lead = { needs_login: 'scan', unconfirmed: 'check', disabled: 'enable' }[row.state] || (outside && 'check');
-    const main = row.actions.includes(lead) ? lead : row.state === 'disabled' && row.actions.includes('test') ? 'test' : '';
+    const away = outside(row), at = backupAt(row), need = asksFor(row);
+    const [label, tone] = away ? ['没进知识库', 'warn'] : STATES[row.state] || ['不知道', 'rest'], open = opened === row.id;
     const doing = busy.get(row.id);
-    return el('article', { class: `card ${row.state === 'needs_login' || outside ? 'need' : ''} ${row.state === 'disabled' ? 'off' : ''} ${open ? 'wide' : ''}`, 'data-tone': tone },
+    return el('article', { class: `card ${need ? 'need' : ''} ${row.state === 'disabled' ? 'off' : ''} ${open ? 'wide' : ''}`, 'data-tone': need ? 'warn' : tone },
       el('button', { class: 'head', type: 'button', 'aria-expanded': String(open), onclick: () => { opened = open ? '' : row.id; drawAccounts(); } },
-        el('b', {}, row.name), isBackup(row) && el('i', { class: 'badge', title: '官方答不了时由它顶上' }, '兜底'), el('span', { class: `state ${['answering', 'checking'].includes(row.state) ? 'live' : ''}` }, label)),
-      el('p', { class: 'why' }, why(row)),
+        el('span', { class: `state ${['answering', 'checking'].includes(row.state) ? 'live' : ''}`, title: label }, el('span', { class: 'sr' }, label)), el('b', {}, row.name), at > 0 && el('i', { class: 'badge', title: '官方答不了时由它顶上' }, backupName(at))),
       problems.has(row.id) && el('p', { class: 'err', role: 'alert' }, problems.get(row.id)),
-      el('div', { class: 'foot' }, el('span', { class: `left ${soon(row) || row.renewal?.state === 'retry_wait' ? 'hot' : ''}` }, !doing && renews(row) && icon('renew'), el('span', {}, doing ? DOING[doing] : left(row))), !doing && main ? actionButton(row, main, row.state === 'needs_login' ? 'fix' : '') : ''),
+      el('div', { class: 'foot' }, need ? el('b', {}, need[0]) : slots(row), el('span', { class: 'right', title: left(row) }, !need && !doing && !open && row.state === 'available' && renews(row) && icon('renew'), el('span', { class: 'why' }, doing ? DOING[doing] : need && !open ? '' : open ? why(row) : brief(row))), need && !doing && !open && row.actions.includes(need[1]) && actionButton(row, need[1], need[2])),
       open && el('div', { class: 'more' },
         el('dl', { class: 'facts' }, ...[['今天答成', row.today.succeeded === null ? '—' : `${row.today.succeeded} 题`], ['没答成', row.today.failed === null ? '—' : `${row.today.failed} 题`],
-          ['一般用时', row.today.medianMs === null ? '—' : span(row.today.medianMs)], ['同时回答', row.limit === null ? '—' : `${row.limit} 题`],
-          ...(row.renewal ? [['知识库', row.knowledge === null || row.knowledge === undefined ? '还没核对' : row.knowledge ? '看得到' : '看不到'], ['上次续期', row.renewal.lastRenewedAt ? ago(row.renewal.lastRenewedAt) : '还没有过'],
-            ['下次检查续期', time(row.renewal.nextCheckAt) > serverNow() ? `${span(time(row.renewal.nextCheckAt) - serverNow())}后` : '—'], ['最晚重新扫码', row.renewal.untilAt ? date(row.renewal.untilAt) : '—']] : [])]
+          ['一般用时', row.today.medianMs === null ? '—' : span(row.today.medianMs)], ['最多同时答', row.limit === null ? '—' : `${row.limit} 题${row.limitTested === false ? '（没实测）' : ''}`],
+          ...(row.renewal ? [['知识库', row.knowledge === null || row.knowledge === undefined ? '还没核对' : row.knowledge ? '看得到' : '看不到'], ['自动续期', left(row).replace(/^自动续期，/u, '') || '—'], ['上次续期', row.renewal.lastRenewedAt ? ago(row.renewal.lastRenewedAt) : '还没有过'],
+            ['下次检查续期', time(row.renewal.nextCheckAt) > serverNow() ? `${span(time(row.renewal.nextCheckAt) - serverNow())}后` : '—']] : [])]
           .map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value)))),
         el('div', { class: 'acts' }, trail && button('看它答过的题', () => { setFilter({ account: row.id, q: '', status: '' }); ui.asksPart.scrollIntoView({ behavior: 'smooth', block: 'start' }); }),
-          ...row.actions.filter(action => action !== main).map(action => actionButton(row, action)))));
+          ...row.actions.map(action => actionButton(row, action, action === 'scan' && row.state === 'needs_login' ? 'fix' : '')))));
   }
   // Cards are replaced only when something on them changed, so nothing blinks or loses focus.
   function patch(parent, items) {
@@ -360,10 +399,10 @@
     if (nodes.length !== parent.children.length || nodes.some((node, i) => parent.children[i] !== node)) parent.replaceChildren(...nodes);
   }
   function drawAccounts() {
-    const order = { needs_login: 0, unconfirmed: 1, resting: 2, disabled: 5 };
-    const rows = [...board.accounts].sort((a, b) => (order[a.state] ?? 3) - (order[b.state] ?? 3) || a.name.localeCompare(b.name, 'zh'));
+    const order = { disabled: 5 }, rank = row => asksFor(row) ? row.state === 'needs_login' ? 0 : 1 : order[row.state] ?? 3;
+    const rows = [...board.accounts].sort((a, b) => rank(a) - rank(b) || backupAt(a) - backupAt(b) || a.name.localeCompare(b.name, 'zh'));
     const items = rows.filter(row => row.id !== scan?.accountId).map(row => ({ key: `a:${row.id}`, make: () => card(row),
-      sign: JSON.stringify([row.name, row.state, row.actions, row.knowledge, isBackup(row), renews(row), soon(row), row.renewal?.state === 'retry_wait', opened === row.id && [row.today, row.limit, Boolean(trail), row.renewal?.lastRenewedAt && ago(row.renewal.lastRenewedAt), row.renewal?.untilAt], busy.get(row.id), problems.get(row.id), Boolean(scan)]) }));
+      sign: JSON.stringify([row.name, row.state, row.actions, row.knowledge, backupAt(row), board.models.backups?.list.length, row.answering?.count, row.limit, row.limitTested, asksFor(row), renews(row), opened === row.id && [row.today, row.limit, Boolean(trail), row.renewal?.lastRenewedAt && ago(row.renewal.lastRenewedAt), row.renewal?.untilAt], busy.get(row.id), problems.get(row.id), Boolean(scan)]) }));
     if (scan) items.unshift({ key: 'scan', sign: '', make: scanCard });
     if (!items.length) items.push({ key: 'empty', sign: board.service.state, make: () => el('div', { class: 'empty' }, board.library.configured ? '还没有账号。点“扫码添加”，用微信扫一下就行。' : '还没有填知识库编号。在服务器的配置里填好并重启，就能添加账号。') });
     patch(ui.grid, items);
@@ -371,7 +410,7 @@
     for (const row of rows) {
       const node = ui.grid.querySelector(`[data-key="a:${CSS.escape(row.id)}"]`);
       if (!node) continue;
-      for (const [part, text] of [['.why', why(row)], ['.left span', busy.has(row.id) ? DOING[busy.get(row.id)] : left(row)]]) {
+      for (const [part, text] of [['.why', busy.has(row.id) ? DOING[busy.get(row.id)] : opened === row.id ? why(row) : asksFor(row) ? '' : brief(row)]]) {
         const target = node.querySelector(part); if (target.textContent !== text) target.textContent = text;
       }
     }
@@ -490,7 +529,7 @@
   }
   async function loadTrail(more) {
     const version = more ? trailVersion : ++trailVersion;
-    const query = new URLSearchParams({ limit: more ? '30' : String(Math.max(8, Math.min(100, trail?.pages ? trail.tasks.length : 8))) });
+    const query = new URLSearchParams({ limit: more ? '30' : String(Math.max(6, Math.min(100, trail?.pages ? trail.tasks.length : 6))) });
     for (const [key, value] of Object.entries(filter)) if (value) query.set(key, value);
     if (more && trail?.nextBefore) query.set('before', trail.nextBefore);
     try {
@@ -506,6 +545,21 @@
     }
     if (ui.ready && board) drawTrail();
   }
+  const troubleName = code => board.dispatch?.rules.troubles[code]?.label || '出错';
+  const stepName = code => board.dispatch?.rules.steps[code]?.label || '';
+  // One short line for a question that did not go straight through.
+  function wayOf(row) {
+    const { attempts = [] } = row, words = [];
+    if (row.heldAt && row.status === 'queued') return [['等账号恢复']];
+    if (attempts.length < 2 && !attempts[0]?.trouble && attempts[0]?.kind !== 'backup') return null;
+    attempts.forEach((item, i) => {
+      const name = item.accountName || '已删除的账号';
+      words.push([item.step === 'new_session' && i ? '换 Session' : item.kind === 'backup' ? `兜底 ${name}` : item.step === 'other_account' && i ? name : name]);
+      if (item.trouble) words.push([troubleName(item.trouble), 'warn']);
+      if (item.lookup?.result === 'answered') words.push(['回去查到答案']);
+    });
+    return words;
+  }
   const ENDS = { succeeded: ['答成', 'ok'], failed: ['没答成', 'bad'], cancelled: ['取消了', 'rest'], indeterminate: ['结果不明', 'warn'], queued: ['在排队', 'blue'], running: ['正在回答', 'blue'] };
   const ref = row => row.taskId.slice(0, 8);
   function showAccount(id) {
@@ -520,15 +574,22 @@
   function pathOf(row) {
     const who = row.account ? row.account.name || '已删除的账号' : '', steps = [];
     const add = (at, text, tone = '') => { if (at) steps.push([time(at), at, text, tone]); };
-    add(row.receivedAt, '收到问题'); add(row.startedAt, who ? `交给 ${who}` : '开始处理'); add(row.sentAt, row.backup ? '官方答不了，用兜底账号里你自己的模型' : '发给 IMA'); add(row.firstTextAt, '开始出字');
+    add(row.receivedAt, '收到问题'); add(row.heldAt, '没有账号能答，先留着，恢复后自动答', 'warn');
+    if (row.attempts?.length) for (const [i, item] of row.attempts.entries()) {
+      const name = item.accountName || '已删除的账号';
+      add(item.at, !i ? item.kind === 'backup' ? `官方答不了，交给兜底账号 ${name}` : `交给 ${name}` : `${stepName(item.step)}：${name}`);
+      if (item.trouble) add(item.endedAt, `${troubleName(item.trouble)}${item.sentAt ? '' : '，还没发出去'}`, 'warn');
+      if (item.lookup) add(item.lookup.at, item.lookup.result === 'answered' ? '回原 Session 查到了完整答案' : '回原 Session 查过，没有答案', item.lookup.result === 'answered' ? 'good' : '');
+    } else { add(row.startedAt, who ? `交给 ${who}` : '开始处理'); add(row.sentAt, row.backup ? '官方答不了，用兜底账号里你自己的模型' : '发给 IMA'); }
+    add(row.firstTextAt, '开始出字');
     for (const change of row.accountChanges || []) if (change.from || change.to !== 'available') add(change.at, `${change.accountName || who} ${CHANGES[change.to] || CHANGES[change.kind] || '状态变化'}`, ['available', 'login_restored', 'renewed'].includes(change.to) ? 'good' : 'warn');
     if (row.finishedAt) add(row.finishedAt, row.status === 'succeeded' ? `答完，共用 ${span(time(row.finishedAt) - time(row.receivedAt))}` : `${ENDS[row.status]?.[0] || '结束'}${row.reason ? `：${reasonText(row.reason)}` : ''}`, row.status === 'succeeded' ? 'good' : 'bad');
     steps.sort((a, b) => a[0] - b[0]);
     const now = row.account && !row.account.deleted ? STATES[row.account.stateNow] : null;
-    return el('div', { class: 'path' }, el('ol', {}, ...steps.map(([, at, text, tone]) => el('li', { class: tone }, el('time', {}, clock(at, true)), el('span', {}, text)))),
+    return el('div', { class: 'path' }, el('p', { class: 'model-name' }, `${row.model?.name || '—'}${row.web ? ' · 联网' : ''} · ${ref(row)}`), el('ol', {}, ...steps.map(([, at, text, tone]) => el('li', { class: tone }, el('time', {}, clock(at, true)), el('span', {}, text)))),
       el('div', { class: 'last' }, now && el('span', { 'data-tone': now[1] }, `${who} 现在：`, el('span', { class: 'state' }, now[0])),
-        row.account && !row.account.deleted && el('button', { class: 'link', type: 'button', onclick: () => showAccount(row.account.id) }, '去看这个账号'),
-        !row.account && el('span', {}, '没有记下用了哪个账号'),
+        row.account && !row.account.deleted && el('button', { class: 'link', type: 'button', onclick: () => { closePop(); showAccount(row.account.id); } }, '去看这个账号'),
+        !row.account && !row.heldAt && el('span', {}, '没有记下用了哪个账号'),
         el('button', { class: 'link', type: 'button', onclick: event => copy(event.currentTarget, row.taskId) }, '复制问题编号')));
   }
   async function copy(from, text) {
@@ -536,14 +597,14 @@
     try { await navigator.clipboard.writeText(text); from.textContent = '已复制'; } catch { from.textContent = text; return; }
     setTimeout(() => { from.textContent = label; }, 1200);
   }
+  const openAsk = (from, row) => { openPop(from, { title: '这个问题怎么走的', pick: true, wide: true, extra: pathOf(row) }); if (pop) Object.assign(pop, { task: row.taskId, sign: JSON.stringify(row) }); };
   function askRow(row) {
-    const [label, tone] = ENDS[row.status] || ['不知道', 'rest'], open = asked === row.taskId;
-    const took = row.finishedAt && row.status === 'succeeded' ? ` · ${span(time(row.finishedAt) - time(row.receivedAt))}` : '';
-    const detail = row.status === 'failed' || row.status === 'indeterminate' ? reasonText(row.reason) : '';
-    return el('li', {}, el('button', { class: 'ask', type: 'button', 'aria-expanded': String(open), onclick: () => { asked = open ? '' : row.taskId; drawTrail(); } },
-      el('time', { title: day(row.receivedAt) }, clock(row.receivedAt)), el('span', { class: `state ${row.status === 'running' ? 'live' : ''}`, 'data-tone': tone }, label),
-      el('span', {}, `${row.account ? row.account.name || '已删除的账号' : '账号未知'}${row.backup ? '（兜底）' : ''}${detail ? ` · ${detail}` : took}`),
-      el('span', { class: 'model-name' }, `${row.model?.name || '—'}${row.web ? ' · 联网' : ''}`), el('span', { class: 'code' }, ref(row))), open && pathOf(row));
+    const [label, tone] = row.heldAt && row.status === 'queued' ? ['先留着', 'blue'] : ENDS[row.status] || ['不知道', 'rest'], way = wayOf(row);
+    const fine = row.status === 'succeeded', reason = ['failed', 'indeterminate'].includes(row.status) && !way ? reasonText(row.reason) : '';
+    return el('li', {}, el('button', { class: 'ask', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': String(pop?.task === row.taskId), onclick: event => openAsk(event.currentTarget, row) },
+      el('time', { title: day(row.receivedAt) }, clock(row.receivedAt)),
+      el('span', { class: 'way' }, (way || [[row.account ? row.account.name || '已删除的账号' : '账号未知'], ...(reason ? [[reason, 'bad']] : [])]).map(([text, tone]) => el('i', tone ? { 'data-tone': tone } : {}, text))),
+      fine ? el('span', { class: 'took' }, el('span', { class: 'sr' }, label), row.finishedAt ? span(time(row.finishedAt) - time(row.receivedAt)) : label) : el('span', { class: `state ${row.status === 'running' ? 'live' : ''}`, 'data-tone': tone }, label)));
   }
   function drawTrail() {
     ui.asksPart.hidden = !trail || !board.accounts.length && !trail.tasks.length && !trail.refused?.length;
@@ -554,19 +615,25 @@
       ui.filterKey = key;
       const chip = (label, status) => el('button', { class: 'chip', type: 'button', 'aria-pressed': String(filter.status === status), onclick: () => setFilter({ status }) }, label);
       const hold = document.activeElement === ui.find;
-      ui.filters.replaceChildren(...(name ? [el('button', { class: 'chip on', type: 'button', 'aria-label': `不再只看${name}`, onclick: () => setFilter({ account: '' }) }, `只看 ${name} ×`)] : []),
-        chip('全部', ''), chip('没答成', 'failed'), ui.find);
+      ui.filters.replaceChildren(...[...(name ? [el('button', { class: 'chip on', type: 'button', 'aria-label': `不再只看${name}`, onclick: () => setFilter({ account: '' }) }, `只看 ${name} ×`)] : []),
+        chip('全部', ''), board.dispatch && chip('换过路', 'rescued'), chip('没答成', 'failed'), ui.find].filter(Boolean));
       if (hold) ui.find.focus();
     }
     const items = [];
     if (!filter.status || filter.status === 'failed') for (const row of trail.refused || []) items.push({ at: time(row.at), key: `r:${row.at}:${row.requestKey}`, sign: row.code, make: () => el('li', {}, el('div', { class: 'ask' },
-      el('time', { title: day(row.at) }, clock(row.at)), el('span', { class: 'state', 'data-tone': 'warn' }, '没接收'), el('span', {}, reasonText(row.code)), el('span', { class: 'model-name' }, '没有发给 IMA'), el('span', { class: 'code' }))) });
-    for (const row of trail.tasks) items.push({ at: time(row.receivedAt), key: `t:${row.taskId}`, sign: JSON.stringify([row, asked === row.taskId]), make: () => askRow(row) });
+      el('time', { title: day(row.at) }, clock(row.at)), el('span', { class: 'way' }, el('i', {}, reasonText(row.code))), el('span', { class: 'state', 'data-tone': 'warn' }, '没接收'))) });
+    for (const row of trail.tasks) items.push({ at: time(row.receivedAt), key: `t:${row.taskId}`, sign: JSON.stringify(row), make: () => askRow(row) });
     items.forEach(item => seen.add(item.key));
     patch(ui.asks, items.sort((a, b) => b.at - a.at));
     ui.asks.hidden = !items.length;
+    const near = id => ui.asks.querySelector(`[data-key="t:${CSS.escape(id)}"] .ask`), row = pop?.task && trail.tasks.find(item => item.taskId === pop.task);
+    if (row) { // The open window follows its question while it is being answered.
+      pop.from = near(row.taskId); pop.from.setAttribute('aria-expanded', 'true');
+      if (pop.sign !== JSON.stringify(row)) { pop.sign = JSON.stringify(row); pop.node.querySelector('.path').replaceWith(pathOf(row)); }
+    }
+    if (asked) { const found = trail.tasks.find(item => item.taskId === asked); asked = ''; if (found) openAsk(near(found.taskId), found); }
     ui.asksNote.replaceChildren(items.length ? trail.nextBefore ? el('p', { class: 'quiet' }, el('button', { class: 'link', type: 'button', onclick: event => { event.currentTarget.disabled = true; void loadTrail(true); } }, '再看更早的')) : ''
-      : el('p', { class: 'quiet' }, trail.problem || (filter.q ? '没有找到。编号可能抄错了，或者记录已经过期。' : filter.status === 'failed' ? '没有答不成的，挺好。' : '还没有提问。')));
+      : el('p', { class: 'quiet' }, trail.problem || (filter.q ? '没有找到。编号可能抄错了，或者记录已经过期。' : filter.status === 'failed' ? '没有答不成的，挺好。' : filter.status === 'rescued' ? '都是一次答成的，没有换过路。' : '还没有提问。')));
   }
 
   // ---- answer settings ----
@@ -610,7 +677,7 @@
     return savePolicy({ allowedModelRefs: shown, hiddenModelRefs: [...hidden] }, ref);
   }
   function drawSettings() {
-    const { models, library } = board, { backup } = models;
+    const { models, library } = board, { backups } = models;
     const key = JSON.stringify([models, !board.capacity.accountsAvailable, library, savingModel, ui.modelProblem, modelNews, models.checkedAt && ago(models.checkedAt)]);
     if (ui.setKey === key) return;
     ui.setKey = key;
@@ -618,12 +685,12 @@
     const off = Boolean(savingModel), items = models.items, current = items.find(item => item.modelRef === models.defaultModelRef);
     ui.default.replaceChildren(items.length ? el('button', { class: 'do', type: 'button', 'data-hold': 'default', 'aria-haspopup': 'dialog', disabled: off, onclick: event => pickDefault(event.currentTarget) }, el('span', { class: 'dim' }, '默认用'), current ? current.name || '未命名模型' : '还没选', icon('down')) : '');
     ui.settings.replaceChildren(
-      el('div', { class: 'kind-head' }, el('span', {}, el('b', {}, '用户能选的模型'), el('small', {}, 'IMA 官方的，开关打开用户就能选到')),
+      el('div', { class: 'kind-head' }, el('span', {}, el('b', {}, '用户能选的')),
         el('button', { class: `tool ${savingModel === 'read' ? 'turning' : ''}`, type: 'button', 'data-hold': 'read', 'aria-label': '从 IMA 官方同步模型', title: '从 IMA 官方同步模型', disabled: off || !board.capacity.accountsAvailable, onclick: () => void readModels() }, icon('sync'))),
       items.length ? el('ul', { class: 'models' }, items.map(item => {
         const def = item.modelRef === models.defaultModelRef, name = item.name || '未命名模型', on = item.enabled !== false;
-        const covered = ['standby', 'active', 'unusable'].includes(backup?.state) && backup.covers?.modelRef === item.modelRef;
-        const now = item.route === 'backup' ? '兜底账号顶着' : item.route === 'none' && on ? '现在用不了' : covered && backup.state === 'standby' ? '有兜底' : '';
+        const covered = backups?.covers?.modelRef === item.modelRef && backups.list.some(row => row.state === 'standby');
+        const now = item.route === 'backup' ? '兜底账号顶着' : item.route === 'none' && on ? '现在用不了' : covered ? '有兜底' : '';
         return el('li', { class: on ? '' : 'no' }, el('span', {}, name, item.isNew && el('sup', {}, '新'), now && el('em', { class: item.route === 'official' ? '' : 'hot' }, now)),
           def && el('small', {}, '默认'),
           el('button', { class: 'switch', type: 'button', role: 'switch', 'data-hold': item.modelRef, 'aria-checked': String(on), 'aria-label': `用户能选 ${name}`, title: def ? '它是默认模型，要开着' : on ? '用户能选' : '用户看不到', disabled: def || off,
@@ -633,7 +700,7 @@
         el('button', { class: 'switch', type: 'button', role: 'switch', 'data-hold': 'follow', 'aria-checked': String(models.followOfficial), 'aria-label': 'IMA 出新模型时自动打开', disabled: off, onclick: () => void savePolicy({ followOfficial: !models.followOfficial }, 'follow') })) : '',
       el('p', { class: ui.modelProblem ? 'err' : 'note', role: 'status' }, ui.modelProblem || (savingModel === 'read' ? '正在从 IMA 官方同步…' : modelNews || (models.checkedAt ? `${ago(models.checkedAt)}和官方同步过` : ''))));
     ui.library.replaceChildren(el('div', { class: 'set' }, el('span', {}, '提问的知识库'), el('span', {}, !library.configured ? '还没填' : `${library.name || '已设置'} · ${library.accessible === true ? '能访问' : library.accessible === false ? '账号看不了' : '还没核对'}`)));
-    if (hold) document.querySelector(`.choose [data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });
+    if (hold) document.querySelector(`.folds [data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });
   }
   function pickDefault(from) {
     const { models } = board, now = models.defaultModelRef;
@@ -642,139 +709,112 @@
         el('button', { type: 'button', role: 'radio', 'aria-checked': String(item.modelRef === now), onclick: () => { closePop(true); if (item.modelRef !== now) void savePolicy({ defaultModelRef: item.modelRef }, item.modelRef); } }, el('span', {}, item.name || '未命名模型')))) });
   }
 
-  // ---- how a question travels: the official way first, the backup account when that fails ----
-  let flowShow = '';
-  const flowSize = new ResizeObserver(() => { if (board && ui.ready) drawFlow(); });
-  const SVG = document.getElementById('icons').content.querySelector('svg').namespaceURI;
-  const svg = (tag, props = {}, ...children) => {
-    const node = document.createElementNS(SVG, tag);
-    for (const [key, value] of Object.entries(props)) node.setAttribute(key, value);
-    node.append(...children.flat().filter(Boolean)); return node;
-  };
-  function shorten(text, room, size) {
-    let used = 0, out = '';
-    for (const letter of text) { used += (/[\u2e80-\uffef]/u.test(letter) ? 1 : 0.6) * size; if (used > room) return `${out.slice(0, -1)}…`; out += letter; }
-    return out;
+  // ---- how a question travels: one line. A step it does not need is a dot; the step it takes opens up. ----
+  const LADDER = ['same_session', 'look_up', 'new_session', 'other_account', 'backup', 'hold'];
+  let shown = '', stage = 3, playing = 0;
+  function lineNow() {
+    const { accounts, models, dispatch, service, capacity } = board, backups = models.backups?.list || [];
+    const works = row => row.official ? row.official.ok === true : ['available', 'answering'].includes(row.state), able = accounts.filter(works).length;
+    if (service.reasons.includes('running_on_backup')) { const now = backups.find(row => row.state === 'active'); return { at: 'backup', text: `兜底 ${now?.accountName || ''}`.trim(), tone: 'warn', moving: capacity.answering > 0 }; }
+    return able ? { at: 'same_session', text: `${able} 个账号能答`, moving: capacity.answering > 0 } : { at: 'hold', text: dispatch.held ? `${dispatch.held} 题先留着` : '先留着问题', tone: 'warn', moving: false, waits: true };
   }
-  function flowFacts() {
-    const { accounts, models } = board, backup = models.backup || { state: 'none' }, set = ['standby', 'active', 'unusable'].includes(backup.state);
-    const works = row => row.official ? row.official.ok === true : ['available', 'answering'].includes(row.state);
-    const name = backup.covers?.name || models.items.find(item => item.modelRef === models.defaultModelRef)?.name || '用户选的模型';
-    return { name, set, state: backup.state, reason: backup.reason, total: accounts.length, able: accounts.filter(works).length, dots: accounts.slice(0, 7).map(row => [works(row) ? 'ok' : (STATES[row.state] || [])[1] === 'warn' || row.knowledge === false ? 'warn' : 'rest', row.name]),
-      keeper: set ? backup.accountName || '兜底账号' : '还没设', own: set ? backup.name || '你自己的模型' : '你自己的模型' };
+  function play(id) {
+    clearTimeout(playing); shown = shown === id ? '' : id; stage = shown && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 3;
+    const next = () => { if (stage >= 3) return; playing = setTimeout(() => { stage++; drawLine(); next(); }, [450, 750, 800][stage]); };
+    drawLine(); next();
   }
-  function drawFlow() {
-    const facts = flowFacts(), live = facts.state === 'active' ? 'backup' : 'official', show = flowShow || live;
-    const room = getComputedStyle(ui.flow), width = Math.floor(ui.flow.clientWidth - parseFloat(room.paddingLeft) - parseFloat(room.paddingRight)), key = JSON.stringify([facts, width]);
-    if (!(width > 0)) return;
-    if (ui.flowKey !== key) {
-      ui.flowKey = key;
-      const hold = ui.flow.contains(document.activeElement) && document.activeElement.getAttribute('data-show');
-      const tab = (value, text) => el('button', { class: 'chip', type: 'button', 'data-show': value, onclick: () => { flowShow = value; drawFlow(); } }, text, value === live && el('span', { class: 'sr' }, '，现在是这样'));
-      ui.flow.replaceChildren(el('div', { class: 'flow-tabs' }, tab('official', '平时'), tab('backup', '官方答不了时')), flowPicture(facts, width), el('p', {}));
-      if (hold) ui.flow.querySelector(`[data-show=${hold}]`).focus({ preventScroll: true });
+  function drawLine() {
+    ui.line.hidden = !board.dispatch || !board.accounts.length;
+    if (ui.line.hidden) return;
+    const { steps, troubles } = board.dispatch.rules, trouble = troubles[shown], now = lineNow();
+    if (!ui.stops) {
+      const rail = () => el('i', { class: 'rail', 'aria-hidden': 'true' });
+      ui.stops = new Map([['user', el('li', { class: 'stop end', title: '用户提问' }, icon('person'))], ...LADDER.map(id => [id, el('li', { class: 'stop', title: steps[id].label }, el('span'))]), ['answer', el('li', { class: 'stop end' }, icon('tick'), el('span'))]]);
+      ui.track = el('ol', { class: 'track', role: 'img' }, ...[...ui.stops.values()].flatMap((stop, i) => i ? [rail(), stop] : [stop]));
+      ui.ifs = el('div', { class: 'ifs' }, el('div', {}, ...Object.entries(troubles).map(([id, row]) => el('button', { class: 'chip', type: 'button', 'data-show': id, title: row.say, onclick: () => play(id) }, row.label))));
+      ui.ifs.inert = true;
+      ui.ifsOpen = el('button', { class: 'tool', type: 'button', 'aria-expanded': 'false', 'aria-label': '看看出事时会怎么换', title: '看看出事时会怎么换', onclick: () => {
+        const open = ui.ifs.classList.toggle('open'); ui.ifs.inert = !open; ui.ifsOpen.setAttribute('aria-expanded', String(open)); if (!open && shown) play(shown);
+      } }, icon('play'));
+      ui.line.replaceChildren(el('div', { class: 'lane' }, ui.track, ui.ifsOpen), ui.ifs);
     }
-    ui.flow.dataset.show = show;
-    for (const node of ui.flow.querySelectorAll('[data-show]')) { node.setAttribute('aria-pressed', String(node.dataset.show === show)); node.classList.toggle('live', node.dataset.show === live); }
-    const text = show === 'official' ? `先用官方的 ${facts.name}，在能答的账号里轮着派。${facts.set ? '兜底账号排在最后，给它留着余量。' : ''}`
-      : facts.set ? facts.state === 'unusable' && facts.reason !== 'catalog_unavailable' ? '兜底账号自己现在也用不了，官方一断就没人能答了。请先把它恢复好。' : '官方额度用完、账号掉线或模型下线时，下一题自动交给兜底账号，用你自己的模型回答。用户看到的还是同一个名字。'
-        : '现在还没有兜底账号。官方答不了时，用户就问不了。';
-    const line = ui.flow.lastChild; if (line.textContent !== text) line.textContent = text;
-    ui.flow.querySelector('svg').setAttribute('aria-label', text);
-  }
-  function flowPicture(facts, width) {
-    const tall = width < 900, W = tall ? Math.min(width, 560) : width, parts = [], lines = [];
-    const box = (kind, x, y, w, h, title, sub, extra) => {
-      parts.push(svg('g', { class: `node ${kind}` }, svg('rect', { x, y, width: w, height: h, rx: 12 }),
-        svg('text', { x: x + w / 2, y: y + (extra ? 24 : h / 2 - 4) }, shorten(title, w - 20, 13)), svg('text', { class: 'sub', x: x + w / 2, y: y + (extra ? 42 : h / 2 + 15) }, shorten(sub, w - 16, 12)),
-        extra ? extra.map(([tone, name], i) => svg('circle', { class: 'who', 'data-tone': tone, cx: x + w / 2 + (i - (extra.length - 1) / 2) * 16, cy: y + 58, r: 4.5 }, svg('title'))).map((dot, i) => { dot.firstChild.textContent = extra[i][1]; return dot; }) : []));
-      return { x, y, w, h };
-    };
-    const wire = (kind, a, b) => {
-      const d = tall ? (() => { const x1 = a.x + a.w / 2, y1 = a.y + a.h, x2 = b.x + b.w / 2, y2 = b.y, m = (y1 + y2) / 2; return `M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y2}`; })()
-        : (() => { const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2, m = (x1 + x2) / 2; return `M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}`; })();
-      lines.push(svg('path', { class: `wire ${kind}`, d }), svg('path', { class: `beads ${kind}`, d }));
-    };
-    const main = facts.total ? `${facts.total} 个${tall ? '' : '账号'}，${facts.able} 个能答` : '还没有账号', off = facts.set ? 'backup' : 'backup empty';
-    let H, ask, model, team, keeper, official, own, answer, band;
-    if (tall) {
-      const half = (W - 14) / 2, right = half + 14, mid = Math.min(W, 260);
-      ask = box('', (W - 120) / 2, 1, 120, 46, '用户提问', '不用管账号');
-      model = box('pick', (W - mid) / 2, 75, mid, 56, facts.name, '用户只看到这一个');
-      band = [0.5, 163, W - 1, 116, W / 2, 268];
-      team = box('official', 10, 173, half - 10, 76, '官方账号', main, facts.dots);
-      keeper = box(off, right, 173, half - 10, 76, '兜底账号', facts.keeper);
-      official = box('official', 10, 309, half - 10, 56, 'IMA 官方模型', '不另外花钱');
-      own = box(off, right, 309, half - 10, 56, facts.own, '用你的密钥');
-      answer = box('', (W - 160) / 2, 397, 160, 46, '回答', '附上资料来源'); H = 444;
-    } else {
-      const sizes = [104, 190, 236, 190, 116], gap = (W - 2 - sizes.reduce((sum, size) => sum + size, 0)) / 4, at = sizes.map((_, i) => 1 + sizes.slice(0, i).reduce((sum, size) => sum + size + gap, 0));
-      ask = box('', at[0], 88, sizes[0], 52, '用户提问', '不用管账号');
-      model = box('pick', at[1], 84, sizes[1], 60, facts.name, '用户只看到这一个');
-      band = [at[2] - 12, 0.5, sizes[2] + 24, 227, at[2] + sizes[2] / 2, 118];
-      team = box('official', at[2], 12, sizes[2], 76, '官方账号', main, facts.dots);
-      keeper = box(off, at[2], 140, sizes[2], 76, '兜底账号', facts.keeper);
-      official = box('official', at[3], 22, sizes[3], 56, 'IMA 官方模型', '不另外花钱');
-      own = box(off, at[3], 150, sizes[3], 56, facts.own, '用你的密钥');
-      answer = box('', at[4], 88, sizes[4], 52, '回答', '附上资料来源'); H = 228;
+    for (const node of ui.ifs.querySelectorAll('.chip')) node.setAttribute('aria-pressed', String(node.dataset.show === shown));
+    const usable = id => id !== 'backup' || board.models.backups?.list.length, next = trouble?.steps.find(id => LADDER.includes(id) && usable(id));
+    const head = !trouble ? now.waits ? now.at : 'answer' : stage < 2 ? 'same_session' : stage < 3 ? next || 'same_session' : next === 'hold' ? next : 'answer';
+    const order = [...ui.stops.keys()], reach = order.indexOf(head), moving = trouble ? stage < 3 || next !== 'hold' : now.moving;
+    [...ui.track.querySelectorAll('.rail')].forEach((rail, i) => { rail.className = `rail ${i < reach ? 'lit' : ''} ${i < reach && moving ? 'go' : ''}`; });
+    for (const [id, stop] of ui.stops) {
+      let mode = '', text = '';
+      if (id === 'answer') { mode = `end ${head === 'answer' ? trouble && !next ? 'told' : 'done' : ''}`; text = trouble && !next && head === 'answer' ? '告诉用户原因' : ''; }
+      else if (id === 'user') mode = 'end from';
+      else if (!trouble && id === now.at) { mode = `open ${now.tone || ''}`; text = now.text; }
+      else if (trouble && id === 'same_session') { mode = stage < 1 ? 'open' : 'open broke'; text = stage < 1 ? steps[id].label : trouble.label; }
+      else if (trouble && id === next && stage >= 2) { mode = 'open'; text = steps[id].label; }
+      if (stop.className !== `stop ${mode}`) stop.className = `stop ${mode}`;
+      const label = stop.querySelector('span');
+      // A closing step keeps its words until it is a dot again.
+      if (label && label.textContent !== text && (text || id === 'answer')) label.textContent = text;
     }
-    wire('both', ask, model); wire('official', model, team); wire('official', team, official); wire('official', official, answer);
-    wire('backup', model, keeper); wire('backup', keeper, own); wire('backup', own, answer);
-    return svg('svg', { role: 'img', width: W, height: H, viewBox: `0 0 ${W} ${H}` }, svg('rect', { class: 'band', x: band[0], y: band[1], width: band[2], height: band[3], rx: 16 }),
-      svg('text', { class: 'sub band-name', x: band[4], y: band[5] }, tall ? '都要先加入知识库' : '都要先加入知识库，才能接题'), lines, parts);
+    ui.track.setAttribute('aria-label', trouble ? `演示：${trouble.label}。${trouble.say}` : `现在：${now.text}`);
   }
 
-  // ---- the backup account ----
+  // ---- the accounts that answer with the owner's own model ----
   let backupBusy = '', backupProblem = '';
-  async function saveBackup(body, mark) {
+  const backupKeys = () => board.models.backups.list.map(({ accountId, modelRef }) => ({ accountId, modelRef, coversModelRef: board.models.backups.covers.modelRef }));
+  async function saveBackups(backups, mark) {
     backupBusy = mark; drawBackup();
-    try { const value = await api('model-policy/backup', body ? { method: 'PUT', body } : { method: 'DELETE' }); board.models.backup = value; backupProblem = ''; } catch (error) { backupProblem = say(error); }
+    try { board.models.backups = await api('model-policy/backups', { method: 'PUT', body: { backups } }); backupProblem = ''; } catch (error) { backupProblem = say(error); }
     backupBusy = ''; draw(); void load();
   }
-  async function tryBackup() {
-    backupBusy = 'test'; backupProblem = ''; drawBackup();
-    try { const result = await api('model-policy/backup/test', { method: 'POST', body: { confirm: true, authorizedRequestCount: 1 } }); if (!result.ok) backupProblem = `没有答成：${reasonText(result.code) || '原因不明'}`; } catch (error) { backupProblem = say(error); }
+  async function tryBackup(row) {
+    backupBusy = `test-${row.accountId}`; backupProblem = ''; drawBackup();
+    try { const result = await api('model-policy/backups/test', { method: 'POST', body: { accountId: row.accountId, confirm: true, authorizedRequestCount: 1 } }); if (!result.ok) backupProblem = `${row.accountName} 没有答成：${reasonText(result.code) || '原因不明'}`; } catch (error) { backupProblem = say(error); }
     backupBusy = ''; await load();
   }
   function useBackup(from, row) {
-    const agree = covers => saveBackup({ accountId: row.accountId, modelRef: row.modelRef, coversModelRef: covers }, row.modelRef);
+    const { list, covers } = board.models.backups, target = covers || (row.coversModelRef && { modelRef: row.coversModelRef, name: row.coversName });
+    const agree = ref => saveBackups([...backupKeys(), { accountId: row.accountId, modelRef: row.modelRef, coversModelRef: ref }], row.accountId);
     const cost = '用它回答的费用，由你的模型商向你收。';
-    if (row.coversModelRef) { openPop(from, { title: `给 ${row.coversName} 兜底？`, text: `官方答不了时，自动换成“${row.accountName}”里的 ${row.name}。${cost}`, ok: '设为兜底', run: () => { void agree(row.coversModelRef); } }); return; }
+    if (target) { openPop(from, { title: list.length ? '设为第二个兜底？' : `给 ${target.name} 兜底？`, text: `${list.length ? '官方和第一个兜底都答不了时' : '官方答不了时'}，自动换成“${row.accountName}”里的 ${row.name}。${cost}`, ok: '设为兜底', run: () => { void agree(target.modelRef); } }); return; }
     openPop(from, { title: '它和哪个官方模型一样？', pick: true, text: `那个模型答不了时，就由 ${row.name} 顶上。${cost}`,
       extra: el('div', { class: 'picks' }, ...board.models.items.map(item => el('button', { type: 'button', onclick: () => { closePop(true); void agree(item.modelRef); } }, el('span', {}, item.name || '未命名模型')))) });
   }
+  const KEEPS = { standby: ['ok', '待命中'], active: ['warn', '正在顶上'], unusable: ['bad', '用不了'] };
   function drawBackup() {
-    const backup = board.models.backup;
-    ui.backup.hidden = !backup;
-    if (!backup) return;
-    const scanning = Boolean(scan) || ui.add.disabled, key = JSON.stringify([backup, backupBusy, backupProblem, scanning, board.accounts.length, backup.lastTest && ago(backup.lastTest.at)]);
+    const { backups } = board.models;
+    ui.backup.hidden = !backups;
+    if (!backups) return;
+    const { list, candidates = [], unreadable = [] } = backups, scanning = Boolean(scan) || ui.add.disabled, key = JSON.stringify([backups, backupBusy, backupProblem, scanning, board.accounts.length, list.map(row => row.lastTest && ago(row.lastTest.at))]);
     if (ui.backupKey === key) return;
     ui.backupKey = key;
-    const hold = ui.backup.contains(document.activeElement) && document.activeElement.getAttribute('data-hold');
-    const off = Boolean(backupBusy), set = ['standby', 'active', 'unusable'].includes(backup.state), { today, lastTest } = backup;
-    const does = { standby: ['ok', '待命中'], active: ['warn', '正在顶上'], unusable: ['bad', '用不了'] }[backup.state], unread = backup.reason === 'catalog_unavailable';
+    const hold = ui.backup.contains(document.activeElement) && document.activeElement.getAttribute('data-hold'), off = Boolean(backupBusy);
     const press = (label, name, onclick, kind = '') => el('button', { class: `do ${kind}`, type: 'button', 'data-hold': name, disabled: off, onclick }, label);
     const step = (title, text, act) => el('li', {}, el('span', {}, el('b', {}, title), el('small', {}, text)), act);
+    const keeper = (row, i) => {
+      const unread = row.reason === 'catalog_unavailable', [tone, state] = unread ? ['rest', '还没核对'] : row.reason === 'account_resting' ? ['rest', '歇一会儿'] : KEEPS[row.state];
+      const facts = [row.name, row.today && (row.today.succeeded || row.today.failed) ? `今天顶上 ${row.today.succeeded} 题${row.today.failed ? `，没答成 ${row.today.failed}` : ''}` : '', row.state === 'unusable' && !unread ? row.reason === 'account_resting' ? '稍后自动恢复' : reasonText(row.reason) : row.lastTest ? `${ago(row.lastTest.at)}试答${row.lastTest.ok ? '通过' : `：${reasonText(row.lastTest.code) || '没有通过'}`}` : '还没试过'].filter(Boolean);
+      return el('li', {}, el('i', { class: 'turn' }, String(i + 1)), el('span', { class: 'who-is' }, board.accounts.some(item => item.id === row.accountId) ? el('button', { class: 'link', type: 'button', 'data-hold': `who-${row.accountId}`, onclick: () => showAccount(row.accountId) }, row.accountName) : el('b', {}, row.accountName || '已删除的账号'), el('small', {}, facts.join(' · '))),
+        el('span', { class: 'state', 'data-tone': tone }, state),
+        el('span', { class: 'acts' }, press(backupBusy === `test-${row.accountId}` ? '正在试…' : '试一题', `test-${row.accountId}`, event => openPop(event.currentTarget, { title: '让它试一题？', text: '会真的问一个固定问题，花一点你自己的模型费用。', ok: '开始试', run: () => { void tryBackup(row); } })),
+          press('移除', `stop-${row.accountId}`, event => openPop(event.currentTarget, { title: `${row.accountName || '它'}不再兜底？`, text: list.length > 1 ? '还剩一个兜底账号。账号本身不受影响。' : '官方答不了时，问题只能先留着。账号本身不受影响。', ok: '不再兜底', red: true, run: () => { void saveBackups(backupKeys().filter(item => item.accountId !== row.accountId), 'stop'); } }))));
+    };
     ui.backup.replaceChildren(
-      el('div', { class: 'kind-head' }, el('span', {}, el('b', {}, '兜底账号'), el('small', {}, '里面有你自己的模型和密钥，只要一个就够')), does ? el('span', { class: 'state', 'data-tone': unread ? 'rest' : does[0] }, unread ? '还没核对' : does[1]) : ''),
-      set ? el('dl', { class: 'keeper' }, ...[['账号', backup.accountId && board.accounts.some(row => row.id === backup.accountId) ? el('button', { class: 'link', type: 'button', 'data-hold': 'who', onclick: () => showAccount(backup.accountId) }, backup.accountName || '兜底账号') : backup.accountName || '—'],
-        ['里面的模型', backup.name || '—'], ['给谁兜底', backup.covers?.name || '—'], ['今天顶上', today ? `${today.succeeded} 题${today.failed ? `，没答成 ${today.failed}` : ''}` : '—'],
-        ['上次试答', lastTest ? `${ago(lastTest.at)}${lastTest.ok ? '，通了' : `，${reasonText(lastTest.code) || '没有通'}`}` : '还没试过']].map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value))))
-        : backup.candidates?.length ? el('ul', { class: 'found-models' }, backup.candidates.map(row => el('li', {}, el('span', {}, el('b', {}, row.name), el('small', {}, `在“${row.accountName}”里找到的`)), press(backupBusy === row.modelRef ? '保存中…' : '设为兜底', `use-${row.modelRef}`, event => useBackup(event.currentTarget, row), 'main'))))
-          : el('ol', { class: 'needs' }, step('在 IMA 里填好你的模型', '用一个加入了知识库的账号，打开模型列表里的“设置首选与自定义模型”，填 DeepSeek V4.1 Flash 和密钥'),
-            step('把这个账号扫码加进来', '密钥一直留在 IMA 里，这里看不到', el('button', { class: 'do', type: 'button', 'data-hold': 'scan', disabled: scanning, onclick: event => askName(event.currentTarget) }, '扫码添加')),
-            step('同步一次模型', '找到你的模型后，点一下就设为兜底', el('button', { class: 'do', type: 'button', 'data-hold': 'sync', disabled: off || !board.accounts.length, onclick: () => void readModels() }, '同步'))),
-      set ? el('div', { class: 'acts' }, press(backupBusy === 'test' ? '正在试…' : '试一题', 'test', event => openPop(event.currentTarget, { title: '让兜底模型试一题？', text: '会真的问一个固定问题，花一点你自己的模型费用。', ok: '开始试', run: () => { void tryBackup(); } })),
-        press('不再兜底', 'stop', event => openPop(event.currentTarget, { title: '不再兜底？', text: '官方答不了时，用户就问不了。账号本身不受影响。', ok: '不再兜底', red: true, run: () => { void saveBackup(null, 'stop'); } }), 'red')) : '',
-      backup.unreadable?.length ? el('p', { class: 'err' }, `在“${backup.unreadable[0].accountName}”里看到了你的模型，但格式还不认识，暂时不能用。`, el('button', { class: 'link', type: 'button', onclick: event => copy(event.currentTarget, JSON.stringify(backup.unreadable.map(row => row.fields))) }, '复制字段名')) : '',
-      el('p', { class: backupProblem || backup.state === 'unusable' && !unread ? 'err' : 'note', role: 'status' }, backupProblem || (unread ? '服务刚启动，还没读到它的模型。点模型列表上的同步就会核对。' : backup.state === 'unusable' ? `${reasonText(backup.reason) || '兜底账号现在用不了'}。` : '')));
+      el('div', { class: 'kind-head' }, el('span', {}, el('b', {}, backups.covers ? `给 ${backups.covers.name} 顶上` : '用你自己的模型顶上')), list.length > 1 ? press('调换先后', 'swap', () => void saveBackups(backupKeys().reverse(), 'swap')) : ''),
+      list.length ? el('ol', { class: 'keepers' }, ...list.map(keeper)) : '',
+      list.length < 2 && candidates.length ? el('ul', { class: 'found-models' }, candidates.map(row => el('li', {}, el('span', {}, el('b', {}, row.name), el('small', {}, `在“${row.accountName}”里找到的`)), press(backupBusy === row.accountId ? '保存中…' : list.length ? '设为第二个' : '设为兜底', `use-${row.accountId}`, event => useBackup(event.currentTarget, row), list.length ? '' : 'main')))) : '',
+      list.length === 1 && !candidates.length ? el('p', { class: 'note' }, '想再加一个：换一个微信号，加入知识库，在 IMA 里填好你的模型，再扫码添加。') : '',
+      !list.length && !candidates.length ? el('ol', { class: 'needs' }, step('在 IMA 里填好你的模型', '用一个加入了知识库的账号，打开模型列表里的“设置首选与自定义模型”，填 DeepSeek V4.1 Flash 和密钥'),
+        step('把这个账号扫码加进来', '密钥一直留在 IMA 里，这里看不到', el('button', { class: 'do', type: 'button', 'data-hold': 'scan', disabled: scanning, onclick: event => askName(event.currentTarget) }, '扫码添加')),
+        step('同步一次模型', '找到你的模型后，点一下就设为兜底', el('button', { class: 'do', type: 'button', 'data-hold': 'sync', disabled: off || !board.accounts.length, onclick: () => void readModels() }, '同步'))) : '',
+      unreadable.length ? el('p', { class: 'err' }, `在“${unreadable[0].accountName}”里看到了你的模型，但格式还不认识，暂时不能用。`, el('button', { class: 'link', type: 'button', onclick: event => copy(event.currentTarget, JSON.stringify(unreadable.map(row => row.fields))) }, '复制字段名')) : '',
+      el('p', { class: backupProblem ? 'err' : 'note', role: 'status' }, backupProblem || (list.some(row => row.reason === 'catalog_unavailable') ? '服务刚启动，还没读到它的模型。点模型列表上的同步就会核对。' : '')));
     if (hold) ui.backup.querySelector(`[data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });
   }
 
   // ---- core version ----
   const CORE_STEPS = [['downloading', '下载新版本'], ['verifying', '核对文件'], ['preparing', '确认能用现在的数据'], ['draining', '等手上的问题答完'], ['backing_up', '备份'], ['switching', '换成新版本'], ['starting', '启动'], ['confirming', '确认账号能用']];
   const LATER = 'ima-qa-update-later', CHECK_MS = 600000;
-  let checking = false, coreProblem = '', showNotes = false, later = '', firstVersion = '';
+  let checking = false, coreProblem = '', later = '', firstVersion = '';
   try { later = sessionStorage.getItem(LATER) || ''; } catch { /* Ask again. */ }
   async function loadCore() {
     try { core = await api('core'); } catch (error) { if (error.status === 404) core = null; }
@@ -782,7 +822,7 @@
     firstVersion ||= core.current.version;
     // This page is part of the core, so a new core brings a new page.
     if (firstVersion !== core.current.version && !operationRunning() && !scan) { location.reload(); return; }
-    if (ui.ready) drawCore();
+    if (ui.ready) { drawCore(); drawFolds(); }
     if (core.managed && !checking && !operationRunning() && !(serverNow() - time(core.checkedAt) < CHECK_MS)) void checkCore(true);
   }
   async function checkCore(quiet) {
@@ -817,15 +857,13 @@
       el('div', { class: 'acts' }, button('知道了', () => setLater(operation.finishedAt)))];
     }
     if (!core.managed || !core.updateAvailable || !latest || later === latest.version) return null;
-    return [el('div', { class: 'ask-update' }, el('strong', {}, `IMApy 有新版本 ${latest.version}，要更新吗？`),
-      el('p', {}, `现在是 ${core.current.version}${latest.publishedAt ? `，新版 ${ago(latest.publishedAt)}发布` : ''}。更新时服务会自动重启，中间有一小会儿不能提问。`)),
-    el('div', { class: 'acts' }, button(showNotes ? '收起' : '看看改了什么', () => { showNotes = !showNotes; drawCore(); }), button('以后再说', () => { showNotes = false; setLater(latest.version); }),
-      button('更新', event => openPop(event.currentTarget, { title: `更新到 ${latest.version}？`, text: '会先等手上的问题答完并备份，再换上新版本并重启。新版本有问题会自动退回。', ok: '更新并重启', run: () => { void changeCore('update', latest.version); } }), 'main')),
-    showNotes ? el('div', { class: 'notes', tabindex: '0' }, latest.notes || '没有写说明。') : ''];
+    return [el('div', { class: 'ask-update' }, el('strong', {}, `有新版本 ${latest.version}`)),
+      el('div', { class: 'acts' }, button('更新', event => openPop(event.currentTarget, { title: `更新到 ${latest.version}？`, wide: true, text: '等手上的问题答完，备份好再重启。有问题会自动退回。', extra: latest.notes && el('div', { class: 'notes', tabindex: '0' }, latest.notes), ok: '更新并重启', run: () => { void changeCore('update', latest.version); } }), 'main'),
+        el('button', { class: 'tool', type: 'button', 'aria-label': '以后再说', title: '以后再说', onclick: () => setLater(latest.version) }, '×'))];
   }
   const ending = operation => `${reasonText(operation.reason)}。${operation.rolledBack ? `已自动退回 ${operation.from}，数据没有动。` : operation.rolledBack === false ? '也没能退回，请到服务器上看一下。' : '服务没有受影响。'}`;
   function drawCore() {
-    const key = core && JSON.stringify([core, checking, coreProblem, showNotes, later, Boolean(offlineSince), core.checkedAt && ago(core.checkedAt)]);
+    const key = core && JSON.stringify([core, checking, coreProblem, later, Boolean(offlineSince), core.checkedAt && ago(core.checkedAt)]);
     ui.core.hidden = !core;
     if (!core) ui.news.classList.remove('open');
     if (!core || ui.coreKey === key) return;
@@ -845,6 +883,19 @@
       coreProblem ? el('p', { class: 'err', role: 'alert' }, coreProblem) : '');
   }
 
+  // ---- settings that stay closed until needed ----
+  function openFold(id) {
+    for (const [name, { head, body }] of ui.folds) { const open = name === id; head.setAttribute('aria-expanded', String(open)); body.classList.toggle('open', open); body.inert = !open; }
+  }
+  function drawFolds() {
+    const { models, library, events } = board, list = models.backups?.list || [], last = events.find(row => EVENTS[row.code]), active = list.find(row => row.state === 'active'), ready = list.filter(row => row.state === 'standby').length;
+    const values = { models: [models.items.find(item => item.modelRef === models.defaultModelRef)?.name || '还没选'],
+      backup: active ? [`${active.accountName} 在顶着`, 'warn'] : ready ? list.length < 2 ? ['只有一个，最好再备一个', 'warn'] : [`${ready} 个待命`] : list.length ? ['用不了', 'bad'] : ['还没有', 'warn'],
+      core: !library.configured ? ['还没填知识库', 'warn'] : library.accessible === false ? ['账号看不了知识库', 'warn'] : [`${core?.current?.version || ''}${core?.updateAvailable ? ' · 有新版本' : ''}`],
+      log: [last ? EVENTS[last.code](last.accountName || '账号') : '还没有记录'] };
+    for (const [id, [text, tone]] of Object.entries(values)) { const { value } = ui.folds.get(id); if (value.textContent !== text) value.textContent = text; if (tone) value.dataset.tone = tone; else delete value.dataset.tone; }
+  }
+
   // ---- what happened ----
   const EVENTS = { login_failed: n => `${n} 登录失效，停止派题`, login_restored: n => `${n} 扫码恢复`, check_ok: n => `${n} 检查过，登录有效`, check_failed: n => `${n} 检查没有通过`, resting: n => `${n} 需要歇一会儿`, back: n => `${n} 又能答题了`,
     disabled: n => `${n} 停用`, enabled: n => `${n} 启用`, added: n => `${n} 添加进来`, deleted: n => `${n} 删除`, test_ok: n => `${n} 试答通过`, test_failed: n => `${n} 试答没有通过`,
@@ -857,7 +908,7 @@
   }
 
   // ---- reading ----
-  function draw() { frame(); drawTop(); drawDay(); drawAccounts(); drawTrail(); drawSettings(); drawFlow(); drawBackup(); drawCore(); drawLog(); }
+  function draw() { frame(); drawTop(); drawDay(); drawRescue(); drawAccounts(); drawTrail(); drawSettings(); drawLine(); drawFolds(); drawBackup(); drawCore(); drawLog(); }
   let rounds = 0, loading = null, again = false;
   function wake(ms) { clearTimeout(timer); timer = setTimeout(() => void load(), ms); }
   function load() {

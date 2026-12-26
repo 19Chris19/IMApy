@@ -4,7 +4,24 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import board from '../src/admin-board.js';
 
-const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error', 'found', 'nobackup', 'backup', 'broken']);
+const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error', 'found', 'nobackup', 'backup', 'broken', 'held']);
+// The same shape as the rule table of the dispatch package.
+const rules = {
+  steps: {
+    first_ask: { label: '新对话', say: '选一个能答的账号' }, same_session: { label: '原 Session', say: '接着上次聊' }, look_up: { label: '回去查答案', say: '看它答完没有' },
+    new_session: { label: '换个 Session', say: '还用这个账号' }, other_account: { label: '换个账号', say: '别的官方账号' }, backup: { label: '兜底账号', say: '用你自己的模型' }, hold: { label: '先保留问题', say: '恢复后自动答' },
+  },
+  troubles: {
+    unknown_outcome: { label: '断线', say: '不知道答没答完，先回原 Session 查。查到就直接给用户，查不到再换一个 Session 重问。', steps: ['look_up', 'new_session', 'other_account', 'backup', 'hold'] },
+    session_lost: { label: 'Session 失效', say: '账号没有问题，在同一个账号里开个新 Session，带上最近几轮接着答。', steps: ['new_session', 'other_account', 'backup', 'hold'] },
+    limited: { label: '限流', say: '是账号被限了，换 Session 没用。让它歇一会儿，直接换别的账号。', steps: ['other_account', 'backup', 'hold'] },
+    account_unfit: { label: '登录失效', say: '这个账号先停下，换别的账号答，并提醒你扫码。', steps: ['other_account', 'backup', 'hold'] },
+    model_gone: { label: '额度用完', say: '官方模型在这个账号上用不了，先找别的官方账号，都不行再用兜底。', steps: ['other_account', 'backup', 'hold'] },
+    ima_error: { label: 'IMA 临时出错', say: '先换一个 Session 再试一次，还不行就换账号。', steps: ['new_session', 'other_account', 'backup', 'hold'] },
+    refused: { label: 'IMA 拒答', say: '换谁答都一样，所以不重试，直接把原因告诉用户。', steps: [] },
+  },
+  limits: { sends: 2, holdMs: 7_200_000, busyWaitMs: 20_000 },
+};
 const names = ['Hy4.1 flash', 'Hy4', 'DeepSeek-V4.1-Flash', 'GLM-5.3-Flash'];
 const modelItems = names.map((name, index) => ({
   modelRef: String(index + 1).repeat(64), name, isNew: index === 0, modes: ['quick', 'deep'],
@@ -47,16 +64,17 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       renewal: { automatic: state !== 'needs_login' && index !== 2, state: state === 'needs_login' ? 'needs_scan' : state === 'disabled' ? 'off' : index === 2 ? 'retry_wait' : 'scheduled',
         lastRenewedAt: timestamp(time - (index + 1) * 2_400_000), lastCheckAt: timestamp(time - 200_000), nextCheckAt: timestamp(time + 400_000),
         tokenExpiresAt: timestamp(time + 5_400_000), untilAt: state === 'disabled' ? null : timestamp(time + (index === 3 ? 2 : 14 + index * 3) * 86_400_000), failures: index === 2 ? 1 : 0 },
-      limit: 2, today: index < 5 ? { succeeded: [40, 29, 23, 27, 7][index],
+      limit: index === 0 ? 3 : 1, limitTested: index === 0, today: index < 5 ? { succeeded: [40, 29, 23, 27, 7][index],
         failed: [1, 0, 2, 0, 1][index], medianMs: 4800 + index * 725 } : { succeeded: 0, failed: 0, medianMs: null },
       manuallyDisabled: state === 'disabled',
     };
   }
 
+  const keep = accountId => ({ accountId, modelRef: 'c'.repeat(64), coversModelRef: modelItems[2].modelRef });
   let modelsAt = now() - 120_000;
   function fixture(scene) {
     if (!fixtures.has(scene)) {
-      const accounts = scene === 'setup' ? [] : (scene === 'backup' ? ['needs_login', 'resting', 'needs_login', 'available', 'unconfirmed'] : ['available', 'answering', 'resting', scene === 'broken' ? 'needs_login' : 'available', 'disabled']).map((state, i) =>
+      const accounts = scene === 'setup' ? [] : (scene === 'backup' ? ['needs_login', 'resting', 'needs_login', 'available', 'unconfirmed'] : scene === 'held' ? ['resting', 'resting', 'needs_login', 'resting', 'disabled'] : scene === 'ok' ? ['available', 'answering', 'resting', 'available', 'available'] : ['available', 'answering', 'resting', scene === 'broken' ? 'needs_login' : 'available', 'disabled']).map((state, i) =>
         makeAccount(`demo-${i + 1}`, i, scene === 'all' || (scene === 'one' && i === 3) ? 'needs_login' : state));
       const policy = { followOfficial: true, defaultModelRef: modelItems[2].modelRef, allowedModelRefs: modelItems.map(row => row.modelRef) };
       const events = accounts.length ? codes.map((code, i) => {
@@ -64,7 +82,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
         return { at: timestamp(now() - (i + 1) * 100_000), code,
           accountId: code === 'model_added' ? null : account.id, accountName: code === 'model_added' ? null : account.name, detail: '模拟事件' };
       }) : [];
-      fixtures.set(scene, { accounts, policy, events, backup: ['ok', 'backup', 'broken'].includes(scene) ? { accountId: 'demo-4', modelRef: 'c'.repeat(64), coversModelRef: modelItems[2].modelRef } : null, lastTest: null });
+      fixtures.set(scene, { accounts, policy, events, backups: scene === 'ok' ? [keep('demo-4'), keep('demo-5')] : ['backup', 'broken', 'held', 'one'].includes(scene) ? [keep('demo-4')] : [], tests: {} });
     }
     return fixtures.get(scene);
   }
@@ -75,15 +93,25 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     data.events.length = Math.min(data.events.length, 20);
   }
 
-  // One account carries the owner's own model; it answers only when the official way is closed.
-  function backupView(scene) {
-    const { accounts, backup, lastTest } = fixture(scene), keeper = accounts.find(row => row.id === 'demo-4'), covers = { modelRef: modelItems[2].modelRef, name: modelItems[2].name };
-    const base = { accountId: null, accountName: null, name: null, covers: null, reason: null, today: null, lastTest: null, candidates: [], unreadable: [] };
-    if (!backup) return keeper && scene !== 'nobackup' ? { ...base, state: 'found', candidates: [{ accountId: keeper.id, accountName: keeper.name, modelRef: 'c'.repeat(64), name: '我的 DeepSeek', coversModelRef: covers.modelRef, coversName: covers.name }] } : { ...base, state: 'none' };
-    const works = ['available', 'answering'].includes(keeper?.state);
-    return { ...base, state: !works ? 'unusable' : scene === 'backup' ? 'active' : 'standby', reason: !keeper ? 'account_missing' : works ? null : 'login_expired', accountId: 'demo-4', accountName: keeper?.name || null,
-      name: '我的 DeepSeek', covers: modelItems.find(row => row.modelRef === backup.coversModelRef) ? { modelRef: backup.coversModelRef, name: modelItems.find(row => row.modelRef === backup.coversModelRef).name } : covers,
-      today: { succeeded: scene === 'backup' ? 12 : 0, failed: 0 }, lastTest };
+  // Up to two accounts carry the owner's own model; they answer in this order, only when the official way is closed.
+  function backupsView(scene) {
+    const { accounts, backups, tests } = fixture(scene), covers = { modelRef: modelItems[2].modelRef, name: modelItems[2].name };
+    const used = new Set(backups.map(row => row.accountId));
+    return { covers: backups.length ? covers : null, unreadable: [],
+      candidates: scene === 'nobackup' ? [] : accounts.filter(row => ['demo-4', 'demo-5'].includes(row.id) && !used.has(row.id)).map(row => ({ accountId: row.id, accountName: row.name,
+        modelRef: 'c'.repeat(64), name: '我的 DeepSeek', coversModelRef: covers.modelRef, coversName: covers.name })),
+      list: backups.map((backup, i) => {
+        const keeper = accounts.find(row => row.id === backup.accountId), works = ['available', 'answering'].includes(keeper?.state);
+        return { accountId: backup.accountId, modelRef: backup.modelRef, accountName: keeper?.name || null, name: '我的 DeepSeek', state: !works ? 'unusable' : scene === 'backup' && !i ? 'active' : 'standby',
+          reason: !keeper ? 'account_missing' : works ? null : keeper.state === 'resting' ? 'account_resting' : 'login_expired', today: { succeeded: scene === 'backup' && !i ? 12 : 0, failed: 0 }, lastTest: tests[backup.accountId] || null };
+      }) };
+  }
+  // How the last seven days were answered; the last day is today.
+  function rescueView(scene, today) {
+    const shape = [[96, 1, 4, 3, 0, 1], [120, 0, 3, 5, 0, 2], [88, 2, 2, 2, 0, 0], [134, 1, 6, 9, 4, 3], [141, 0, 3, 6, 0, 1], [117, 3, 5, 4, 0, 2]];
+    const last = scene === 'backup' ? [Math.max(0, today.succeeded - 17), 0, 2, 3, 12, today.failed] : [Math.max(0, today.succeeded - 6), 1, 3, 2, 0, today.failed];
+    return { days: [...shape, last].map(([direct, look_up, new_session, other_account, backup, failed], i) => ({
+      date: timestamp(now() - (6 - i) * 86_400_000).slice(0, 10), direct, look_up, new_session, other_account, backup, failed })) };
   }
 
   function snapshot(scene, utcOffset = 0) {
@@ -97,17 +125,18 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     const currentHour = new Date(now() + utcOffset * 60_000).getUTCHours();
     const hours = hourlyCounts.map((count, hour) => ({ hour, succeeded: accounts.length && hour <= currentHour ? count : 0,
       failed: accounts.length && hour <= currentHour && [6, 11, 14, 20].includes(hour) ? 1 : 0 }));
+    const today = { succeeded: hours.reduce((sum, row) => sum + row.succeeded, 0), failed: hours.reduce((sum, row) => sum + row.failed, 0) };
     return {
       schema: 'imapy_admin_board_v1', observedAt: timestamp(now()), service,
-      capacity: { accountsTotal: accounts.length, accountsAvailable: available.length, canAnswerAtOnce: available.length * 2,
+      capacity: { accountsTotal: accounts.length, accountsAvailable: available.length, canAnswerAtOnce: available.reduce((sum, row) => sum + row.limit, 0),
         answering: accounts.reduce((sum, row) => sum + (row.answering?.count || 0), 0), queued: 0 },
-      today: { timezone: `UTC${utcOffset < 0 ? '-' : '+'}${String(Math.abs(utcOffset) / 60).padStart(2, '0')}:00`, hours,
-        succeeded: hours.reduce((sum, row) => sum + row.succeeded, 0), failed: hours.reduce((sum, row) => sum + row.failed, 0) },
+      today: { timezone: `UTC${utcOffset < 0 ? '-' : '+'}${String(Math.abs(utcOffset) / 60).padStart(2, '0')}:00`, hours, ...today },
+      dispatch: { rules, held: scene === 'held' ? 3 : 0, rescue: accounts.length ? rescueView(scene, today) : { days: [] } },
       accounts: accounts.map(({ manuallyDisabled, ...row }) => ({ ...row, official: { ok: scene !== 'backup' && ['available', 'answering'].includes(row.state), reason: null }, actions: ['answering', 'checking'].includes(row.state)
         ? [] : ['scan', 'check', 'test', row.state === 'disabled' ? 'enable' : 'disable', 'delete'] })),
       models: { followOfficial: policy.followOfficial, defaultModelRef: policy.defaultModelRef,
         items: modelItems.map(({ modes, ...row }) => ({ ...row, enabled: policy.allowedModelRefs.includes(row.modelRef), route: scene !== 'backup' ? 'official' : row.modelRef === modelItems[2].modelRef ? 'backup' : 'none' })),
-        backup: backupView(scene),
+        backups: backupsView(scene),
         checkedAt: timestamp(modelsAt) },
       library: { configured: scene !== 'setup', name: scene === 'setup' ? null : '模拟共享知识库', accessible: scene === 'setup' ? null : available.length > 0 },
       events,
@@ -238,12 +267,11 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     }
     modelStatus(req, res);
   });
-  app.put('/api/admin/model-policy/backup', async (req, res) => { await wait(500); fixture(req.scene).backup = req.body; res.json(backupView(req.scene)); });
-  app.delete('/api/admin/model-policy/backup', async (req, res) => { await wait(300); fixture(req.scene).backup = null; res.json(backupView(req.scene)); });
-  app.post('/api/admin/model-policy/backup/test', async (req, res) => {
+  app.put('/api/admin/model-policy/backups', async (req, res) => { await wait(400); fixture(req.scene).backups = req.body.backups; res.json(backupsView(req.scene)); });
+  app.post('/api/admin/model-policy/backups/test', async (req, res) => {
     if (req.body?.confirm !== true) return res.status(400).json({ error: 'backup_test_confirmation_required' });
     await wait(1800); const result = { ok: req.scene !== 'broken', code: req.scene === 'broken' ? 'login_expired' : 'ok', firstTextMs: 2100 };
-    fixture(req.scene).lastTest = { ok: result.ok, code: result.code, at: timestamp(now()) }; res.json(result);
+    fixture(req.scene).tests[req.body.accountId] = { ok: result.ok, code: result.code, at: timestamp(now()) }; res.json(result);
   });
 
   // Same shapes as the real updater and the two-way lookup; nothing is downloaded or replaced.
@@ -283,27 +311,39 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
 
   const refs = ['8f3a21c0', '41be90d7', 'c2075e6f', '9d14ab38', '70e6cc52', 'b35f1d09', '1ac8e74b', 'e6027fb4', '5b9d30a1', '3f71c8e2', 'd80a46f3', '27ce5b96'];
   const trailBase = now();
+  // What happened on the way: [step, account number, trouble, answer found afterwards].
+  const journeys = {
+    0: [['same_session', 1, 'unknown_outcome', 'missing'], ['new_session', 1]], 3: [['same_session', 2, 'limited'], ['other_account', 1]], 4: [['first_ask', 1, 'unknown_outcome', 'answered']],
+    6: [['same_session', 3, 'model_gone'], ['backup', 4]], 8: [['same_session', 1, 'ima_error'], ['new_session', 1, 'ima_error']],
+  };
   function trailRows(data, scene) {
     return refs.map((ref, i) => {
-      const account = (scene === 'backup' && i < 3 ? data.accounts[3] : data.accounts[i % data.accounts.length]) || null, at = trailBase - (i * 7 + 2) * 60_000;
-      const lost = scene === 'one' && i === 3, failed = lost || i === 8, active = i === 1 && scene === 'ok';
-      const took = 24_000 + (i * 7919) % 38_000;
+      const held = scene === 'held' && i < 3, onBackup = scene === 'backup' && i < 3;
+      const way = held ? [] : onBackup ? [['backup', 4]] : scene === 'one' && i === 3 ? [['same_session', 4, 'account_unfit'], ['other_account', 1]] : journeys[i] || [['same_session', i % data.accounts.length + 1]];
+      const find = number => data.accounts[number - 1] || data.accounts[0], account = way.length ? find(way.at(-1)[1]) : null, at = trailBase - (i * 7 + 2) * 60_000;
+      const failed = !held && Boolean(way.at(-1)[2]) && way.at(-1)[3] !== 'answered', active = i === 1 && scene === 'ok', took = 24_000 + (i * 7919) % 38_000;
+      let clock = at + 400;
+      const attempts = way.map(([step, number, trouble, found]) => {
+        const row = find(number), started = clock; clock += trouble ? 9000 : 0;
+        const ended = trouble ? clock : null, lookup = found ? { at: timestamp(clock += 1200), result: found } : null; clock += 700;
+        return { step, kind: step === 'backup' ? 'backup' : 'official', accountId: row.id, accountName: row.name, at: timestamp(started), sentAt: timestamp(started + 500), endedAt: ended && timestamp(ended), trouble: trouble || null, lookup };
+      });
+      const rescued = failed || held ? null : attempts.at(-1).lookup ? 'look_up' : attempts.length > 1 || attempts[0].kind === 'backup' ? attempts.at(-1).step : null;
       return { taskId: `${ref}-0000-4000-8000-000000000000`, conversationId: `demo-conversation-${i % 4}`, application: 'ordinary', internal: false,
-        backup: scene === 'backup' && i < 3, model: { ref: modelItems[i % 4].modelRef, name: modelItems[i % 4].name }, web: i % 5 === 0,
-        status: active ? 'running' : failed ? 'failed' : 'succeeded', reason: lost ? 'auth_expired' : failed ? 'rate_limited' : null,
-        receivedAt: timestamp(at), startedAt: timestamp(at + 400), sentAt: timestamp(at + 900),
-        firstTextAt: failed ? null : timestamp(at + 6300), finishedAt: active ? null : timestamp(at + (failed ? 1900 : took)),
+        backup: attempts.at(-1)?.kind === 'backup', model: { ref: modelItems[i % 4].modelRef, name: modelItems[i % 4].name }, web: i % 5 === 0,
+        status: held ? 'queued' : active ? 'running' : failed ? 'failed' : 'succeeded', reason: failed ? 'upstream_temporary' : null, heldAt: held ? timestamp(at + 500) : null, attempts, rescued,
+        receivedAt: timestamp(at), startedAt: held ? null : timestamp(at + 400), sentAt: held ? null : timestamp(at + 900),
+        firstTextAt: failed || held ? null : timestamp(clock + 5300), finishedAt: active || held ? null : timestamp(failed ? clock : clock + took),
         account: account && { id: account.id, name: account.name, deleted: false, stateNow: account.state },
-        accountChanges: lost ? [{ at: timestamp(at + 1900), accountId: account.id, accountName: account.name,
-          from: 'available', to: 'needs_login', cause: 'question', taskId: `${ref}-0000-4000-8000-000000000000` }] : [] };
+        accountChanges: attempts.filter(row => scene === 'one' && row.trouble === 'account_unfit').map(row => ({ at: row.endedAt, accountId: row.accountId, accountName: row.accountName, from: 'available', to: 'needs_login', cause: 'question', taskId: `${ref}-0000-4000-8000-000000000000` })) };
     });
   }
   app.get('/api/admin/trail', (req, res) => {
     const data = fixture(req.scene), { q, account, status, before } = req.query, limit = Math.min(100, Number(req.query.limit) || 30);
     let tasks = data.accounts.length ? trailRows(data, req.scene) : [];
     if (q) tasks = tasks.filter(row => row.taskId.startsWith(q) || row.conversationId === q);
-    if (account) tasks = tasks.filter(row => row.account?.id === account);
-    if (status) tasks = tasks.filter(row => status === 'active' ? row.status === 'running' : row.status === status);
+    if (account) tasks = tasks.filter(row => row.attempts.some(item => item.accountId === account));
+    if (status) tasks = tasks.filter(row => status === 'active' ? row.status === 'running' : status === 'rescued' ? row.rescued : row.status === status);
     if (before) tasks = tasks.filter(row => row.receivedAt < before);
     const page = tasks.slice(0, limit), picked = data.accounts.find(row => row.id === account);
     res.json({ schema: 'imapy_trail_v1', observedAt: timestamp(now()), account: picked || null, tasks: page,
