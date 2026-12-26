@@ -1,6 +1,7 @@
 'use strict';
 
 const { operationsReadiness } = require('./operations/runtime-view');
+const { ownModelOf, accountOf } = require('./trail');
 
 const HOUR = 3_600_000;
 const RETAIN_HOURS = 48;
@@ -62,7 +63,7 @@ function taskIndex(store, now) {
     else bucket.ids.delete(row.id);
     bucket.counts[row.outcome] += delta;
     if (!row.accountId) {
-      bucket.unattributed[row.outcome] += delta;
+      if (!row.ownModel) bucket.unattributed[row.outcome] += delta;
       return;
     }
     const account = bucket.accounts.get(row.accountId) || { ...histogram(), durations: new Map() };
@@ -78,7 +79,8 @@ function taskIndex(store, now) {
     entries.delete(id);
     if (!task) return;
     const { trace = {}, status } = task;
-    const accountId = text(task.accountId || task.upstreamBinding?.accountId || task.pairReceipt?.accountId);
+    const ownModel = ownModelOf(task);
+    const accountId = text(accountOf(task));
     const start = count(trace.executionStartedAt);
     const end = count(trace.terminalAt);
     let row;
@@ -88,7 +90,7 @@ function taskIndex(store, now) {
       const hour = Math.floor(end / HOUR);
       if (hour <= current - RETAIN_HOURS) return;
       const received = count(trace.receivedAt);
-      row = { id, hour, accountId, outcome: status,
+      row = { id, hour, accountId, outcome: status, ownModel,
         duration: status === 'succeeded' && received !== null && end >= received ? end - received : null };
     } else return;
     entries.set(id, row);
@@ -275,7 +277,8 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       service: serviceState({ hasEvidence, configured, total: rows.length, maintenance: maintenance(),
         ready: accountDirectory.persistenceReady, limit, accountsAvailable, needsAttention }),
       capacity: { accountsAvailable, accountsTotal: rows.length, canAnswerAtOnce: hasEvidence ? limit : null,
-        answering: count(queue?.activeRequests), queued: queued === null || unknownToday ? null : queued + pending },
+        answering: queue ? count(queue.activeRequests + (queue.ownActiveRequests ?? 0)) : null,
+        queued: queued === null || unknownToday ? null : queued + pending },
       today: { timezone: timezone(utcOffset), succeeded: unknownToday ? null : today?.counts.succeeded ?? 0,
         failed: unknownToday ? null : today?.counts.failed ?? 0,
         hours: unknownToday ? perHour().map(({ hour }) => ({ hour, succeeded: null, failed: null })) : today?.hours || perHour() },

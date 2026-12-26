@@ -5,7 +5,8 @@ const { iso, identifier } = require('./account-history');
 const { safeTaskFailureReason } = require('./durable-qa-failure');
 
 const taskContext = new AsyncLocalStorage();
-const accountOf = task => task.accountId || task.upstreamBinding?.accountId || task.pairReceipt?.accountId || null;
+const ownModelOf = task => task.input.ownModel || task.trailOwnModel || null;
+const accountOf = task => ownModelOf(task) ? null : task.accountId || task.upstreamBinding?.accountId || task.pairReceipt?.accountId || null;
 const TIME = 5 * 60000;
 const ACTIVE = new Set(['queued', 'running']);
 const EXTRA_REASONS = new Set(['cancelled', 'execution_failed', 'execution_interrupted', 'task_store_unavailable',
@@ -56,7 +57,7 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
   const failedRow = record => ({ taskId: record.taskId, accountId: record.accountId, conversationId: record.conversationId,
     application: record.application, internal: true, status: 'failed', reason: reasonOf(record.reason),
     receivedAt: record.receivedAt || record.at, startedAt: null, sentAt: null, firstTextAt: null,
-    finishedAt: record.at, web: null, model: null });
+    finishedAt: record.at, web: null, model: null, ownModel: null });
   const put = (id, task) => {
     const old = indexed.get(id);
     if (old) place(old, true);
@@ -70,6 +71,7 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
     const ref = modelRefOf(task);
     const row = { taskId: id, conversationId: conversationOf(task), application: task.applicationKey || task.scope,
       internal: task.scope === 'internal', model: /^[a-f0-9]{64}$/u.test(ref || '') ? { ref, name: null } : null,
+      ownModel: ownModelOf(task),
       web: webOf(task), status: task.status, reason: reasonOf(trace.terminalReason),
       receivedAt: iso(trace.receivedAt ?? task.createdAt), startedAt: iso(trace.executionStartedAt ?? task.accountAcquiredAt),
       sentAt: iso(trace.dispatchedAt), firstTextAt: iso(trace.firstAnswerDeltaAt), finishedAt: iso(trace.terminalAt),
@@ -134,7 +136,7 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
         if (changes[i].taskId === row.taskId) attributed = changes[i];
       }
       if (attributed && !window.includes(attributed)) window[0] = attributed;
-      return { ...row, model: row.model && { ...row.model, name: names.get(row.model.ref) || null },
+      return { ...row, model: row.model && { ...row.model, name: row.ownModel || names.get(row.model.ref) || null },
         account: accountId ? { id: accountId, name: live?.name ?? history.names.get(accountId) ?? null,
           deleted: !live && history.byAccount.get(accountId)?.at(-1)?.to === 'deleted', stateNow: live?.state ?? null } : null,
         accountChanges: window.map(named) };
@@ -152,5 +154,5 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
   };
 }
 
-module.exports = { createTrail, taskContext, accountOf, reasonOf };
+module.exports = { createTrail, taskContext, accountOf, reasonOf, ownModelOf };
 
