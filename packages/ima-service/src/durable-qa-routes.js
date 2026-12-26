@@ -77,11 +77,15 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         retrieval_policy: validation.retrievalPolicy, knowledge_scope_ref: validation.knowledgeScopeRef, source_intent: validation.sourceIntent,
         ...(validation.botContract ? { botContract: validation.botContract } : {}),
         ...(req.body.modelSelection !== undefined ? { modelSelection: selection(req.body.modelSelection) } : {}) };
-      if (scope === 'ordinary' && !validation.botContract && input.modelSelection && req.body.answerRestart !== undefined) {
+      const kernel = app.locals.imapyKernel;
+      const ordinary = scope === 'ordinary' && !validation.botContract;
+      const dispatch = ordinary && (Boolean(input.modelSelection) || (kernel?.enabled && kernel.policyReady && Boolean(configuredScope)));
+      if (dispatch && !configuredScope) throw fault('setup_required');
+      if (dispatch && req.body.answerRestart !== undefined) {
         if (typeof req.body.answerRestart !== 'boolean') throw fault('invalid_task_request', 400);
         if (req.body.answerRestart) input.answerRestart = true;
       }
-      if (input.modelSelection) {
+      if (input.modelSelection || dispatch) {
         if (validation.botContract || (req.body.webSearch !== undefined && typeof req.body.webSearch !== 'boolean')) throw fault('model_selection_invalid', 400);
         if (scope === 'internal' && req.body.webSearch !== undefined && req.body.webSearch !== (input.source_intent === 'web_requested')) throw fault('model_selection_invalid',400);
         if (req.body.webSearch === true) input.source_intent = 'web_requested';
@@ -136,12 +140,12 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         }
       }
       const existing = input.modelSelection && tasks.store.find(req.taskOwner, scope, key, input, req.applicationKey || scope);
-      if (!existing && input.modelSelection) {
+      if (!dispatch && !existing && input.modelSelection) {
         const kernel = app.locals.imapyKernel;
         if (!kernel) throw fault('model_kernel_unavailable', 409);
         await kernel.prepare(conversations.getUpstream(input.conversationId, req.taskOwner));
       }
-      const result = tasks.submit({ ownerKey: owner, scope, applicationKey, key, input: effectiveInput, requestInput: input,
+      const result = tasks.submit({ ownerKey: owner, scope, applicationKey, key, input: effectiveInput, requestInput: input, dispatchScopeRef: dispatch ? configuredScope : undefined,
       validateInput() {
         if (!validation.botContract) return;
         assertBotMode(validation.botContract, conversations.require(input.conversationId, req.taskOwner).mode);
@@ -159,6 +163,9 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
               (!upstream.kernelVersion && conversation.turns.length)) throw fault('conversation_busy', 409);
           app.locals.imapyKernel.validateRequest(effectiveInput.modelSelection, upstream, web,
             effectiveInput.knowledge_scope_ref, extended ? input.retrieval_policy : undefined);
+        } else if (dispatch) {
+          if (!kernel) throw fault('model_kernel_unavailable', 409);
+          if (input.modelSelection) kernel.validateDispatchSelection(input.modelSelection);
         } else if (input.modelSelection) app.locals.imapyKernel?.validateRequest(input.modelSelection, upstream, input.source_intent === 'web_requested');
         else if (upstream.kernelVersion) throw fault('model_selection_required', 409);
         if (!validation.botContract && input.retrieval_policy === 'knowledge_agent' && conversation.mode !== 'knowledge_agent') throw fault('conversation_mode_conflict', 409);

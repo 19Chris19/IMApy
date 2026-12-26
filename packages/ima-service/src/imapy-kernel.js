@@ -399,7 +399,7 @@ class ImapyKernel {
     if (rejected) this.refusedOfficial.set(key, this.now() + OFFICIAL_RETRY_MS);
     else this.refusedOfficial.delete(key);
   }
-  routes(accounts, value, web, allowExpired = false, canWait = false) {
+  routes(accounts, value, web, allowExpired = false, canWait = false, allRoutes = false) {
     if (!this.enabled || !this.policyReady) return [];
     const policy = this.policy, backup = policy.backup;
     const covered = this.coveredOfficial(backup, allowExpired);
@@ -418,10 +418,10 @@ class ImapyKernel {
       const matches = model => model?.modes?.[value.mode] && (!web || model.modes[value.mode].enable_enhancement);
       if (matches(official) && !this.refused(a, officialRef)) (pause ? resting : routes).push({ account: a, modelRef: officialRef,
         publicRef, covered: Boolean(isCovered), name: isCovered ? backup.coversName : official.name, backup: false, web, key: this.key(a) });
-      if (matches(custom) && !pause) backups.push({ account: a, modelRef: custom.modelRef, publicRef, name: backup.coversName, backup: true, web, key: this.key(a) });
+      if (matches(custom) && (!pause || allRoutes)) backups.push({ account: a, modelRef: custom.modelRef, publicRef, name: backup.coversName, backup: true, web, key: this.key(a) });
     }
     // A rest ends by itself: with no other way open, waiting beats failing.
-    return routes.length ? routes : backups.length ? backups : resting;
+    return allRoutes ? [...routes, ...resting, ...backups] : routes.length ? routes : backups.length ? backups : resting;
   }
   visibleModels(accounts, allowExpired, policy = this.policy, checking = false) {
     const backup = policy.backup, covered = this.coveredOfficial(backup, allowExpired);
@@ -551,6 +551,25 @@ class ImapyKernel {
     if (!this.routes(eligible, s, web, false, true).length) throw fault('model_selection_unavailable');
     return s;
   }
+  validateDispatchSelection(value) {
+    const requested = selection(value);
+    if (!this.enabled || !this.policyReady) throw fault('model_kernel_unavailable');
+    const covered = this.coveredOfficial(this.policy.backup, true);
+    if (!this.allowed(requested.modelRef, this.policy, covered)) throw fault('model_selection_unavailable');
+  }
+
+  dispatchSelection(upstream, scopeRef, lastPublicSelection) {
+    const saved = upstream.kernelCheckpoint?.selection;
+    if (saved && this.dispatchSessionReady(upstream)) {
+      const modelRef = this.externalSelection(saved, upstream.accountId, lastPublicSelection);
+      if (modelRef && this.allowed(modelRef, this.policy, this.coveredOfficial(this.policy.backup, true))) {
+        return { modelRef, mode: saved.mode };
+      }
+    }
+    const modelRef = this.effectivePolicy(this.eligibleAccounts({}, scopeRef), true).defaultModelRef;
+    return modelRef ? { modelRef, mode: 'quick' } : undefined;
+  }
+
   dispatchSessionReady({ accountId, sessionId, kernelVersion, kernelCheckpoint }) {
     if (!sessionId || kernelVersion !== VERSION) return false;
     const saved = normalizeScopedAgentCheckpoint(kernelCheckpoint);

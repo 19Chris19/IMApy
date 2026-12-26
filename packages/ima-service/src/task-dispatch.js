@@ -7,7 +7,6 @@ const { reasonOf } = require('./trail');
 const REPLAN = Symbol('dispatch_replan');
 const { TERMINAL, fault } = require('./durable-qa-store');
 
-const eligible = task => task.scope === 'ordinary' && task.input.modelSelection && !task.input.botContract;
 const lastAttempt = task => task.attempts?.at(-1);
 const answerEvents = new Set(['process', 'sources', 'delta', 'suggestions', 'selection', 'restart']);
 const shownText = task => task.events.slice(lastAttempt(task)?.eventStart ?? 0)
@@ -64,23 +63,33 @@ class TaskDispatch {
     const current = this.tasks.store.tasks.get(task.id);
     const attempt = lastAttempt(current);
     if (attempt?.sentAt != null && attempt.endedAt == null) this.fail(task.id, null);
-    if (attempt?.sentAt != null && this.tasks.store.now() - task.createdAt > LIMITS.holdMs) this.oldRecovery.add(task.id);
+    const last = lastAttempt(this.tasks.store.tasks.get(task.id));
+    if (last?.trouble === 'unknown_outcome' && last.sentAt != null &&
+      this.tasks.store.now() - task.createdAt > LIMITS.holdMs) this.oldRecovery.add(task.id);
     return true;
+  }
+
+  selection(task, upstream) {
+    return task.input.modelSelection || this.tasks.accountPool.imapyKernel.dispatchSelection(upstream, task.dispatchScopeRef,
+      this.tasks.conversations.require(task.input.conversationId, task.ownerKey).turns.at(-1)?.modelSelection);
   }
 
   situation(task) {
     const { tasks } = this;
     const upstream = tasks.conversations.getUpstream(task.input.conversationId, task.ownerKey);
-    const routes = tasks.accountPool.dispatchRoutes?.({ modelSelection: task.input.modelSelection, sourceIntent: task.input.source_intent,
-      mode: tasks.conversations.require(task.input.conversationId, task.ownerKey).mode, ...upstream }) ?? [];
+    const modelSelection = this.selection(task, upstream);
+    const routes = modelSelection ? tasks.accountPool.dispatchRoutes({ modelSelection, sourceIntent: task.input.source_intent,
+      kernelScopeRef: task.dispatchScopeRef,
+      mode: task.input.retrieval_policy || tasks.conversations.require(task.input.conversationId, task.ownerKey).mode,
+      ...upstream }) : [];
     const last = lastAttempt(task);
     return { now: tasks.store.now(),
-      routes: last ? routes.filter(route => route.accountId === last.accountId && route.kind === last.kind) : routes,
+      routes, held: task.held,
       conversation: { accountId: upstream.accountId || null,
       sessionReady: tasks.accountPool.imapyKernel.dispatchSessionReady(upstream) },
-      waitingSince: last?.endedAt ?? task.createdAt, canReplace: task.input.answerRestart === true,
+      waitingSince: last?.round === (task.round ?? 0) ? last.endedAt ?? task.createdAt : task.held?.wokeAt ?? task.createdAt, canReplace: task.input.answerRestart === true,
       attempts: task.attempts.map(attempt => ({ ...attempt, sent: attempt.sentAt != null })),
-      round: 0, lookup: last?.lookup ?? null, canHold: false, cancelled: false };
+      round: task.round ?? 0, lookup: last?.lookup ?? null, canHold: true, cancelled: false };
   }
 
   earlierTask(task) {
@@ -95,15 +104,22 @@ class TaskDispatch {
 
   queueOptions(task, plan, accountOptions) {
     const { tasks } = this;
-    const choose = () => !tasks.holding && !this.earlierTask(task) && decide(this.situation(tasks.store.tasks.get(task.id)));
+    const choose = () => {
+      const current = tasks.store.tasks.get(task.id);
+      if (!current || tasks.holding || (tasks.draining && current.held?.active) || this.earlierTask(current)) return null;
+      return decide(this.situation(current));
+    };
     return {
       isRunnable: () => { const choice = choose(); return choice && choice.action !== 'wait'; },
       tryAcquire: () => {
         const choice = choose();
         if (!choice || choice.action === 'wait') return null;
         if (choice.action !== 'ask') throw REPLAN;
-        Object.assign(plan, choice);
-        return tasks.accountPool.tryAcquireSlot({ ...accountOptions(), accountId: plan.accountId,
+        const options = accountOptions();
+        const current = tasks.store.tasks.get(task.id);
+        Object.assign(plan, choice, { modelSelection: this.selection(current, options) });
+        return tasks.accountPool.tryAcquireSlot({ ...options, accountId: plan.accountId,
+          modelSelection: plan.modelSelection, sourceIntent: current.input.source_intent, kernelScopeRef: current.dispatchScopeRef,
           ...(plan.session === 'new' ? { sessionId: '', kernelVersion: undefined, kernelCheckpoint: undefined } : {}),
           dispatchKind: plan.kind });
       },
@@ -112,15 +128,27 @@ class TaskDispatch {
 
   schedule(task) {
     const { tasks } = this;
-    if (tasks.holding || tasks.controllers.has(task.id) || !task || TERMINAL.has(task.status)) return;
+    if (!task || tasks.holding || (tasks.draining && task.held?.active) || tasks.controllers.has(task.id) || TERMINAL.has(task.status)) return;
     this.waiting.set(task.id, task);
+    if (task.held?.nextAt != null) {
+      if (tasks.store.now() < task.held.nextAt) return;
+      task = tasks.store.update(task.id, row => {
+        row.round = (row.round ?? 0) + 1;
+        row.held.count++;
+        row.held.wokeAt = tasks.store.now();
+        delete row.held.nextAt;
+      }, true);
+      tasks.preparedModels.delete(task.id);
+    }
     if (!tasks.preparedModels.has(task.id)) {
       if (this.preparing.has(task.id)) return;
       this.preparing.add(task.id);
-      void tasks.accountPool.imapyKernel.prepare({}).then(() => tasks.preparedModels.add(task.id))
-        .catch(error => {
-          if (tasks.available && !tasks.holding && !TERMINAL.has(tasks.store.tasks.get(task.id)?.status)) {
-            tasks.terminal(task.id, 'failed', reasonOf(error.code) || 'execution_failed');
+      void tasks.accountPool.imapyKernel.prepare({}, undefined, task.dispatchScopeRef).then(() => tasks.preparedModels.add(task.id))
+        .catch(() => {
+          const current = tasks.store.tasks.get(task.id);
+          if (tasks.available && !tasks.holding && !(tasks.draining && current?.held?.active) &&
+            current && !TERMINAL.has(current.status)) {
+            this.apply(current, decide({ ...this.situation(current), routes: [] }));
           }
         })
         .finally(() => this.preparing.delete(task.id));
@@ -130,26 +158,48 @@ class TaskDispatch {
       tasks.schedule(task, {});
       return;
     }
-    const last = lastAttempt(task);
-    const action = this.oldRecovery.has(task.id)
+    this.apply(task, this.oldRecovery.has(task.id)
       ? { action: 'look_up', afterMs: 0 }
-      : decide(this.situation(task));
+      : decide(this.situation(task)));
+  }
+
+  apply(task, action) {
+    const { tasks } = this;
+    const last = lastAttempt(task);
     if (action.action === 'finish') {
       tasks.terminal(task.id, action.outcome === 'unknown' ? 'indeterminate' : 'failed',
         action.outcome === 'unknown' ? 'execution_interrupted' : last?.reason || 'execution_failed');
     } else if (action.action === 'look_up') {
       if (this.oldRecovery.has(task.id) || (last.lookup?.at ?? last.endedAt) + action.afterMs <= tasks.store.now()) this.lookup(task, last);
+    } else if (action.action === 'hold') {
+      this.hold(task, action.afterMs);
     } else if (action.action === 'ask' || action.action === 'wait') {
       tasks.schedule(task, {});
     }
+  }
+
+  hold(task, afterMs) {
+    const { tasks } = this;
+    const updated = tasks.store.update(task.id, row => {
+      const now = tasks.store.now();
+      row.held ??= { since: now, count: 0 };
+      row.held.active = true;
+      row.held.nextAt = now + afterMs;
+      row.status = 'queued';
+      tasks.store.addEvent(row, 'task.status', { status: 'queued', heldAt: row.held.since });
+    }, true);
+    this.waiting.set(task.id, updated);
+    tasks.publish(updated);
   }
 
   begin(id, route) {
     const { tasks } = this;
     const task = tasks.store.update(id, row => {
       const n = row.attempts.length + 1;
+      row.input.modelSelection ??= route.modelSelection;
+      if (row.held) delete row.held.active;
       row.attempts.push({ n, step: route.step, kind: route.kind, accountId: route.accountId, session: route.session,
-        round: 0, at: tasks.store.now(), sentAt: null, trouble: null, endedAt: null, textShown: false, lookup: null,
+        round: row.round ?? 0, at: tasks.store.now(), sentAt: null, trouble: null, endedAt: null, textShown: false, lookup: null,
         eventStart: row.events.length });
       if (n > 1 && row.input.answerRestart) tasks.store.addEvent(row, 'restart', { attempt: n });
       if (route.session === 'new') {
@@ -236,4 +286,4 @@ class TaskDispatch {
   }
 }
 
-module.exports = { REPLAN, TaskDispatch, eligible, lastAttempt, shownText, snapshotEvents, upstreamQuestion };
+module.exports = { REPLAN, TaskDispatch, lastAttempt, shownText, snapshotEvents, upstreamQuestion };

@@ -6,7 +6,7 @@ const { safeTaskFailureReason } = require('./durable-qa-failure');
 const { taskContext, accountOf, reasonOf } = require('./trail');
 const { DurableQAStreamBuffer } = require('./durable-qa-stream-buffer');
 
-const { REPLAN, TaskDispatch, eligible, lastAttempt, shownText, upstreamQuestion } = require('./task-dispatch');
+const { REPLAN, TaskDispatch, lastAttempt, shownText, upstreamQuestion } = require('./task-dispatch');
 
 class DurableQATasks {
   constructor({ directory, conversations, queue, execute, accountPool = null, mode, operationsMetrics, routingOptions = () => ({}), storeOptions = {}, heartbeatMs = 15000, rotationMs = 240000 }) {
@@ -103,7 +103,7 @@ class DurableQATasks {
       (!TERMINAL.has(task.status) || task.completion || task.bindingPending));
   }
 
-  submit({ ownerKey, scope, applicationKey = scope, key, input, requestInput = input, validateInput = () => {}, validateNew = () => {} }) {
+  submit({ ownerKey, scope, applicationKey = scope, key, input, requestInput = input, dispatchScopeRef, validateInput = () => {}, validateNew = () => {} }) {
     this.ensure();
     const existing = this.store.find(ownerKey, scope, key, requestInput, applicationKey);
     if (existing) return { task: this.store.publicTask(existing), isNew: false };
@@ -115,12 +115,12 @@ class DurableQATasks {
         (conversation.activeRequest && (activeTask?.ownerKey !== ownerKey || activeTask?.scope !== scope))) {
       throw fault('conversation_busy', 409);
     }
-    const candidate = { scope, applicationKey, ownerKey, input, ...(requestInput !== input ? { defaultModel: true } : {}) };
+    const candidate = { scope, applicationKey, ownerKey, input, dispatchScopeRef, ...(requestInput !== input ? { defaultModel: true } : {}) };
     const { queuedRequests, queueLimit } = this.queue.stats();
     if (this.pending.size || (this.dispatch.waiting.size && queuedRequests + this.dispatch.waiting.size >= queueLimit) ||
         !this.canSchedule(candidate)) throw fault('queue_full', 429);
     validateNew();
-    const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput, dispatch: eligible({ scope, input }) });
+    const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput, dispatchScopeRef });
     this.startTrace(claim.task);
     this.schedule(claim.task);
     return { task: this.store.publicTask(claim.task), isNew: true };
@@ -186,6 +186,7 @@ class DurableQATasks {
   }
 
   kernelScopeRef(task) {
+    if (task.dispatchScopeRef) return task.dispatchScopeRef;
     if (task.defaultModel || isImplicitModelTask(task)) return task.input.knowledge_scope_ref;
     return undefined;
   }
@@ -213,6 +214,7 @@ class DurableQATasks {
   remaining() {
     let active = 0, queued = 0;
     for (const task of this.store.tasks.values()) {
+      if (task.held?.active) continue;
       if (this.direct.has(task.id)) continue; // Its open connection is already counted.
       if (this.executing.has(task.id) || task.completion || task.bindingPending || task.status === 'running') active += 1;
       else if (task.status === 'queued') queued += 1;
@@ -253,6 +255,7 @@ class DurableQATasks {
     void this.queue.run(async accountLease => {
       this.ensure();
       if (controller.signal.aborted || this.holding) return;
+      if (plan && this.draining && this.store.tasks.get(task.id).held?.active) throw REPLAN;
       const accountId = this.accountPool?.accountIdForLease?.(accountLease);
       this.store.update(task.id, current => {
         const now = this.store.now();
@@ -303,7 +306,7 @@ class DurableQATasks {
       };
       const response = this.response(task, () => turn);
       const streamBuffer = this.streamBuffers.get(task.id);
-      await taskContext.run({ taskId: task.id, accountId }, () => this.execute({ task, askTrace, kernelScopeRef: this.kernelScopeRef(task), signal: controller.signal, res: response, conversationStore,
+      await taskContext.run({ taskId: task.id, accountId }, () => this.execute({ task: this.store.tasks.get(task.id), askTrace, kernelScopeRef: this.kernelScopeRef(task), signal: controller.signal, res: response, conversationStore,
         accountLease,
         ...(plan ? {
           wireClientId: lastAttempt(this.store.tasks.get(task.id)).n === 1 ? task.id : task.id + '-' + lastAttempt(this.store.tasks.get(task.id)).n,
@@ -368,7 +371,7 @@ class DurableQATasks {
   }
 
   queueOptions(task, signal, plan) {
-    const options = { signal, enqueuedAt: task.createdAt, applicationKey: task.applicationKey || task.scope,
+    const options = { signal, enqueuedAt: task.held?.wokeAt ?? task.createdAt, applicationKey: task.applicationKey || task.scope,
       visitorKey: task.ownerKey, laneKey: task.input.conversationId };
     if (this.accountPool?.tryAcquireSlot) {
       const accountOptions = () => ({ ...this.routingOptions(task), ...this.conversations.getUpstream(task.input.conversationId, task.ownerKey),
@@ -376,6 +379,11 @@ class DurableQATasks {
         mode: task.input.botContract ? this.conversations.require(task.input.conversationId, task.ownerKey).mode :
           task.input.retrieval_policy || this.conversations.require(task.input.conversationId, task.ownerKey).mode || this.mode, signal });
       if (plan) return { ...options, ...this.dispatch.queueOptions(task, plan, accountOptions) };
+      if (task.dispatchScopeRef && !task.id) {
+        options.isRunnable = () => !this.dispatch.earlierTask({ ...task, attempts: [] }) &&
+          this.dispatch.situation({ ...task, attempts: [] }).routes.some(route => route.state === 'ready');
+        return options;
+      }
       options.isRunnable = () => !this.dispatch.earlierTask(task) && this.accountPool.canAcquireSlot(accountOptions());
       options.tryAcquire = () => this.accountPool.tryAcquireSlot(accountOptions());
     }

@@ -383,14 +383,14 @@ class IMAWebAgentPool {
           await this._recordQuestionAuthFailure(account, kernelAuthError(error)).catch(() => {});
         } else {
           const rateLimited = error.httpStatus === 429 || error.completionCode === 429;
-          const refused = route?.covered && sent && !hasAnswer && !rateLimited &&
+          const refused = (route?.covered || (options.dispatchedTask && !route?.backup)) && sent && !hasAnswer && !rateLimited &&
             ['upstream_quota', 'ima_web_model_unavailable'].includes(error.code);
           if (refused) this.imapyKernel.noteOfficial(route, account, true);
           const protectBackup = refused && account.id === this.imapyKernel.policy.backup?.accountId;
           const reason = rateLimited ? 'rate_limited' : kernelCongestionReason(error);
           if (!protectBackup && reason && (rateLimited || !route?.backup)) {
             if (this.elastic) this.elastic.congestion(account, reason);
-            else if (rateLimited && (route?.covered || route?.backup)) account.cooldownUntil = this.now() + this.cooldownMs;
+            else if (rateLimited && (options.dispatchedTask || route?.covered || route?.backup)) account.cooldownUntil = this.now() + this.cooldownMs;
           }
         }
       }
@@ -434,14 +434,19 @@ class IMAWebAgentPool {
   }
 
   dispatchRoutes(options) {
-    const routes = this._modelRoutes({ ...options, accountId: undefined });
-    return routes.sort((left, right) => this._compareAccounts(left.account, right.account, this.imapyKernel.policy.backup?.accountId)).map(route => {
-      const account = route.account;
+    const kernel = this.imapyKernel;
+    const backupId = kernel.policy.backup?.accountId;
+    const routes = this._modelRoutes({ ...options, accountId: undefined, dispatchCatalog: true });
+    const byAccount = new Map(routes.map(route => [JSON.stringify([route.account.id, route.backup]), route]));
+    return this.accounts.slice().sort((left, right) => this._compareAccounts(left, right, backupId)).flatMap(account => {
       const same = account.id === options.accountId;
       const sessionBusy = this.elastic && same && options.sessionId && this.activeSessions.has(this._sessionKey(account, options));
-      return { accountId: account.id, kind: route.backup ? 'backup' : 'official', modelRef: route.modelRef,
-        state: this._outOfService(account) || account.cooldownUntil > this.now()
-          ? 'down' : account.maintenanceOperation || sessionBusy || !this._slotAvailable(account, false, { ...options, modelRoute: route }) ? 'busy' : 'ready' };
+      return (account.id === backupId ? ['official', 'backup'] : ['official']).map(kind => {
+        const route = byAccount.get(JSON.stringify([account.id, kind === 'backup']));
+        const down = !route || this._outOfService(account) || kernel.resting(account) || account.cooldownUntil > this.now();
+        const busy = !down && (account.maintenanceOperation || sessionBusy || !this._slotAvailable(account, false, { ...options, modelRoute: route }));
+        return { accountId: account.id, kind, state: down ? 'down' : busy ? 'busy' : 'ready' };
+      });
     });
   }
 
@@ -451,7 +456,8 @@ class IMAWebAgentPool {
       (!preferred || [account.id, account.name].includes(preferred)) &&
       this._requestEligible(account, { ...options, modelSelection: undefined }, undefined, true) &&
       this._pairEligible(account, pair, options));
-    const routes = this.imapyKernel?.routes?.(accounts, options.modelSelection, options.sourceIntent === 'web_requested', true, Boolean(this.elastic)) || [];
+    const routes = this.imapyKernel?.routes?.(accounts, options.modelSelection, options.sourceIntent === 'web_requested', true, Boolean(this.elastic || options.dispatchKind || options.dispatchCatalog),
+      Boolean(options.dispatchKind || options.dispatchCatalog)) || [];
     return options.dispatchKind ? routes.filter(route => route.backup === (options.dispatchKind === 'backup')) : routes;
   }
 

@@ -813,8 +813,8 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "71e5341756f7e1c509dee1d93052489d10a26df605ff929cb995595496415709",
-   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案"
+   "sha256": "a5c1bcb37d9910a6581efc429afac5bc64652f8c208645a32512931812dda330",
+   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态"
   },
   {
    "path": "src/application-identity.js",
@@ -888,15 +888,15 @@
    "path": "src/durable-qa-routes.js",
    "sourceSha256": "0ac6ac69079c7ea423ee7d8896936e69ebd86fb7be35c615ed8b2388d974eb5c",
    "changed": true,
-   "sha256": "5d2b3485e7f8aa6d2ca450efb5aba3c1a7252b02fd26c29d67d57588d5dea6a5",
-   "reason": "补运维命令；任务列表不列正在进行的直接提问；在准备目录后再解析默认模型，保留会话检查点选择；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；保存客户端重答能力并按最终尝试投影任务快照"
+   "sha256": "590057741601926506b3a48fe9a651ec136384a4800fe01fc4ce09c43636e3b8",
+   "reason": "补运维命令；任务列表不列正在进行的直接提问；在准备目录后再解析默认模型，保留会话检查点选择；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；保存客户端重答能力并按最终尝试投影任务快照；接收默认模型普通任务与暂时无可用路线的任务"
   },
   {
    "path": "src/durable-qa-store.js",
    "sourceSha256": "c36a052df0edc6bd8319ee75aa0b1378316f66be02d5f6cd41a2d2f4b675f123",
    "changed": true,
-   "sha256": "12965d3f8da84f1537b4ec4b644dde7e5b0bce3433b5e04d2cf5ffb75c0ae889",
-   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者；可一次写成已发出的记录，做完即删；持锁时记下持有者；结束任务的写法供恢复共用；增加持久提交后的只读看板通知；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；发送前记录调度尝试并保留任务事件编号"
+   "sha256": "f84a8f8277216c64639f97bcef29837cc50ebbe7b4e954cd33200d1521341512",
+   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者；可一次写成已发出的记录，做完即删；持锁时记下持有者；结束任务的写法供恢复共用；增加持久提交后的只读看板通知；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；发送前记录调度尝试并保留任务事件编号；保存任务保留期限和对外保留时间"
   },
   {
    "path": "src/durable-qa-stream-buffer.js",
@@ -906,8 +906,8 @@
    "path": "src/durable-qa-tasks.js",
    "sourceSha256": "d4d781e7c40d210504c4b0f6558cfc06c7b25cf132f1767109113f1c131d5f9b",
    "changed": true,
-   "sha256": "3e18fe67d21155295771832e490eea0dbb60ad9ce9bca6bb53dcb259123b188d",
-   "reason": "改用 packages/ima-core；补运维命令；直接提问也能作为任务记录：发出前落盘，答案先存再写历史；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；接入普通持久任务的排队、查答和重启恢复"
+   "sha256": "b435a190f209aa3f757d872970dccf6d09967e3b7e8f7c2b2d94e6e58c070600",
+   "reason": "改用 packages/ima-core；补运维命令；直接提问也能作为任务记录：发出前落盘，答案先存再写历史；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；接入普通持久任务的排队、查答和重启恢复；保留题计入队列容量但不阻塞停机"
   },
   {
    "path": "src/elastic-account-scheduler.js",
@@ -968,15 +968,15 @@
    "path": "src/ima-web-agent-pool.js",
    "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703",
    "changed": true,
-   "sha256": "d043aac03eac92086c45fb340b162f8576814c50bf05a8199041fdb49d1b876a",
-   "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；提供按现有优先顺序排列的调度路线及指定路线名额"
+   "sha256": "74350cf7e6d204c7979b5d707f508ad8fb43d85ad61644515ebd44d419127a5a",
+   "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；提供按现有优先顺序排列的调度路线及指定路线名额；普通任务切换账号、明确区分休息和忙碌"
   },
   {
    "path": "src/imapy-kernel.js",
    "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
    "changed": true,
-   "sha256": "433e77e7006829c06eac489e880589046525cb15d278c08fa0f9fd3f4256d49c",
-   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识"
+   "sha256": "bb49ce0f79d68ab0b0669eaefeb8ee92063042fcb4c7ae0cb53adf9e56f33394",
+   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识；普通任务按官方默认模型选择及查询全部候选路线"
   },
   {
    "path": "src/internal-ask-idempotency.js",
@@ -1707,11 +1707,11 @@
  "added": [
   {
    "path": "src/task-dispatch.js",
-   "reason": "执行普通持久任务的调度决定"
+   "reason": "执行普通持久任务的换 Session、换账号及保留决定"
   },
   {
    "path": "test/task-dispatch.test.mjs",
-   "reason": "离线 HTTP 验证断线查答、续问、取消及重启"
+   "reason": "离线 HTTP 验证断线查答、换账号、保留、取消及重启"
   },
   {
    "path": "test-support/fake-ima.mjs",
@@ -1827,7 +1827,7 @@
   },
   {
    "path": "test/service-disk-full.test.mjs",
-   "reason": "磁盘写满测试"
+   "reason": "磁盘写满及重启查答测试"
   },
   {
    "path": "test/service-readiness.test.mjs",
@@ -2055,7 +2055,7 @@
   },
   {
    "path": "test/trail.test.js",
-   "reason": "账号和任务双向查询及收据清理"
+   "reason": "账号和任务双向查询、收据清理及保留时的登录拒绝归因"
   },
   {
    "path": "docs/TRAIL.md",

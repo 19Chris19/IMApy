@@ -57,6 +57,7 @@ function endTask(task, status, data, now, capacityKind) {
   task.trace.terminalReason = status === 'succeeded' ? 'completed' : data.failureReason || status;
   if (capacityKind) task.trace.capacityKind = capacityKind;
   delete task.completion;
+  if (task.held) { delete task.held.nextAt; delete task.held.active; }
   for (const attempt of task.attempts ?? []) {
     if (attempt.endedAt === null) attempt.endedAt = now;
     delete attempt.binding;
@@ -165,6 +166,7 @@ class DurableQATaskStore {
     maxFileBytes: this.maxTaskBytes + 65536, maxReplayBytes: this.maxTaskReplayBytes + 16384 }); }
   publicTask(task) {
     return { id: task.id, conversationId: task.input.conversationId, status: task.status,
+      ...(task.held?.active ? { heldAt: task.held.since } : {}),
       lastEventId: task.lastEventId ?? task.events.length, requestKey: task.requestKey,
       ...(typeof task.input.question === 'string' ? { question: task.input.question,
         sourceIntent: task.input.source_intent === 'web_requested' ? 'web' : 'knowledge',
@@ -201,7 +203,7 @@ class DurableQATaskStore {
   }
 
   // `sent` records a question that is about to leave: its first bytes on disk already say "running".
-  create({ ownerKey, scope, key, input, requestInput = input, applicationKey = scope, dispatch = false, sent = false, accountId = null, accountAcquiredAt = null, backup = false }) {
+  create({ ownerKey, scope, key, input, requestInput = input, applicationKey = scope, dispatchScopeRef, sent = false, accountId = null, accountAcquiredAt = null, backup = false }) {
     if (!validApplicationKey(applicationKey)) throw fault('invalid_application_identity', 400);
     const existing = this.find(ownerKey, scope, key, requestInput, applicationKey);
     if (existing) return { task: existing, isNew: false };
@@ -212,7 +214,7 @@ class DurableQATaskStore {
       trace: { receivedAt: this.now(), dispatchedAt: null, firstUpstreamEventAt: null, lastUpstreamActivityAt: null,
         lastUpstreamEventAt: null, rawUpstreamBytes: 0, rawUpstreamChunks: 0,
         terminalAt: null, terminalReason: null, subscriptions: 0, disconnects: 0, rotations: 0 }, events: [] };
-    if (dispatch) task.attempts = [];
+    if (dispatchScopeRef) { task.attempts = []; task.dispatchScopeRef = dispatchScopeRef; }
     this.addEvent(task, 'task.status', { status: 'queued' });
     if (sent) {
       if (accountId) Object.assign(task, { accountId, accountAcquiredAt });

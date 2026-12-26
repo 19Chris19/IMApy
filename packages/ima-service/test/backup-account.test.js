@@ -203,7 +203,7 @@ function privateFieldsAbsent(value, customRef) {
   for (const secret of [customRef, CUSTOM_NAME, CUSTOM.model_id, '"backup":']) assert.ok(!json.includes(secret), secret);
 }
 
-test('local HTTP answers officially, marks the proved quota, uses backup next and returns to official at ten minutes', async t => {
+test('local HTTP retries proved official quota on backup, then returns new conversations to official after ten minutes', async t => {
   const f = await sandbox(t);
   assert.equal((await f.api('/api/admin/board')).value.models.backup.state, 'found');
   assert.equal(f.kernel.policy.backup, undefined);
@@ -216,14 +216,25 @@ test('local HTTP answers officially, marks the proved quota, uses backup next an
   f.official.disabled = true;
   f.controls.quota = true;
   const second = await f.observe(await f.submit());
-  assert.equal(second.task.status, 'failed');
-  assert.equal(f.dispatches.length, 2);
-  assert.equal(f.dispatches.at(-1).account, f.backup.id);
+  assert.equal(second.task.status, 'succeeded');
+  assert.deepEqual(f.dispatches.slice(1).map(row => row.account), [f.backup.id, f.backup.id]);
+  assert.notEqual(f.dispatches[1].sessionId, f.dispatches[2].sessionId);
+  assert.equal(f.dispatches[2].type, 1000000);
+  assert.equal(second.snapshot.events.filter(row => row.event === 'done').length, 1);
+  const attempts = f.app.locals.durableQATasks.store.tasks.get(second.task.id).attempts;
+  assert.deepEqual(attempts.map(row => [row.step, row.trouble]), [['first_ask', 'model_gone'], ['backup', null]]);
   f.controls.quota = false;
   const waiting = await f.api('/api/chat-capabilities');
   assert.deepEqual(waiting.value.models.find(m => m.modelRef === f.ref).modes, { quick: { webSearch: false } });
-  assert.equal((await f.submit({ webSearch: true })).status, 409);
-  assert.equal((await f.submit({ mode: 'deep' })).status, 409);
+  for (const choice of [{ webSearch: true }, { mode: 'deep' }]) {
+    const retained = await f.submit(choice);
+    assert.equal(retained.status, 202);
+    const id = retained.value.task.id;
+    const store = f.app.locals.durableQATasks.store;
+    for (let i = 0; i < 200 && !store.tasks.get(id).held?.active; i++) await wait();
+    assert.ok(store.tasks.get(id).held?.active);
+    assert.equal((await f.api('/api/tasks/' + id, { method: 'DELETE' })).value.task.status, 'cancelled');
+  }
   const board = (await f.api('/api/admin/board')).value;
   assert.equal(board.models.backup.state, 'active');
   assert.equal(board.models.items.find(m => m.modelRef === f.ref).route, 'backup');
@@ -235,7 +246,7 @@ test('local HTTP answers officially, marks the proved quota, uses backup next an
   const third = await f.observe(thirdSubmission);
   assert.equal(third.task.status, 'succeeded');
   assert.equal(f.dispatches.at(-1).type, 1000000);
-  assert.deepEqual((await f.api('/api/admin/board')).value.models.backup.today, { succeeded: 1, failed: 0 });
+  assert.deepEqual((await f.api('/api/admin/board')).value.models.backup.today, { succeeded: 2, failed: 0 });
   const oldTrail = (await f.api('/api/admin/trail?q=' + first.task.id.slice(0, 8))).value;
   assert.equal(oldTrail.tasks[0].backup, false);
   const trail = (await f.api('/api/admin/trail?q=' + third.task.id.slice(0, 8))).value;
@@ -308,7 +319,11 @@ test('missing saved model starts a new Session and keeps the same published ref'
   assert.equal((await f.observe(await f.submit())).task.status, 'succeeded');
   assert.equal(f.dispatches.at(-1).type, 1000000);
   assert.equal((await f.api(f.backupPath, { method: 'DELETE' })).value.state, 'found');
-  assert.equal((await f.submit()).status, 409);
+  const retained = await f.submit();
+  assert.equal(retained.status, 202);
+  const id = retained.value.task.id, store = f.app.locals.durableQATasks.store;
+  for (let i = 0; i < 200 && !store.tasks.get(id)?.held?.active; i++) await wait();
+  assert.ok(store.tasks.get(id).held.active);
 });
 
 test('queue waits for busy or checking official, and decides again only at lease acquisition', async t => {
@@ -345,7 +360,7 @@ test('queue waits for busy or checking official, and decides again only at lease
   f.backup.activeRequests = 0;
 });
 
-test('unavailable accounts and explicit knowledge loss stop admission without conflating temporary failures', async t => {
+test('unavailable accounts and explicit knowledge loss retain the task without conflating temporary failures', async t => {
   const f = await sandbox(t);
   await f.enable();
   const selection = { modelRef: f.ref, mode: 'quick' };
@@ -366,8 +381,11 @@ test('unavailable accounts and explicit knowledge loss stop admission without co
   await f.refresh();
   expectBackup();
   f.controls.noLibrary = true;
-  const absent = await f.observe(await f.submit());
-  assert.equal(absent.task.status, 'failed');
+  const absent = await f.submit();
+  assert.equal(absent.status, 202);
+  const id = absent.value.task.id, store = f.app.locals.durableQATasks.store;
+  for (let i = 0; i < 200 && !store.tasks.get(id)?.held?.active; i++) await wait();
+  assert.ok(store.tasks.get(id).held.active);
   assert.equal(f.backup.knowledgeReady, false);
   assert.equal(f.directory.getAccount(f.backup.id).runtime.knowledgeReady, false);
   assert.deepEqual(f.kernel.routes(f.pool.accounts, selection, false), []);
@@ -477,9 +495,34 @@ test('elastic congestion uses backup, ordinary start spacing waits and 429 cools
   scheduler.state(f.backup).nextStartAt = 0;
   f.controls.httpStatus = 429;
   const started = await f.submit();
-  assert.equal((await f.observe(started)).task.status, 'failed');
+  assert.equal(started.status, 202);
+  const id = started.value.task.id;
+  for (let i = 0; i < 200 && !manager.store.tasks.get(id)?.held?.active; i++) await wait();
+  assert.equal(manager.store.tasks.get(id).status, 'queued');
+  assert.ok(manager.store.tasks.get(id).held.active);
   assert.equal(scheduler.state(f.backup).reason, 'rate_limited');
   assert.equal(f.kernel.routes(f.pool.accounts, options.modelSelection, false).length, 0);
+});
+
+test('an ordinary task waits for busy official accounts without using backup', async t => {
+  const f = await sandbox(t);
+  await f.enable();
+  f.controls.noCatalogFor = f.backup.id;
+  await f.refresh();
+  f.official.activeRequests = f.official.maxConcurrent;
+  const pending = await f.submit();
+  assert.equal(pending.status, 202);
+  const queue = f.app.locals.imaQaAskQueue;
+  for (let i = 0; i < 200 && !queue.stats().queuedRequests; i++) await wait();
+  assert.equal(queue.stats().queuedRequests, 1);
+  assert.equal(f.dispatches.length, 0);
+  const id = pending.value.task.id;
+  assert.equal((await f.api('/api/tasks/' + id)).value.task.heldAt, undefined);
+  f.official.activeRequests = 0;
+  queue.wake();
+  const result = await f.observe(pending);
+  assert.equal(result.task.status, 'succeeded');
+  assert.deepEqual(f.dispatches.map(row => row.account), [f.official.id]);
 });
 
 test('a rest is waited out when the backup cannot help, and an unread list is not reported as an outage', async t => {

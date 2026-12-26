@@ -312,7 +312,7 @@ for (const [version, root] of [['0.8.2', process.env.IMA_FORMER_SERVICE_ROOT], [
 }
 
 test('provider wiring attributes an upstream login refusal to its durable task', async t => {
-  const { createState, startService, TOKENS } = await import('../test-support/service-process.mjs');
+  const { createState, startService, TOKENS, until } = await import('../test-support/service-process.mjs');
   const { wire } = await import('../test-support/imapy-upstream.mjs');
   const { parseModelCatalog } = require('../../ima-core/src/ima-web-protocol-client');
   const fixture = await createState(t);
@@ -334,9 +334,12 @@ test('provider wiring attributes an upstream login refusal to its durable task',
   const accepted = await service.submit(conversationId, 'PRIVATE_QUESTION', { modelSelection: { modelRef, mode: 'quick' } });
   assert.equal(accepted.status, 202, JSON.stringify(accepted.value));
   const taskId = accepted.value.task.id;
-  const finished = await service.finished(taskId);
-  assert.equal(finished.task.status, 'failed');
-  assert.doesNotMatch(JSON.stringify(finished), /synthetic-account/u);
+  const held = await until(async () => {
+    const { value } = await service.task(taskId);
+    return value.task.heldAt != null && value;
+  }, 'task held after login refusal');
+  assert.equal(held.task.status, 'queued');
+  assert.doesNotMatch(JSON.stringify(held), /synthetic-account|account_unfit|no_route/u);
   const admin = { token: TOKENS.admin };
   const byTask = (await service.api('/api/admin/trail?q=' + taskId, admin)).value;
   const byAccount = (await service.api('/api/admin/trail?account=synthetic-account', admin)).value;

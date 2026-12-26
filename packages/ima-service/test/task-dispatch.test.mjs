@@ -3,6 +3,7 @@ import { readdirSync } from 'node:fs';
 import test from 'node:test';
 import { startFakeIMA } from '../test-support/fake-ima.mjs';
 import { pairedSandbox } from '../test-support/paired-sandbox.mjs';
+import { wire } from '../test-support/imapy-upstream.mjs';
 
 const account = 'synthetic-account';
 const other = 'synthetic-no-device';
@@ -100,7 +101,7 @@ async function scenario(t, faults, intercept = (_url, _options, forward) => forw
   const create = () => service.store.create(owner, { mode: 'knowledge_agent' }).conversationId;
   const cid = create();
   const submit = async ({ conversationId = cid, key, text = question, restart = false, modelRef = service.models[0].modelRef } = {}) => {
-    const body = { conversationId, question: text, modelSelection: { modelRef, mode: 'quick' },
+    const body = { conversationId, question: text, ...(modelRef ? { modelSelection: { modelRef, mode: 'quick' } } : {}),
       ...(restart ? { answerRestart: true } : {}) };
     const response = await request('/api/tasks', { body, key });
     assert.equal(response.status, 202, JSON.stringify(response.data));
@@ -115,14 +116,14 @@ async function scenario(t, faults, intercept = (_url, _options, forward) => forw
     await service.close({ preserve: true });
     service = await pairedSandbox({ monitoring: false, mockUpstream, directoryPath });
   };
-  const assertAnswer = async (id, sends, { text = question, conversationId = cid, turns = 1, answer = 'Synthetic answer: ' + text } = {}) => {
+  const assertAnswer = async (id, sends, { text = question, conversationId = cid, turns = 1, answer = 'Synthetic answer: ' + text, otherSends = 0 } = {}) => {
     await settled(id);
     const value = (await request('/api/tasks/' + id)).data;
     assert.equal(value.task.status, 'succeeded', JSON.stringify(value));
     assert.equal(value.snapshot.events.filter(x => x.event === 'delta').map(x => x.data.text).join(''), answer);
     assert.equal(value.snapshot.events.filter(x => x.event === 'done').length, 1);
     assert.equal(first.questions.length, sends);
-    assert.equal(second.questions.length, 0);
+    assert.equal(second.questions.length, otherSends);
     const history = service.store.require(conversationId, owner).turns;
     assert.equal(history.length, turns);
     assert.deepEqual([history.at(-1).question, history.at(-1).answer], [text, answer]);
@@ -236,9 +237,8 @@ test('queued busy route returns to dispatch if it goes down before acquisition',
   accountRow.maintenanceOperation = '';
   accountRow.disabled = true;
   f.manager().pump();
-  await f.settled(id);
-  assert.equal(f.row(id).status, 'failed');
-  assert.equal(f.row(id).trace.terminalReason, 'execution_failed');
+  await until(() => f.row(id)?.held?.active);
+  assert.equal(f.row(id).status, 'queued');
   assert.equal(f.first.questions.length, 0);
   assert.equal(f.service.app.locals.imaQaAskQueue.stats().queuedRequests, 0);
 });
@@ -453,4 +453,196 @@ test('queued questions in one conversation run by receive time after restart', a
   assert.deepEqual(f.first.questions.map(row => row.question), expected);
   await f.assertAnswer(ids[0], 2, { text: expected[1], turns: 2 });
   assert.equal(f.first.sessionCreations, 1);
+});
+
+test('ordinary rate limit switches accounts once and keeps the new conversation binding', async t => {
+  const f = await scenario(t, ['rate_limited_429']);
+  const primary = f.service.pool.accounts.find(row => row.id === account);
+  f.service.pool.accounts.find(row => row.id === other).client.deviceInfo = wire.qa.quick.request.device_info;
+  assert.equal(Boolean(f.service.pool.elastic), false);
+  const id = await f.submit({ restart: true });
+  await f.assertAnswer(id, 1, { otherSends: 1 });
+  assert.ok(primary.cooldownUntil > Date.now());
+  assert.deepEqual(f.row(id).attempts.map(row => [row.step, row.accountId, row.trouble]),
+    [['first_ask', account, 'limited'], ['other_account', other, null]]);
+  assert.equal(f.row(id).events.filter(event => event.event === 'done').length, 1);
+  assert.equal(f.row(id).events.filter(event => event.event === 'restart').length, 1);
+  t.diagnostic(JSON.stringify({ attempts: f.row(id).attempts, asks: [f.first.questions.length, f.second.questions.length],
+    events: f.row(id).events.map(x => x.event) }));
+  primary.cooldownUntil = 0;
+  const follow = await f.submit({ key: 'after-switch', text: 'Followup' });
+  await f.assertAnswer(follow, 1, { text: 'Followup', turns: 2, otherSends: 2 });
+  assert.equal(f.second.sessionCreations, 1);
+});
+
+test('ordinary task without accounts holds and automatically answers with the official default', async t => {
+  const f = await scenario(t, []);
+  const pool = f.service.pool;
+  const accounts = pool.accounts;
+  pool.accounts = [];
+  const id = await f.submit({ modelRef: null });
+  await until(() => f.row(id)?.held?.nextAt);
+  const receipt = await f.request('/api/tasks/' + id);
+  assert.equal(receipt.data.task.status, 'queued');
+  assert.equal(receipt.data.task.heldAt, f.row(id).held.since);
+  assert.equal(receipt.data.task.modelSelection, undefined);
+  assert.doesNotMatch(JSON.stringify(receipt.data), /no_route|accountId|attempts|backup/u);
+  assert.deepEqual(f.manager().remaining(), { active: 0, queued: 0 });
+  assert.equal(f.first.questions.length, 0);
+  assert.equal(f.second.questions.length, 0);
+
+  pool.accounts = accounts;
+  f.advance(30000);
+  await f.assertAnswer(id, 1);
+  assert.equal(f.row(id).attempts[0].round, 1);
+  assert.equal(f.row(id).input.modelSelection.modelRef, f.service.models[0].modelRef);
+  assert.equal(f.row(id).events.filter(event => event.event === 'done').length, 1);
+  t.diagnostic(JSON.stringify({ attempts: f.row(id).attempts, asks: [f.first.questions.length, f.second.questions.length],
+    events: f.row(id).events.map(x => x.event === 'task.status' ? x.event + ':' + x.data.status : x.event) }));
+  const follow = await f.submit({ modelRef: null, key: 'after-hold', text: 'Followup' });
+  await f.assertAnswer(follow, 2, { text: 'Followup', turns: 2 });
+  assert.equal(f.first.sessionCreations, 1);
+});
+
+test('expired login switches ordinary tasks and leaves the original account stopped', async t => {
+  const f = await scenario(t, ['login_expired']);
+  const primary = f.service.pool.accounts.find(row => row.id === account);
+  f.service.pool.accounts.find(row => row.id === other).client.deviceInfo = wire.qa.quick.request.device_info;
+  const id = await f.submit();
+  await f.assertAnswer(id, 1, { otherSends: 1 });
+  assert.equal(primary.loginFailed, true);
+  assert.equal(f.row(id).attempts[0].trouble, 'account_unfit');
+  assert.equal(f.row(id).attempts[1].step, 'other_account');
+  const publicResult = await f.request('/api/tasks/' + id);
+  const sse = await fetch(f.service.url + '/api/tasks/' + id + '/events', {
+    headers: { authorization: 'Bearer synthetic-api', 'x-ima-client-id': f.owner },
+  });
+  assert.equal(sse.status, 200);
+  for (const content of [JSON.stringify(publicResult.data), await sse.text()]) {
+    assert.doesNotMatch(content, /synthetic-account|synthetic-no-device|accountId|attempts|account_unfit|other_account/u);
+  }
+});
+
+test('an ordinary held task is cancellable and consumes queue capacity until then', async t => {
+  const f = await scenario(t, []);
+  const pool = f.service.pool, accounts = pool.accounts;
+  pool.accounts = [];
+  f.service.app.locals.imaQaAskQueue.updateLimits({ queueLimit: 1 });
+  const id = await f.submit({ modelRef: null });
+  await until(() => f.row(id)?.held?.active);
+  const full = await f.request('/api/tasks', { key: 'queued-too-many', body: { conversationId: f.create(), question } });
+  assert.equal(full.status, 429);
+  const cancelled = await f.request('/api/tasks/' + id, { method: 'DELETE' });
+  assert.equal(cancelled.data.task.status, 'cancelled');
+  assert.equal(cancelled.data.task.heldAt, undefined);
+  pool.accounts = accounts;
+  f.advance(30000);
+  const next = await f.submit({ modelRef: null, key: 'after-cancel' });
+  await f.assertAnswer(next, 1);
+  assert.equal(f.row(id).attempts.length, 0);
+  assert.equal(f.first.historyReads, 0);
+});
+
+test('heldAt survives restart and preparation, and held tasks do not block maintenance or shutdown', async t => {
+  const f = await scenario(t, []);
+  f.service.pool.accounts = [];
+  const id = await f.submit({ modelRef: null });
+  await until(() => f.row(id)?.held?.active);
+  const { since, nextAt } = f.row(id).held;
+  const lifecycle = f.service.app.locals.lifecycle;
+  lifecycle.begin();
+  assert.equal((await lifecycle.settle({ timeoutMs: 100 })).done, true);
+  await f.reboot();
+  assert.deepEqual(f.row(id).held, { since, count: 0, active: true, nextAt });
+  assert.equal(f.first.questions.length, 0);
+  const kernel = f.service.app.locals.imapyKernel, prepare = kernel.prepare.bind(kernel);
+  let resume, started = false;
+  const blocked = new Promise(resolve => { resume = resolve; });
+  kernel.prepare = async (...args) => { started = true; await blocked; return prepare(...args); };
+  try {
+    f.advance(30000);
+    await until(() => started);
+    const value = (await f.request('/api/tasks/' + id)).data.task;
+    assert.equal(value.heldAt, since);
+    assert.equal(value.status, 'queued');
+    assert.deepEqual(f.manager().remaining(), { active: 0, queued: 0 });
+    assert.equal(f.row(id).round, 1);
+    f.manager().pump();
+    assert.equal(f.row(id).round, 1);
+  } finally { resume(); }
+  await f.assertAnswer(id, 1);
+  assert.equal((await f.request('/api/tasks/' + id)).data.task.heldAt, undefined);
+});
+
+test('a held task expires after two hours without another route', async t => {
+  const f = await scenario(t, []);
+  f.service.pool.accounts = [];
+  const id = await f.submit({ modelRef: null });
+  await until(() => f.row(id)?.held?.active);
+  f.advance(2 * 60 * 60 * 1000);
+  await f.settled(id);
+  const value = (await f.request('/api/tasks/' + id)).data.task;
+  assert.equal(value.status, 'failed');
+  assert.equal(value.heldAt, undefined);
+  assert.equal(value.trace.terminalReason, 'execution_failed');
+  assert.equal(f.first.questions.length + f.second.questions.length, 0);
+});
+
+test('clear failures stay out of old recovery and two rounds share the two-send limit', async t => {
+  const f = await scenario(t, ['rate_limited_429', 'rate_limited_429']);
+  const id = await f.submit();
+  await until(() => f.row(id)?.held?.active);
+  assert.equal(f.first.questions.length, 1);
+  const heldAt = f.row(id).held.since;
+  f.manager().store.update(id, row => { row.createdAt -= 2 * 60 * 60 * 1000 + 1000; });
+  await f.reboot();
+  assert.equal(f.row(id).held.since, heldAt);
+  assert.equal(f.first.historyReads, 0);
+  f.service.pool.accounts.find(row => row.id === account).cooldownUntil = 0;
+  f.advance(30000);
+  await f.settled(id);
+  assert.equal(f.row(id).status, 'failed');
+  assert.deepEqual(f.row(id).attempts.map(attempt => [attempt.round, attempt.trouble]), [[0, 'limited'], [1, 'limited']]);
+  assert.equal(f.first.questions.length, 2);
+  assert.equal(f.second.questions.length, 0);
+  assert.equal(f.first.historyReads, 0);
+  f.manager().pump();
+  assert.equal(f.first.questions.length, 2);
+});
+
+test('ordinary implicit dispatch migrates a classic conversation and keeps context on the wire', async t => {
+  const f = await scenario(t, []);
+  const conversationId = f.service.store.create(f.owner).conversationId;
+  f.service.store.setUpstream(conversationId, { accountId: account, sessionId: 'synthetic-classic-session',
+    sessionAnswerProfile: 'classic_knowledge' }, f.owner);
+  f.service.store.appendTurn(conversationId, 'Previous synthetic question', 'Previous synthetic answer', f.owner);
+  const text = 'New scoped question';
+  const id = await f.submit({ modelRef: null, conversationId, text });
+  await f.settled(id);
+  const sent = f.first.questions[0].question;
+  assert.match(sent, /问：Previous synthetic question\n答：Previous synthetic answer/u);
+  assert.match(sent, /当前提问：New scoped question$/u);
+  assert.equal(f.row(id).attempts[0].step, 'new_session');
+  await f.assertAnswer(id, 1, { text, conversationId, turns: 2, answer: 'Synthetic answer: ' + sent });
+  const follow = await f.submit({ modelRef: null, conversationId, key: 'after-classic', text: 'Followup' });
+  await f.assertAnswer(follow, 2, { text: 'Followup', conversationId, turns: 3 });
+  assert.equal(f.first.sessionCreations, 1);
+});
+
+test('prepare failure holds and the next wake prepares again before sending', async t => {
+  const f = await scenario(t, []);
+  const kernel = f.service.app.locals.imapyKernel;
+  const prepare = kernel.prepare.bind(kernel);
+  let preparations = 0;
+  kernel.prepare = (...args) => {
+    if (++preparations === 1) return Promise.reject(new Error('synthetic unavailable catalog'));
+    return prepare(...args);
+  };
+  const id = await f.submit({ modelRef: null });
+  await until(() => f.row(id)?.held?.active);
+  assert.equal(f.first.questions.length, 0);
+  f.advance(30000);
+  await f.assertAnswer(id, 1);
+  assert.equal(preparations, 2);
+  assert.equal(f.row(id).attempts[0].round, 1);
 });
