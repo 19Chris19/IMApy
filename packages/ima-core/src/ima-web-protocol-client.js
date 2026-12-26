@@ -52,20 +52,42 @@ function modelInfo(v) {
 }
 function parseModelCatalog(payload) {
   if (!object(payload) || payload.code !== 0 || !Array.isArray(payload.models) || !payload.models.length || payload.models.length > 64) fail('ima_web_models_invalid');
-  const models = payload.models.map(m => {
-    const base = modelInfo(m), modes = {};
-    if (!object(m.sub_model_infos) || !object(m.sub_model_types)) fail('ima_web_modes_missing');
-    for (const [key, mode] of [['0', 'quick'], ['1', 'deep']]) {
-      if (!Object.hasOwn(m.sub_model_infos, key)) continue;
-      const value = modelInfo(m.sub_model_infos[key]);
-      if (value.model_type !== m.sub_model_types[key]) fail('ima_web_modes_conflicted');
-      modes[mode] = value;
+  const models = [], skipped = { custom: 0, paid: 0, unavailable: 0, invalid: 0 };
+  let firstError;
+  for (const m of payload.models) {
+    if (m?.model_type === 1000000) { skipped.custom++; continue; }
+    if (m?.model_type === 110000) { skipped.paid++; continue; }
+    if (Array.isArray(m?.tags) && m.tags.some(tag =>
+      typeof tag?.copywriting === 'string' && tag.copywriting.replace(/\s/gu, '') === '暂不可用')) {
+      skipped.unavailable++;
+      continue;
     }
-    if (!Object.keys(modes).length) fail('ima_web_modes_missing');
-    return { modelRef: hash({ base, modes }), name: text(m.model_name, 256), isDefault: m.is_default === true, base, modes };
-  });
+    try {
+      const base = modelInfo(m), modes = {};
+      if (!object(m.sub_model_infos) || !object(m.sub_model_types)) fail('ima_web_modes_missing');
+      for (const [key, mode] of [['0', 'quick'], ['1', 'deep']]) {
+        if (!Object.hasOwn(m.sub_model_infos, key)) continue;
+        const value = modelInfo(m.sub_model_infos[key]);
+        if (value.model_type !== m.sub_model_types[key]) fail('ima_web_modes_conflicted');
+        modes[mode] = value;
+      }
+      if (!Object.keys(modes).length) fail('ima_web_modes_missing');
+      models.push({ modelRef: hash({ base, modes }), name: text(m.model_name, 256),
+        isDefault: m.is_default === true, base, modes, isNew: m.is_new === true });
+    } catch (error) {
+      if (!(error instanceof IMAWebContractError)) throw error;
+      firstError ??= error;
+      skipped.invalid++;
+    }
+  }
+  if (!models.length) {
+    if (firstError) throw firstError;
+    fail('ima_web_models_invalid');
+  }
   if (new Set(models.map(m => m.modelRef)).size !== models.length) fail('ima_web_models_conflicted');
-  return freeze({ version: text(payload.version || '', 256, true), models, digest: hash(models) });
+  // Preserve the digest of the selectable model metadata when display flags change.
+  const digest = hash(models.map(({ isNew, ...model }) => model));
+  return freeze({ version: text(payload.version || '', 256, true), models, digest, skipped });
 }
 function buildLibraryListRequest(groups = [1001, 1002, 1004, 1005]) {
   if (!Array.isArray(groups) || !groups.length || groups.length > 4) fail('ima_web_groups_invalid');

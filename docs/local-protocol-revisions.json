@@ -15,8 +15,8 @@
     {
       "file": "packages/ima-core/src/ima-web-protocol-client.js",
       "originalSha256": "420b09e44583ae4dd60b56eb1ec765a9baa88ec745e22361f5db25c27b1eac8a",
-      "currentSha256": "e128f28ca37abf0a50ec324ef284a22da7928312273c9df8693d94654ef93bb2",
-      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration."
+      "currentSha256": "1228a68f04e673523c6aee0e7fb21595277a5504a7b21fac499167e39755e41e",
+      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration. Filter the official built-in model catalog per row while preserving model references and the catalog digest format; synthetic only."
     },
     {
       "file": "packages/ima-core/src/scoped-agent-checkpoint.js",

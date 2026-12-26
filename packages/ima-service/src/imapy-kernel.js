@@ -86,11 +86,18 @@ class ImapyKernel {
     this.deviceContextPath = deviceContextPath; this.reloadDeviceContexts();
     this.deviceProvider = deviceProvider || (a => this.deviceContexts.get(a.principalFingerprint) || a.client.deviceInfo || null);
     this.protocolFactory = protocolFactory; this.catalogs = new Map(); this.inflight = new Map();
-    this.policy = { defaultModelRef: '', allowedModelRefs: [] }; this.policyReady = true;
-    if (policyPath && fs.existsSync(policyPath)) {
-      try { const st = fs.lstatSync(policyPath); if (!st.isFile() || st.isSymbolicLink() || st.uid !== process.getuid() || (st.mode & 0o777) !== 0o600) throw Error();
-        this.policy = this.validatePolicy(JSON.parse(fs.readFileSync(policyPath))); } catch { this.policyReady = false; }
+    this.policy = { defaultModelRef: '', allowedModelRefs: [] };
+    this.policyReady = true;
+    if (policyPath) {
+      try {
+        const st = fs.lstatSync(policyPath, { throwIfNoEntry: false });
+        if (st) {
+          if (!st.isFile() || st.uid !== process.getuid() || (st.mode & 0o777) !== 0o600) throw Error();
+          this.policy = this.validatePolicy(JSON.parse(fs.readFileSync(policyPath)));
+        }
+      } catch { this.policyReady = false; }
     }
+    if (this.policyReady && !this.policy.defaultModelRef) this.policy.followOfficial = true;
   }
   // A file that is absent or not trustworthy leaves every account without device information.
   reloadDeviceContexts() {
@@ -106,14 +113,19 @@ class ImapyKernel {
   validatePolicy(v) {
     if (!v || !/^[a-f0-9]{64}$/.test(v.defaultModelRef || '') || !Array.isArray(v.allowedModelRefs) ||
         !v.allowedModelRefs.length || v.allowedModelRefs.length > 64 || v.allowedModelRefs.some(x => !/^[a-f0-9]{64}$/.test(x)) ||
-        !v.allowedModelRefs.includes(v.defaultModelRef)) throw fault('model_policy_invalid', 400);
-    return { defaultModelRef: v.defaultModelRef, allowedModelRefs: [...new Set(v.allowedModelRefs)] };
+        !v.allowedModelRefs.includes(v.defaultModelRef) ||
+        (v.followOfficial !== undefined && typeof v.followOfficial !== 'boolean')) throw fault('model_policy_invalid', 400);
+    return { defaultModelRef: v.defaultModelRef, allowedModelRefs: [...new Set(v.allowedModelRefs)],
+      ...(v.followOfficial === true ? { followOfficial: true } : {}) };
   }
   setPolicy(value) {
-    const next = this.validatePolicy(value);
-    const models = new Set([...this.catalogs.values()].filter(x => x.expiresAt > this.now()).flatMap(x => x.catalog.models.map(m => m.modelRef)));
-    if (![...this.catalogs.values()].some(c => c.expiresAt > this.now() && c.catalog.models.some(m => m.modelRef === next.defaultModelRef && m.modes.quick))) throw fault('model_default_quick_unavailable');
-    if (next.allowedModelRefs.some(x => !models.has(x))) throw fault('model_policy_catalog_unproved');
+    let next = this.validatePolicy(value);
+    const models = next.followOfficial ? [...this.officialModels().values()] :
+      [...this.catalogs.values()].filter(c => c.expiresAt > this.now()).flatMap(c => c.catalog.models);
+    if (!models.some(m => m.modelRef === next.defaultModelRef && m.modes.quick)) throw fault('model_default_quick_unavailable');
+    const refs = new Set(models.map(m => m.modelRef));
+    if (next.followOfficial) next = this.validatePolicy({ ...next, allowedModelRefs: [...refs] });
+    else if (next.allowedModelRefs.some(x => !refs.has(x))) throw fault('model_policy_catalog_unproved');
     if (!this.policyPath) throw fault('model_policy_storage_unavailable', 503);
     fs.mkdirSync(path.dirname(this.policyPath), { recursive: true, mode: 0o700 });
     const temp = this.policyPath + '.' + randomUUID(); let fd;
@@ -152,12 +164,37 @@ class ImapyKernel {
     }
     const value = await this.inflight.get(key); signal?.throwIfAborted(); return value;
   }
+  officialModels(accounts = this.eligibleAccounts({}), allowExpired = false) {
+    const models = new Map();
+    for (const a of accounts) {
+      if (!this.baseEligible(a) || !this.device(a) || !protocolPrincipal(a.principalFingerprint)) continue;
+      const cached = this.catalogs.get(a.id);
+      if (!cached || cached.key !== this.key(a) || (!allowExpired && cached.expiresAt <= this.now())) continue;
+      for (const model of cached.catalog.models) {
+        if (!models.has(model.modelRef)) models.set(model.modelRef, model);
+      }
+    }
+    return models;
+  }
+  officialPolicy(accounts, allowExpired = false) {
+    const models = this.officialModels(accounts, allowExpired);
+    const quick = [...models.values()].filter(m => m.modes.quick);
+    const preferred = models.get(this.policy.defaultModelRef);
+    const fallback = quick.find(m => m.isDefault) || quick[0];
+    return { defaultModelRef: (preferred?.modes.quick ? preferred : fallback)?.modelRef || '',
+      allowedModelRefs: [...models.keys()] };
+  }
+  effectivePolicy(accounts, allowExpired = false) {
+    if (!this.policyReady) return { defaultModelRef: '', allowedModelRefs: [] };
+    return this.policy.followOfficial ? this.officialPolicy(accounts, allowExpired) : this.policy;
+  }
   supports(a, value, web, allowExpired = false) {
     if (!this.enabled || !this.policyReady || !this.baseEligible(a) || !this.device(a) || !protocolPrincipal(a.principalFingerprint)) return false;
     const cached = this.catalogs.get(a.id);
     if (!cached || cached.key !== this.key(a) || (!allowExpired && cached.expiresAt <= this.now())) return false;
     const m = cached.catalog.models.find(m => m.modelRef === value.modelRef), info = m?.modes[value.mode];
-    return Boolean(this.policy.allowedModelRefs.includes(value.modelRef) && info && (!web || info.enable_enhancement));
+    return Boolean(info && (!web || info.enable_enhancement) &&
+      this.effectivePolicy([a], allowExpired).allowedModelRefs.includes(value.modelRef));
   }
   async capabilities({ upstream = {}, signal } = {}) {
     if (!this.enabled) return { version: VERSION, enabled: false, models: [], reason: 'kernel_disabled' };
@@ -165,20 +202,21 @@ class ImapyKernel {
     for (const id of this.catalogs.keys()) if (!this.pool.accounts.some(a => a.id === id)) this.catalogs.delete(id);
     const accounts = this.pool.accounts.filter(a => this.baseEligible(a) && (!upstream.accountId || a.id === upstream.accountId));
     for (const a of accounts) { if (!a.activeRequests) { try { await this.catalog(a, signal); } catch {} } }
+    const { defaultModelRef, allowedModelRefs } = this.effectivePolicy(accounts);
     const found = new Map(); const reasons = new Set();
     for (const a of accounts) {
       const c = this.catalogs.get(a.id); if (!c || c.key !== this.key(a) || c.expiresAt <= this.now()) { reasons.add('catalog_unavailable'); continue; }
       if(!protocolPrincipal(a.principalFingerprint)){reasons.add('principal_unproved');continue;}
       if (!this.device(a)) { reasons.add('device_context_missing'); continue; }
       for (const m of c.catalog.models) {
-        if (!this.policyReady || !this.policy.allowedModelRefs.includes(m.modelRef)) continue;
-        const row = found.get(m.modelRef) || { modelRef: m.modelRef, name: m.name, modes: {} };
+        if (!allowedModelRefs.includes(m.modelRef)) continue;
+        const row = found.get(m.modelRef) || { modelRef: m.modelRef, name: m.name, isNew: m.isNew === true, modes: {} };
         for (const [mode, info] of Object.entries(m.modes)) row.modes[mode] = { webSearch: Boolean(row.modes[mode]?.webSearch || info.enable_enhancement) };
         found.set(m.modelRef, row);
       }
     }
-    return { version: VERSION, enabled: true, defaultSelection: upstream.kernelCheckpoint?.selection ? { modelRef: upstream.kernelCheckpoint.selection.modelRef, mode: upstream.kernelCheckpoint.selection.mode } : this.policy.defaultModelRef ? { modelRef: this.policy.defaultModelRef, mode: 'quick' } : null,
-      models: [...found.values()], reason: !this.policyReady ? 'policy_unavailable' : !this.policy.defaultModelRef ? 'default_not_configured' : !found.has(this.policy.defaultModelRef) ? 'default_unavailable' : null,
+    return { version: VERSION, enabled: true, defaultSelection: upstream.kernelCheckpoint?.selection ? { modelRef: upstream.kernelCheckpoint.selection.modelRef, mode: upstream.kernelCheckpoint.selection.mode } : defaultModelRef ? { modelRef: defaultModelRef, mode: 'quick' } : null,
+      models: [...found.values()], reason: !this.policyReady ? 'policy_unavailable' : !defaultModelRef ? 'default_not_configured' : !found.has(defaultModelRef) ? 'default_unavailable' : null,
       ...(found.size ? {} : { unavailableReasons: [...reasons] }) };
   }
   accountStatus(a) {
@@ -187,11 +225,12 @@ class ImapyKernel {
     const catalogCurrent=Boolean(catalogKnown&&c.expiresAt>this.now());
     // Cache expiry requires validation on the next dispatch. It does not undo
     // the last confirmed model support for these same account credentials.
-    const reason=!this.enabled?'kernel_disabled':!this.policyReady?'policy_unavailable':!this.baseEligible(a)?'account_unavailable':!protocolPrincipal(a.principalFingerprint)?'principal_unproved':!contextReady?'device_context_missing':!catalogKnown?'catalog_unavailable':!this.policy.defaultModelRef?'default_not_configured':!this.supports(a,{modelRef:this.policy.defaultModelRef,mode:'quick'},false,true)?'default_unavailable':null;
+    const { defaultModelRef } = this.effectivePolicy([a], true);
+    const reason=!this.enabled?'kernel_disabled':!this.policyReady?'policy_unavailable':!this.baseEligible(a)?'account_unavailable':!protocolPrincipal(a.principalFingerprint)?'principal_unproved':!contextReady?'device_context_missing':!catalogKnown?'catalog_unavailable':!defaultModelRef?'default_not_configured':!this.supports(a,{modelRef:defaultModelRef,mode:'quick'},false,true)?'default_unavailable':null;
     return {enabled:this.enabled,contextReady,catalogCurrent,catalogRefreshRequired:catalogKnown&&!catalogCurrent,ready:reason===null,reason};
   }
   adminStatus() {
-    return { version: VERSION, enabled: this.enabled, policyReady: this.policyReady, policy: clone(this.policy),
+    return { version: VERSION, enabled: this.enabled, policyReady: this.policyReady, policy: clone(this.policy), officialPolicy: this.officialPolicy(),
       accounts: this.pool.accounts.map(a => { const c = this.catalogs.get(a.id); return { accountId: a.id,
         contextReady: Boolean(this.device(a)), catalogCurrent: Boolean(c && c.key === this.key(a) && c.expiresAt > this.now()),
         models: c?.catalog.models.map(m => ({ modelRef: m.modelRef, name: m.name, modes: Object.keys(m.modes) })) || [] }; }) };
@@ -253,7 +292,7 @@ class ImapyKernel {
     const fetchImpl = async (url, request) => {
       if (this.key(a) !== key || !this.baseEligible(a)) throw fault('credential_generation_stale');
       if (new URL(url).pathname === '/cgi-bin/model_manage/get_models') {
-        const models = modelCatalog.models.map(m => ({ model_name: m.name, is_default: m.isDefault, ...m.base,
+        const models = modelCatalog.models.map(m => ({ model_name: m.name, is_default: m.isDefault, is_new: m.isNew, ...m.base,
           sub_model_infos: Object.fromEntries(Object.entries(m.modes).map(([k,v]) => [k === 'quick' ? '0' : '1', v])),
           sub_model_types: Object.fromEntries(Object.entries(m.modes).map(([k,v]) => [k === 'quick' ? '0' : '1', v.model_type])) }));
         return new Response(JSON.stringify({ code: 0, models, version: modelCatalog.version }));

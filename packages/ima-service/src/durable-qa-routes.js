@@ -88,14 +88,11 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
           }
           const kernel = app.locals.imapyKernel;
           if (!kernel?.enabled || !kernel.policyReady) throw fault('model_kernel_unavailable', 409);
-          const choice = bound ? upstream.kernelCheckpoint?.selection :
-            { modelRef: kernel.policy.defaultModelRef, mode: 'quick' };
-          if (bound && (!upstream.accountId || !upstream.sessionId || !choice ||
+          const checkpointSelection = upstream.kernelCheckpoint?.selection;
+          if (bound && (!upstream.accountId || !upstream.sessionId || !checkpointSelection ||
               upstream.kernelCheckpoint.attempts?.at(-1)?.status === 'pending')) {
             throw fault('ima_web_dispatch_uncertain', 409);
           }
-          if (!choice.modelRef) throw fault('model_selection_unavailable', 409);
-          const modelSelection = selection({ modelRef: choice.modelRef, mode: choice.mode });
           const scopeRef = bound && upstream.kernelCheckpoint.knowledgeBaseId
             ? createHash('sha256').update(upstream.kernelCheckpoint.knowledgeBaseId).digest('hex') : configuredScope;
           if (!scopeRef || scopeRef !== configuredScope || (input.knowledge_scope_ref && input.knowledge_scope_ref !== scopeRef)) {
@@ -104,6 +101,12 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
           await kernel.prepare(upstream, undefined, scopeRef, extended ? input.retrieval_policy : undefined);
           const concurrentReplay = tasks.store.find(owner, scope, key, input, applicationKey);
           if (concurrentReplay) return sendTask(res, tasks.store.publicTask(concurrentReplay), false);
+          const choice = bound ? checkpointSelection : {
+            modelRef: kernel.effectivePolicy(kernel.eligibleAccounts(upstream, scopeRef, extended ? input.retrieval_policy : undefined)).defaultModelRef,
+            mode: 'quick',
+          };
+          if (!choice.modelRef) throw fault('model_selection_unavailable', 409);
+          const modelSelection = selection({ modelRef: choice.modelRef, mode: choice.mode });
           kernel.validateRequest(modelSelection, upstream, web, scopeRef, extended ? input.retrieval_policy : undefined);
           defaultUpstream = upstream;
           effectiveInput = { ...input, knowledge_scope_ref: scopeRef, modelSelection };

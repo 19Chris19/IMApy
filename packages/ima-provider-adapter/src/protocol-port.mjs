@@ -118,7 +118,9 @@ export function createProviderProtocolPort(options) {
       const prepared = { ...input, signal: deadline.signal };
       const result = await client[method](['getModels', 'listKnowledgeBases'].includes(method) ? prepared : scope(prepared));
       await current(deadline.signal, method.startsWith('create'));
-      return result;
+      if (method !== 'getModels') return result;
+      const { version, models, digest } = result;
+      return Object.freeze({ version, models, digest });
     }
     catch (error) { throw safe(error); }
     finally { deadline?.dispose(); }

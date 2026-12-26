@@ -68,8 +68,14 @@ test('MCP rejected result pagination preserves the original active question and 
   assert.equal(f.upstream.calls.filter(x => x.pathname.endsWith('/qa')).length, 1);
 });
 test('MCP catalog, followup, local conversation, event pagination and canonical export share the independent SDK', async t => {
-  const f = await setup(t);
-  assert.equal((await f.call('ima_models')).models.length, 4);
+  const f = await setup(t, { editModels(payload) {
+    payload.models[0].is_new = true;
+    payload.models.push({ model_type: 1000000 });
+  } });
+  const catalog = await f.call('ima_models');
+  assert.equal(catalog.models.length, 4);
+  assert.equal(catalog.models[0].isNew, true);
+  assert.equal(Object.hasOwn(catalog, 'skipped'), false);
   assert.ok(await f.call('ima_libraries'));
   const first = await f.call('ima_ask', f.ask()); await finished(f, { taskId: first.taskId });
   const second = await f.call('ima_ask', f.ask({ requestKey: 'synthetic_followup', conversationId: first.conversationId, mode: 'deep' }));

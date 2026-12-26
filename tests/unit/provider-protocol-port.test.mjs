@@ -58,7 +58,10 @@ test('metadata uses frozen host credentials and guarded control metadata without
   const f = fixture(t); let observedCookie;
   const port = f.create({ fetchImpl: async (url, request) => { observedCookie = request.headers['x-ima-cookie']; return f.upstream.fetch(url, request); } });
   f.options.headers['x-ima-cookie'] = 'SYNTHETIC_MUTATED_COOKIE';
-  await port.protocol.getModels();
+  const catalog = await port.protocol.getModels();
+  assert.equal(Object.hasOwn(catalog, 'skipped'), false);
+  assert.equal(catalog.models[0].isNew, false);
+  assert.ok(Object.isFrozen(catalog));
   assert.equal(observedCookie, 'SYNTHETIC_HOST_COOKIE');
   assert.equal(f.guards[0].operation, 'model_catalog'); assert.equal(f.guards[0].write, false);
   assert.match(f.guards[0].requestDigest, /^[a-f0-9]{64}$/);

@@ -78,7 +78,13 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
     const allowed = method === 'getModels' ? ['signal'] : ['signal', 'groups'];
     if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !allowed.includes(key))) fail('sdk_metadata_options_invalid');
     const ctx = await context({ signal: options.signal });
-    try { if (closed) fail('sdk_closed'); return await ctx.sdk[method]({ ...options, signal: ctx.signal }); } catch (error) { throw sdkError(error); } finally { await ctx.close(); }
+    try {
+      if (closed) fail('sdk_closed');
+      const result = await ctx.sdk[method]({ ...options, signal: ctx.signal });
+      if (method !== 'getModels') return result;
+      const { version, models, digest } = result;
+      return Object.freeze({ version, models, digest });
+    } catch (error) { throw sdkError(error); } finally { await ctx.close(); }
   }
   async function localFiles() {
     if (closed) fail('sdk_closed');
