@@ -93,10 +93,10 @@ class ImapyKernel {
     this.deviceContextPath = deviceContextPath; this.reloadDeviceContexts();
     this.deviceProvider = deviceProvider || (a => this.deviceContexts.get(a.principalFingerprint) || a.client.deviceInfo || null);
     this.protocolFactory = protocolFactory; this.catalogs = new Map(); this.inflight = new Map();
-    this.policy = { defaultModelRef: '', allowedModelRefs: [] };
+    this.policy = { defaultModelRef: '', allowedModelRefs: [], backups: [] };
     this.policyReady = true;
     this.refusedOfficial = new Map();
-    this.lastBackupTest = null;
+    this.lastBackupTests = new Map();
     if (policyPath) {
       try {
         const st = fs.lstatSync(policyPath, { throwIfNoEntry: false });
@@ -126,13 +126,15 @@ class ImapyKernel {
         (v.followOfficial !== undefined && typeof v.followOfficial !== 'boolean') ||
         (v.hiddenModelRefs !== undefined && (!Array.isArray(v.hiddenModelRefs) || v.hiddenModelRefs.length > 256 ||
           v.hiddenModelRefs.some(x => !/^[a-f0-9]{64}$/.test(x)) || v.hiddenModelRefs.includes(v.defaultModelRef)))) throw fault('model_policy_invalid', 400);
-    const backup = Object.hasOwn(v, 'backup') ? v.backup : this.policy.backup;
-    if (backup !== undefined && backup !== null && (!backup || typeof backup.accountId !== 'string' || !backup.accountId ||
-        !refValid(backup.modelRef) || !refValid(backup.coversModelRef) || typeof backup.coversName !== 'string' ||
-        !backup.coversName.trim() || backup.coversName.length > 256 || /[\u0000-\u001f\u007f]/u.test(backup.coversName))) throw fault('model_policy_invalid', 400);
+    if (Object.hasOwn(v, 'backup')) throw fault('model_policy_invalid', 400);
+    const backups = v.backups ?? [];
+    if (!Array.isArray(backups) || backups.length > 2 || backups.some(row => !row || typeof row.accountId !== 'string' ||
+        !row.accountId || !refValid(row.modelRef) || !refValid(row.coversModelRef) || typeof row.coversName !== 'string' ||
+        !row.coversName.trim() || row.coversName.length > 256 || /[\u0000-\u001f\u007f]/u.test(row.coversName) ||
+        row.coversModelRef !== backups[0].coversModelRef || row.coversName !== backups[0].coversName) ||
+        new Set(backups.map(row => row.accountId)).size !== backups.length) throw fault('model_policy_invalid', 400);
     return { defaultModelRef: v.defaultModelRef, allowedModelRefs: [...new Set(v.allowedModelRefs)],
-      ...(backup ? { backup: { accountId: backup.accountId, modelRef: backup.modelRef,
-        coversModelRef: backup.coversModelRef, coversName: backup.coversName } } : {}),
+      backups: backups.map(({ accountId, modelRef, coversModelRef, coversName }) => ({ accountId, modelRef, coversModelRef, coversName })),
       ...(v.followOfficial === true ? { followOfficial: true } : {}),
       ...(v.hiddenModelRefs?.length ? { hiddenModelRefs: [...new Set(v.hiddenModelRefs)] } : {}) };
   }
@@ -141,7 +143,7 @@ class ImapyKernel {
     if (value?.followOfficial === true && value.hiddenModelRefs === undefined && this.policy.hiddenModelRefs) {
       value = { ...value, hiddenModelRefs: this.policy.hiddenModelRefs.filter(ref => ref !== value.defaultModelRef) };
     }
-    const next = this.validatePolicy(value && { ...value, backup: this.policy.backup });
+    const next = this.validatePolicy(value && { ...value, backups: this.policy.backups });
     const models = [...this.visibleModels(this.eligibleAccounts({}), false, next).values()];
     if (!models.some(m => m.modelRef === next.defaultModelRef && m.modes.quick)) throw fault('model_default_quick_unavailable');
     const known = new Set(models.map(m => m.modelRef));
@@ -159,25 +161,29 @@ class ImapyKernel {
     } catch { this.policyReady = false; throw fault('model_policy_storage_unavailable', 503); }
     finally { if (fd !== undefined) fs.closeSync(fd); if (fs.existsSync(temp)) fs.unlinkSync(temp); }
   }
-  setBackup(value) {
-    const account = this.pool.accounts.find(a => a.id === value?.accountId);
-    const custom = account && this.cached(account)?.customModels?.find(m => m.modelRef === value.modelRef);
-    if (!custom) throw fault('backup_model_unproved');
-    const official = this.officialModels(undefined, true).get(value.coversModelRef);
-    if (!official) throw fault('backup_cover_unproved');
-    const backup = { accountId: account.id, modelRef: custom.modelRef, coversModelRef: official.modelRef, coversName: official.name };
-    // Older readers require a valid default and a nonempty allow list. Use
-    // today's effective default when bootstrapping a follow-official file.
-    const defaultModelRef = this.policy.defaultModelRef || this.officialPolicy(undefined, true).defaultModelRef || official.modelRef;
+  setBackups(value) {
+    if (!Array.isArray(value) || value.length > 2 || value.some(row => !row || row.coversModelRef !== value[0].coversModelRef) ||
+      new Set(value.map(row => row.accountId)).size !== value.length) throw fault('model_policy_invalid', 400);
+    if (!value.length && !this.policy.backups?.length) return;
+    const cover = value[0]?.coversModelRef;
+    const official = cover && (this.officialModels(undefined, true).get(cover) ||
+      (cover === this.policy.backups?.[0]?.coversModelRef && { modelRef: cover, name: this.policy.backups[0].coversName }));
+    if (cover && !official) throw fault('backup_cover_unproved');
+    const backups = value.map(row => {
+      const previous = this.policy.backups?.find(backup => backup.accountId === row.accountId &&
+        backup.modelRef === row.modelRef && backup.coversModelRef === row.coversModelRef);
+      if (previous) return previous;
+      const account = this.pool.accounts.find(a => a.id === row.accountId);
+      const custom = account && this.cached(account)?.customModels?.find(m => m.modelRef === row.modelRef && m.modes.quick);
+      if (!custom) throw fault('backup_model_unproved');
+      if (!official) throw fault('backup_cover_unproved');
+      return { accountId: account.id, modelRef: custom.modelRef, coversModelRef: official.modelRef, coversName: official.name };
+    });
+    const defaultModelRef = this.policy.defaultModelRef || this.officialPolicy(undefined, true).defaultModelRef || official?.modelRef;
     const allowedModelRefs = [...new Set([...this.policy.allowedModelRefs, defaultModelRef])];
-    this.savePolicy(this.validatePolicy({ ...this.policy, backup, defaultModelRef, allowedModelRefs }));
-    this.lastBackupTest = null;
-    this.pool._notifyAvailability?.();
-  }
-  deleteBackup() {
-    if (!this.policy.backup) return;
-    this.savePolicy(this.validatePolicy({ ...this.policy, backup: null }));
-    this.lastBackupTest = null;
+    const previous = this.policy.backups ?? [];
+    this.savePolicy(this.validatePolicy({ ...this.policy, backups, defaultModelRef, allowedModelRefs }));
+    for (const row of previous) if (!backups.includes(row)) this.lastBackupTests.delete(row.accountId);
     this.pool._notifyAvailability?.();
   }
   accountRouteReason(a) {
@@ -192,7 +198,7 @@ class ImapyKernel {
   }
   officialStatus(a) {
     if (!this.enabled || !this.policyReady) return { ok: null, reason: 'policy_unavailable' };
-    const backup = this.policy.backup, covered = this.coveredOfficial(backup, true);
+    const backup = this.policy.backups?.[0], covered = this.coveredOfficial(backup, true);
     const ref = backup ? covered?.modelRef : this.effectivePolicy(undefined, true).defaultModelRef;
     const reason = this.accountRouteReason(a);
     if (reason) return { ok: false, reason };
@@ -203,33 +209,42 @@ class ImapyKernel {
     if (this.refused(a, ref)) return { ok: false, reason: 'model_refused' };
     return { ok: true, reason: null };
   }
-  backupStatus(today = null) {
+  backupsStatus(today = () => null) {
     const official = this.officialModels(undefined, true);
-    const candidates = [], unreadable = [];
+    const candidates = [], unreadable = [], backups = this.policy.backups ?? [];
+    const selected = new Set(backups.map(row => row.accountId));
     for (const a of this.pool.accounts) {
       const catalog = this.cached(a, true);
-      for (const m of catalog?.customModels || []) {
+      if (!selected.has(a.id)) for (const m of catalog?.customModels || []) {
+        if (!m.modes.quick) continue;
         const match = this.uniqueName(official.values(), m.name);
         candidates.push({ accountId: a.id, accountName: a.name, modelRef: m.modelRef, name: m.name,
           coversModelRef: match?.modelRef ?? null, coversName: match?.name ?? null });
       }
       for (const { fields } of catalog?.customUnreadable || []) unreadable.push({ accountId: a.id, accountName: a.name, fields });
     }
-    const backup = this.policy.backup;
-    const a = backup && this.pool.accounts.find(account => account.id === backup.accountId);
-    const catalog = a && this.cached(a, true);
-    const custom = catalog?.customModels?.find(m => m.modelRef === backup.modelRef);
-    const covered = this.coveredOfficial(backup, true);
-    const reason = backup ? this.accountRouteReason(a) || (!this.allowed(backup.coversModelRef, this.policy, covered) ? 'model_hidden' :
-      !catalog ? 'catalog_unavailable' : !custom ? 'custom_model_unavailable' : !custom.modes.quick ? 'quick_unavailable' : null) : null;
-    const state = backup ? reason ? 'unusable' : this.pool.accounts.some(account => this.officialStatus(account).ok !== false) ? 'standby' : 'active'
-      : candidates.length || unreadable.length ? 'found' : 'none';
-    return { state, accountId: backup?.accountId ?? null, accountName: a?.name ?? null, name: custom?.name ?? null,
-      covers: backup ? { modelRef: backup.coversModelRef, name: backup.coversName } : null, reason, today,
-      lastTest: this.lastBackupTest, candidates, unreadable };
+    const cover = backups[0];
+    const covered = this.coveredOfficial(cover, true);
+    const covers = cover ? { modelRef: cover.coversModelRef, name: cover.coversName } : null;
+    const list = backups.map(backup => {
+      const a = this.pool.accounts.find(account => account.id === backup.accountId);
+      const catalog = a && this.cached(a, true);
+      const custom = catalog?.customModels?.find(m => m.modelRef === backup.modelRef);
+      const reason = this.accountRouteReason(a) || (!this.allowed(backup.coversModelRef, this.policy, covered) ? 'model_hidden' :
+        !catalog ? 'catalog_unavailable' : !custom ? 'custom_model_unavailable' : !custom.modes.quick ? 'quick_unavailable' : null);
+      return { accountId: backup.accountId, modelRef: backup.modelRef, accountName: a?.name ?? null,
+        name: custom?.name ?? null, state: reason ? 'unusable' : 'standby', reason, today: today(backup.accountId),
+        lastTest: this.lastBackupTests.get(backup.accountId) ?? null };
+    });
+    if (!this.pool.accounts.some(account => this.officialStatus(account).ok !== false)) {
+      const active = list.find(row => row.state === 'standby' && row.accountId === this.runningOnBackup) ||
+        list.find(row => row.state === 'standby');
+      if (active) active.state = 'active';
+    }
+    return { covers, list, candidates, unreadable };
   }
-  async testBackup(timeoutMs = 60000) {
-    const backup = this.policy.backup;
+  async testBackup(accountId, timeoutMs = 60000) {
+    const backup = this.policy.backups?.find(row => row.accountId === accountId);
     const a = backup && this.pool.accounts.find(account => account.id === backup.accountId);
     if (!a || this.accountRouteReason(a) || !this.cached(a)?.customModels?.some(m => m.modelRef === backup.modelRef && m.modes.quick)) {
       throw fault('backup_model_unproved');
@@ -256,21 +271,24 @@ class ImapyKernel {
           safeTaskFailureReason(error.code, classifyAccountHealthError(error));
       } finally { controller.abort(); }
       const ok = code === 'ok';
-      if (this.policy.backup === backup) this.lastBackupTest = { ok, code, at: new Date(this.now()).toISOString() };
+      if (this.policy.backups?.some(row => row.accountId === accountId && row.modelRef === backup.modelRef &&
+        row.coversModelRef === backup.coversModelRef)) this.lastBackupTests.set(accountId, { ok, code, at: new Date(this.now()).toISOString() });
       return { ok, code, firstTextMs };
     });
   }
   onRoutedQuestion(route, taskId) {
-    const backup = this.policy.backup;
+    const backup = this.policy.backups?.[0];
     if (!route.backup && route.publicRef !== backup?.coversModelRef) return;
-    if (Boolean(this.runningOnBackup) === route.backup) return;
-    this.runningOnBackup = route.backup;
+    const accountId = route.backup ? route.account.id : null;
+    if (this.runningOnBackup === accountId) return;
+    this.runningOnBackup = accountId;
     this.accountHistory?.append({ accountId: route.account.id, accountName: route.account.name, cause: 'question',
       to: route.backup ? 'backup_on' : 'backup_off', taskId });
   }
   attachAccountHistory(history) {
     this.accountHistory = history;
-    this.runningOnBackup = history?.changes.findLast(row => ['backup_on', 'backup_off'].includes(row.to))?.to === 'backup_on';
+    const last = history?.changes.findLast(row => ['backup_on', 'backup_off'].includes(row.to));
+    this.runningOnBackup = last?.to === 'backup_on' ? last.accountId : null;
   }
   key(account) { return createHash('sha256').update(JSON.stringify([account.id, account.principalFingerprint, account.client.credentialGeneration, account.client.headers])).digest('hex'); }
   baseEligible(a) {
@@ -373,7 +391,7 @@ class ImapyKernel {
     return matches.length === 1 ? matches[0] : null;
   }
   allowed(ref, policy, covered) {
-    const refs = covered && ref === policy.backup?.coversModelRef ? [ref, covered.modelRef] : [ref];
+    const refs = covered && ref === policy.backups?.[0]?.coversModelRef ? [ref, covered.modelRef] : [ref];
     return refs.every(item => !policy.hiddenModelRefs?.includes(item)) &&
       (policy.followOfficial || refs.some(item => policy.allowedModelRefs.includes(item)));
   }
@@ -401,7 +419,7 @@ class ImapyKernel {
   }
   routes(accounts, value, web, allowExpired = false, canWait = false, allRoutes = false) {
     if (!this.enabled || !this.policyReady) return [];
-    const policy = this.policy, backup = policy.backup;
+    const policy = this.policy, backup = policy.backups?.[0];
     const covered = this.coveredOfficial(backup, allowExpired);
     const isCovered = backup && (value.modelRef === backup.coversModelRef || value.modelRef === covered?.modelRef);
     const publicRef = isCovered ? backup.coversModelRef : value.modelRef;
@@ -414,17 +432,22 @@ class ImapyKernel {
       if (!catalog) continue;
       const officialRef = isCovered ? covered?.modelRef : value.modelRef;
       const official = catalog.models.find(model => model.modelRef === officialRef);
-      const custom = isCovered && a.id === backup.accountId && catalog.customModels?.find(model => model.modelRef === backup.modelRef);
+      const standby = isCovered && policy.backups.find(row => row.accountId === a.id);
+      const custom = standby && catalog.customModels?.find(model => model.modelRef === standby.modelRef);
       const matches = model => model?.modes?.[value.mode] && (!web || model.modes[value.mode].enable_enhancement);
       if (matches(official) && !this.refused(a, officialRef)) (pause ? resting : routes).push({ account: a, modelRef: officialRef,
         publicRef, covered: Boolean(isCovered), name: isCovered ? backup.coversName : official.name, backup: false, web, key: this.key(a) });
       if (matches(custom) && (!pause || allRoutes)) backups.push({ account: a, modelRef: custom.modelRef, publicRef, name: backup.coversName, backup: true, web, key: this.key(a) });
     }
+    if (backups.length > 1) {
+      const order = policy.backups.map(row => row.accountId);
+      backups.sort((a, b) => order.indexOf(a.account.id) - order.indexOf(b.account.id));
+    }
     // A rest ends by itself: with no other way open, waiting beats failing.
     return allRoutes ? [...routes, ...resting, ...backups] : routes.length ? routes : backups.length ? backups : resting;
   }
   visibleModels(accounts, allowExpired, policy = this.policy, checking = false) {
-    const backup = policy.backup, covered = this.coveredOfficial(backup, allowExpired);
+    const backup = policy.backups?.[0], covered = this.coveredOfficial(backup, allowExpired);
     const models = this.officialModels(accounts, allowExpired);
     if (checking) for (const a of accounts) for (const model of this.cached(a, allowExpired)?.models || []) models.set(model.modelRef, model);
     if (backup) {
@@ -441,8 +464,8 @@ class ImapyKernel {
   officialPolicy(accounts = this.eligibleAccounts({}), allowExpired = false) {
     const models = this.visibleModels(accounts, allowExpired, { ...this.policy, followOfficial: true });
     const quick = [...models.values()].filter(m => m.modes.quick);
-    const covered = this.coveredOfficial(this.policy.backup, allowExpired);
-    const preferredRef = this.policy.defaultModelRef === covered?.modelRef ? this.policy.backup.coversModelRef : this.policy.defaultModelRef;
+    const covered = this.coveredOfficial(this.policy.backups?.[0], allowExpired);
+    const preferredRef = this.policy.defaultModelRef === covered?.modelRef ? this.policy.backups[0].coversModelRef : this.policy.defaultModelRef;
     const preferred = models.get(preferredRef);
     const fallback = quick.find(m => m.isDefault) || quick[0];
     return { defaultModelRef: (preferred?.modes.quick ? preferred : fallback)?.modelRef || '',
@@ -451,7 +474,7 @@ class ImapyKernel {
   effectivePolicy(accounts, allowExpired = false) {
     if (!this.policyReady) return { defaultModelRef: '', allowedModelRefs: [] };
     if (this.policy.followOfficial) return this.officialPolicy(accounts, allowExpired);
-    const backup = this.policy.backup;
+    const backup = this.policy.backups?.[0];
     return backup && this.policy.defaultModelRef === this.coveredOfficial(backup, allowExpired)?.modelRef
       ? { ...this.policy, defaultModelRef: backup.coversModelRef } : this.policy;
   }
@@ -489,8 +512,8 @@ class ImapyKernel {
       ...(found.size ? {} : { unavailableReasons: [...reasons] }) };
   }
   externalSelection(saved, accountId, lastPublicSelection) {
-    const backup = this.policy.backup;
-    if (backup?.accountId === accountId && saved.modelRef === backup.modelRef) return backup.coversModelRef;
+    const backup = this.policy.backups?.find(row => row.accountId === accountId && row.modelRef === saved.modelRef);
+    if (backup) return backup.coversModelRef;
     const account = this.pool.accounts.find(a => a.id === accountId);
     if (saved.modelInfo.model_type === 1000000 || (account && this.cached(account, true)?.customModels?.some(m => m.modelRef === saved.modelRef))) {
       return refValid(lastPublicSelection?.modelRef) ? lastPublicSelection.modelRef : null;
@@ -554,7 +577,7 @@ class ImapyKernel {
   validateDispatchSelection(value) {
     const requested = selection(value);
     if (!this.enabled || !this.policyReady) throw fault('model_kernel_unavailable');
-    const covered = this.coveredOfficial(this.policy.backup, true);
+    const covered = this.coveredOfficial(this.policy.backups?.[0], true);
     if (!this.allowed(requested.modelRef, this.policy, covered)) throw fault('model_selection_unavailable');
   }
 
@@ -562,7 +585,7 @@ class ImapyKernel {
     const saved = upstream.kernelCheckpoint?.selection;
     if (saved && this.dispatchSessionReady(upstream)) {
       const modelRef = this.externalSelection(saved, upstream.accountId, lastPublicSelection);
-      if (modelRef && this.allowed(modelRef, this.policy, this.coveredOfficial(this.policy.backup, true))) {
+      if (modelRef && this.allowed(modelRef, this.policy, this.coveredOfficial(this.policy.backups?.[0], true))) {
         return { modelRef, mode: saved.mode };
       }
     }

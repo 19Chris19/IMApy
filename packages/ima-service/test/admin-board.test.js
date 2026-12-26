@@ -340,3 +340,32 @@ test('preview actions progress through intermediate states and reauth keeps the 
   assert.equal(after.events[0].code, 'login_restored');
 });
 
+
+test('dispatch board bins only completed outcomes across seven board-local dates', () => {
+  const f = fixture();
+  const before = midnight - 8 * 3_600_000 - 1;
+  const today = midnight - 1000;
+  const prev = { step: 'first_ask', kind: 'official', trouble: 'unknown_outcome' };
+  const rows = [
+    { status: 'succeeded', trace: { terminalAt: before }, attempts: [prev, { step: 'new_session', kind: 'official' }] },
+    { status: 'succeeded', trace: { terminalAt: today }, attempts: [{ ...prev, lookup: { result: 'answered' } }] },
+    { status: 'succeeded', trace: { terminalAt: today }, attempts: [prev, { step: 'other_account', kind: 'official' }] },
+    { status: 'succeeded', trace: { terminalAt: today }, attempts: [{ step: 'backup', kind: 'backup' }] },
+    { status: 'succeeded', trace: { terminalAt: today }, held: { since: before, count: 2 }, attempts: [{ step: 'first_ask', kind: 'official' }] },
+    { status: 'indeterminate', trace: { terminalAt: today }, attempts: [prev] },
+    { status: 'cancelled', trace: { terminalAt: today }, attempts: [prev] },
+    { status: 'queued', trace: {}, held: { since: before, active: true }, attempts: [prev] },
+    { status: 'succeeded', trace: { terminalAt: today - 8 * 86_400_000 } },
+  ];
+  for (const [index, row] of rows.entries()) f.durableTasks.store.tasks.set(String(index), row);
+  const board = createAdminBoard(f)(480);
+  assert.equal(board.dispatch.held, 1);
+  const days = board.dispatch.rescue.days;
+  assert.equal(days.length, 7);
+  assert.deepEqual(days.at(-1), { date: '2026-01-02', direct: 1, look_up: 1, new_session: 0, other_account: 1, backup: 1, failed: 1 });
+  assert.deepEqual(days.at(-2), { date: '2026-01-01', direct: 0, look_up: 0, new_session: 1, other_account: 0, backup: 0, failed: 0 });
+  assert.equal(days[0].direct, 0);
+  assert.deepEqual(board.dispatch.rules, {
+    steps: require('../../ima-dispatch').STEPS, troubles: require('../../ima-dispatch').TROUBLES, limits: require('../../ima-dispatch').LIMITS,
+  });
+});

@@ -1,5 +1,7 @@
 'use strict';
 
+const { STEPS, TROUBLES, LIMITS } = require('../../ima-dispatch');
+const { backupOf, answerOutcome } = require('./trail');
 const { operationsReadiness } = require('./operations/runtime-view');
 
 const HOUR = 3_600_000;
@@ -89,7 +91,7 @@ function taskIndex(store, now) {
       const hour = Math.floor(end / HOUR);
       if (hour <= current - RETAIN_HOURS) return;
       const received = count(trace.receivedAt);
-      row = { id, hour, accountId, outcome: status, backup: task.backup === true,
+      row = { id, hour, accountId, outcome: status, backup: backupOf(task),
         duration: status === 'succeeded' && received !== null && end >= received ? end - received : null };
     } else return;
     entries.set(id, row);
@@ -202,26 +204,43 @@ function modelFacts(kernel, today) {
         enabled: Array.isArray(policy?.allowedModelRefs) ? policy.allowedModelRefs.includes(row.modelRef) : null });
     }
   }
-  const backupId = status?.policy?.backup?.accountId;
-  const backup = kernel?.backupStatus?.(backupId && today ? today.accounts.get(backupId)?.backup || histogram() : null) ??
-    { state: 'none', accountId: null, accountName: null, name: null, covers: null, reason: null, today: null, lastTest: null, candidates: [], unreadable: [] };
-  const alias = status?.policy?.backup && kernel?.coveredOfficial?.(status.policy.backup, true)?.modelRef;
-  if (alias && alias !== backup.covers.modelRef) items.delete(alias);
-  if (backup.covers) items.set(backup.covers.modelRef, { ...items.get(backup.covers.modelRef),
-    modelRef: backup.covers.modelRef, name: backup.covers.name, isNew: items.get(backup.covers.modelRef)?.isNew ?? false,
-    enabled: policy?.allowedModelRefs?.includes(backup.covers.modelRef) && !status.policy.hiddenModelRefs?.includes(backup.covers.modelRef) });
+  const backups = kernel?.backupsStatus?.(id => today ? today.accounts.get(id)?.backup || histogram() : null) ??
+    { covers: null, list: [], candidates: [], unreadable: [] };
+  const alias = kernel?.coveredOfficial?.(status?.policy?.backups?.[0], true)?.modelRef;
+  if (alias && alias !== backups.covers?.modelRef) items.delete(alias);
+  if (backups.covers) items.set(backups.covers.modelRef, { ...items.get(backups.covers.modelRef),
+    modelRef: backups.covers.modelRef, name: backups.covers.name, isNew: items.get(backups.covers.modelRef)?.isNew ?? false,
+    enabled: policy?.allowedModelRefs?.includes(backups.covers.modelRef) && !status.policy.hiddenModelRefs?.includes(backups.covers.modelRef) });
   for (const row of items.values()) {
     const route = kernel?.routes?.(kernel.pool.accounts, { modelRef: row.modelRef, mode: 'quick' }, false, true)?.[0]
       || kernel?.routes?.(kernel.pool.accounts, { modelRef: row.modelRef, mode: 'deep' }, false, true)?.[0];
     row.route = route ? route.backup ? 'backup' : 'official' : 'none';
   }
   return {
-    backup, followOfficial,
+    backups, followOfficial,
     defaultModelRef: /^[a-f0-9]{64}$/u.test(policy?.defaultModelRef || '') ? policy.defaultModelRef : null,
     items: [...items.values()],
     hiddenModelRefs: status?.policy?.hiddenModelRefs || [],
     checkedAt: instant(status?.checkedAt ?? policy?.checkedAt),
   };
+}
+
+function dispatchFacts(store, time, utcOffset) {
+  const dayMs = 24 * HOUR, shift = utcOffset * 60000;
+  const date = ms => new Date(ms + shift).toISOString().slice(0, 10);
+  const days = Array.from({ length: 7 }, (_, index) => ({ date: date(time - (6 - index) * dayMs),
+    direct: 0, look_up: 0, new_session: 0, other_account: 0, backup: 0, failed: 0 }));
+  const counts = new Map(days.map(day => [day.date, day]));
+  let held = 0;
+  for (const task of store?.tasks.values() ?? []) {
+    if (task.held?.active && task.status === 'queued') held++;
+    const outcome = answerOutcome(task), endedAt = count(task.trace?.terminalAt);
+    if (outcome && endedAt !== null && endedAt <= time && endedAt > time - 7 * dayMs) {
+      const day = counts.get(date(endedAt));
+      if (day) day[outcome]++;
+    }
+  }
+  return { rules: { steps: STEPS, troubles: TROUBLES, limits: LIMITS }, held, rescue: { days } };
 }
 
 function serviceState({ hasEvidence, configured, total, maintenance, ready, limit, needsAttention, accountsAvailable, onBackup }) {
@@ -297,6 +316,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
         loginExpiresAt: instant(observed?.loginExpiresAt),
         loginFailedAt: instant(observed?.loginFailedAt), loginFailedBy: text(observed?.loginFailedBy),
         limit: count(policyReady.get(row.id)?.maxConcurrent),
+        limitTested: Boolean(pooled && pool?.testedAccountLimit?.(pooled) > 0),
         today: accountToday(today, row.id, !unknownToday),
         actions: actionList(state, pooled, webReadiness, Boolean(enrollmentManager)),
       };
@@ -305,7 +325,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
     const hasEvidence = typeof accountEvidence === 'function' && accounts.every(row => row.state !== null);
     const accountsAvailable = hasEvidence && Array.isArray(ready?.accounts)
       ? accounts.filter(row => (['available', 'answering'].includes(row.state) ||
-          (models.backup.state === 'active' && models.backup.accountId === row.id && row.state === 'unconfirmed')) &&
+          (models.backups.list.some(backup => backup.state === 'active' && backup.accountId === row.id) && row.state === 'unconfirmed')) &&
         ['ready', 'busy'].includes(policyReady.get(row.id)?.state)).length : null;
     const readinessCapacity = count(ready?.capacity), maximum = count(queue?.maxConcurrent);
     const limit = readinessCapacity === null || maximum === null ? null : Math.min(readinessCapacity, maximum);
@@ -316,7 +336,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       schema: 'imapy_admin_board_v1',
       observedAt: instant(time),
       service: serviceState({ hasEvidence, configured, total: rows.length, maintenance: maintenance(),
-        ready: accountDirectory.persistenceReady, limit, accountsAvailable, needsAttention, onBackup: models.backup.state === 'active' }),
+        ready: accountDirectory.persistenceReady, limit, accountsAvailable, needsAttention, onBackup: models.backups.list.some(row => row.state === 'active') }),
       capacity: { accountsAvailable, accountsTotal: rows.length, canAnswerAtOnce: hasEvidence ? limit : null,
         answering: count(queue?.activeRequests), queued: queued === null || unknownToday ? null : queued + pending },
       today: { timezone: timezone(utcOffset), succeeded: unknownToday ? null : today?.counts.succeeded ?? 0,
@@ -324,6 +344,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
         hours: unknownToday ? perHour().map(({ hour }) => ({ hour, succeeded: null, failed: null })) : today?.hours || perHour() },
       accounts,
       models,
+      dispatch: dispatchFacts(durableTasks?.store, time, utcOffset),
       library: { configured, name: null, accessible: access.includes(true) ? true :
         access.length > 0 && access.every(value => value === false) ? false : null },
       events,

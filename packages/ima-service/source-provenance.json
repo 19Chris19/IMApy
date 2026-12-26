@@ -721,8 +721,8 @@
    "path": "src/admin-routes.js",
    "sourceSha256": "05bb1ab1d36a30957e12106c3a5e0bec3a013a0d662e2e79a96f865988a840f2",
    "changed": true,
-   "sha256": "286970d94b27b8386690e11946612d9ccc8720943ab289ab0118612aea48c434",
-   "reason": "开关打开时，删除账号一并删除它的设备信息；续期未确认只看标记，不写进账号库；接入只读管理看板及二维码禁缓存；接入时区参数；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据"
+   "sha256": "e64fdf3d54d35a130dd6d257a472a02456565494534da230c824985a54c1002f",
+   "reason": "开关打开时，删除账号一并删除它的设备信息；续期未确认只看标记，不写进账号库；接入只读管理看板及二维码禁缓存；接入时区参数；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；替换为有序兜底管理接口和指定账号试答"
   },
   {
    "path": "src/air/account-directory.js",
@@ -968,15 +968,15 @@
    "path": "src/ima-web-agent-pool.js",
    "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703",
    "changed": true,
-   "sha256": "74350cf7e6d204c7979b5d707f508ad8fb43d85ad61644515ebd44d419127a5a",
-   "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；提供按现有优先顺序排列的调度路线及指定路线名额；普通任务切换账号、明确区分休息和忙碌"
+   "sha256": "0444bab817eae589ac059a187593360750188c074fabda641be9415fb61acada",
+   "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；提供按现有优先顺序排列的调度路线及指定路线名额；普通任务切换账号、明确区分休息和忙碌；按兜底顺序派题并保留一个实测名额"
   },
   {
    "path": "src/imapy-kernel.js",
    "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
    "changed": true,
-   "sha256": "bb49ce0f79d68ab0b0669eaefeb8ee92063042fcb4c7ae0cb53adf9e56f33394",
-   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识；普通任务按官方默认模型选择及查询全部候选路线"
+   "sha256": "4acabf41851855efe5e080d1a273271325c852b2c86142f0c2afe6b9bba9e537",
+   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识；普通任务按官方默认模型选择及查询全部候选路线；保存和应用两个有顺序的兜底账号"
   },
   {
    "path": "src/internal-ask-idempotency.js",
@@ -1939,11 +1939,13 @@
   },
   {
    "path": "src/admin-board.js",
-   "reason": "只读管理看板与持久任务索引"
+   "reason": "只读管理看板与持久任务索引；加入双兜底状态、实测限额及调度结局统计",
+   "changed": true,
+   "sha256": "4d0dd44428d6fe56a30c285c765cee7b3763ea3ac84152f7449547cd4b5cb601"
   },
   {
    "path": "test/admin-board.test.js",
-   "reason": "合成看板与扫码合同测试"
+   "reason": "合成看板与扫码合同测试；验证七天调度统计"
   },
   {
    "path": "test-support/admin-board-preview.mjs",
@@ -2047,7 +2049,9 @@
   },
   {
    "path": "src/trail.js",
-   "reason": "账号和任务双向查询及收据清理"
+   "reason": "账号和任务双向查询及收据清理；按所有尝试账号查询并显示补救路径",
+   "changed": true,
+   "sha256": "cfe5932efa4bdf8e6e4c98545a08df49b26beb37e2bea97bf9548e50977c7682"
   },
   {
    "path": "test/durable-qa-capacity.test.js",
@@ -2059,7 +2063,7 @@
   },
   {
    "path": "docs/TRAIL.md",
-   "reason": "账号和任务双向查询及收据清理"
+   "reason": "账号和任务双向查询及收据清理；记录调度统计和新版兜底接口"
   },
   {
    "path": "docs/BACKUP_ACCOUNT.md",
@@ -2067,7 +2071,7 @@
   },
   {
    "path": "test/backup-account.test.js",
-   "reason": "兜底账号的配置说明或离线合成验收"
+   "reason": "兜底账号的配置说明或离线合成验收；双兜底、预留名额和真实服务管理台联调"
   }
  ],
  "leftBehind": [

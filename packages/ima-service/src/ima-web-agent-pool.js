@@ -38,6 +38,8 @@ class IMAWebAgentPool {
     this.now = options.now || Date.now;
     const elasticConfig = normalizeElasticScheduling(config.elasticScheduling);
     this.defaultElasticMode = config.webMode || 'classic_knowledge';
+    this.validatedLimits = elasticConfig.accountLimits;
+    this.activeBackupSlots = new WeakMap();
     this.elastic = elasticConfig.enabled ? new ElasticAccountScheduler(elasticConfig, this.now) : null;
     this.setTimer = options.setTimeout || setTimeout;
     this.clearTimer = options.clearTimeout || clearTimeout;
@@ -386,7 +388,7 @@ class IMAWebAgentPool {
           const refused = (route?.covered || (options.dispatchedTask && !route?.backup)) && sent && !hasAnswer && !rateLimited &&
             ['upstream_quota', 'ima_web_model_unavailable'].includes(error.code);
           if (refused) this.imapyKernel.noteOfficial(route, account, true);
-          const protectBackup = refused && account.id === this.imapyKernel.policy.backup?.accountId;
+          const protectBackup = refused && this.backupOrder().includes(account.id);
           const reason = rateLimited ? 'rate_limited' : kernelCongestionReason(error);
           if (!protectBackup && reason && (rateLimited || !route?.backup)) {
             if (this.elastic) this.elastic.congestion(account, reason);
@@ -435,19 +437,20 @@ class IMAWebAgentPool {
 
   dispatchRoutes(options) {
     const kernel = this.imapyKernel;
-    const backupId = kernel.policy.backup?.accountId;
+    const backupIds = this.backupOrder();
     const routes = this._modelRoutes({ ...options, accountId: undefined, dispatchCatalog: true });
     const byAccount = new Map(routes.map(route => [JSON.stringify([route.account.id, route.backup]), route]));
-    return this.accounts.slice().sort((left, right) => this._compareAccounts(left, right, backupId)).flatMap(account => {
+    const accounts = this.accounts.slice().sort((left, right) => this._compareAccounts(left, right, backupIds));
+    const consider = (account, kind) => {
       const same = account.id === options.accountId;
       const sessionBusy = this.elastic && same && options.sessionId && this.activeSessions.has(this._sessionKey(account, options));
-      return (account.id === backupId ? ['official', 'backup'] : ['official']).map(kind => {
-        const route = byAccount.get(JSON.stringify([account.id, kind === 'backup']));
-        const down = !route || this._outOfService(account) || kernel.resting(account) || account.cooldownUntil > this.now();
-        const busy = !down && (account.maintenanceOperation || sessionBusy || !this._slotAvailable(account, false, { ...options, modelRoute: route }));
-        return { accountId: account.id, kind, state: down ? 'down' : busy ? 'busy' : 'ready' };
-      });
-    });
+      const route = byAccount.get(JSON.stringify([account.id, kind === 'backup']));
+      const down = !route || this._outOfService(account) || kernel.resting(account) || account.cooldownUntil > this.now();
+      const busy = !down && (account.maintenanceOperation || sessionBusy || !this._slotAvailable(account, false, { ...options, modelRoute: route }));
+      return { accountId: account.id, kind, state: down ? 'down' : busy ? 'busy' : 'ready' };
+    };
+    return [...accounts.map(account => consider(account, 'official')),
+      ...backupIds.map(id => accounts.find(account => account.id === id)).filter(Boolean).map(account => consider(account, 'backup'))];
   }
 
   _modelRoutes(options, pair = this._parallelPair(options)) {
@@ -476,7 +479,7 @@ class IMAWebAgentPool {
       if (!allowed.length) throw new NoAvailableWebAgentAccountError(preferred ? '会话账号暂不可用' : undefined);
       const byAccount = new Map(allowed.map(route => [route.account, route]));
       const account = this._findAvailableAccount(a => byAccount.has(a) && sessionFree(a), options,
-        a => byAccount.get(a), this.imapyKernel.policy.backup?.accountId);
+        a => byAccount.get(a), this.backupOrder());
       if (!account) this._scheduleAvailability();
       return account;
     }
@@ -514,11 +517,16 @@ class IMAWebAgentPool {
     let elasticTicket;
     const descriptor = this.elastic && this._elasticDescriptor(account, { ...options, modelRoute });
     const sessionKey = this.elastic && options.sessionId ? this._sessionKey(account, options) : null;
+    const backup = modelRoute?.backup;
+    const changeBackupSlots = delta => {
+      if (backup) this.activeBackupSlots.set(account, (this.activeBackupSlots.get(account) ?? 0) + delta);
+    };
+    changeBackupSlots(1);
     try { this._reserveAccount(account, () => {
       elasticTicket = this.elastic?.reserve(account, descriptor);
       if (sessionKey) this.activeSessions.add(sessionKey);
     }); }
-    catch (error) { if (sessionKey) this.activeSessions.delete(sessionKey); pairLease?.release(); throw error; }
+    catch (error) { changeBackupSlots(-1); if (sessionKey) this.activeSessions.delete(sessionKey); pairLease?.release(); throw error; }
     const value = {};
     const modelSelection = options.modelSelection && { ...options.modelSelection };
     const record = { account, pairLease, elasticTicket, modelSelection, modelRoute, sessionId: String(options.sessionId || ''), used: false, released: false, release: () => {
@@ -526,6 +534,7 @@ class IMAWebAgentPool {
       record.released = true;
       if (sessionKey) this.activeSessions.delete(sessionKey);
       pairLease?.release();
+      changeBackupSlots(-1);
       this._releaseAccount(account);
     } };
     this.taskLeases.set(value, record);
@@ -836,11 +845,21 @@ class IMAWebAgentPool {
     return account ? this._reserveAccount(account) : null;
   }
 
-  _compareAccounts(left, right, lastAccountId) {
-    return Number(left.id === lastAccountId) - Number(right.id === lastAccountId) || left.lastUsedAt - right.lastUsedAt;
+  backupOrder() {
+    return this.imapyKernel?.policy?.backups?.map(row => row.accountId) ?? [];
   }
 
-  _findAvailableAccount(eligible = () => true, options = {}, routeFor = () => undefined, lastAccountId) {
+  testedAccountLimit(account) {
+    const limits = this.elastic?.config.accountLimits ?? this.validatedLimits;
+    return Math.max(0, ...limits.filter(row => row.accountId === account.id && row.principalFingerprint === account.principalFingerprint)
+      .map(row => row.validatedMaxConcurrent));
+  }
+
+  _compareAccounts(left, right, backupIds) {
+    return Number(backupIds.includes(left.id)) - Number(backupIds.includes(right.id)) || left.lastUsedAt - right.lastUsedAt;
+  }
+
+  _findAvailableAccount(eligible = () => true, options = {}, routeFor = () => undefined, backupIds = []) {
     const now = this.now();
     return this.accounts
       .filter(() => this.persistenceReady())
@@ -850,7 +869,10 @@ class IMAWebAgentPool {
       .filter((account) => !account.maintenanceOperation)
       .filter((account) => this._slotAvailable(account, true, { ...options, modelRoute: routeFor(account) }))
       .filter((account) => account.cooldownUntil <= now)
-      .sort((left, right) => this._compareAccounts(left, right, lastAccountId))[0] || null;
+      .sort((left, right) => {
+        if (routeFor(left)?.backup && routeFor(right)?.backup) return backupIds.indexOf(left.id) - backupIds.indexOf(right.id);
+        return this._compareAccounts(left, right, backupIds);
+      })[0] || null;
   }
 
   _reserveAccount(account, beforeNotify) {
@@ -1019,13 +1041,20 @@ class IMAWebAgentPool {
   _slotAvailable(account, recordDemand = false, options = {}) {
     const capacity = this.accountCapacity(account, options);
     if (recordDemand && this.elastic && account.activeRequests >= capacity) this.elastic.markDemand(account);
-    return account.activeRequests < capacity && (!this.elastic || (this.elastic.canStart(account)
+    const overall = this.elastic?.overallCapacity(account) ?? account.maxConcurrent;
+    const reserve = overall > 1 && this.backupOrder().includes(account.id) && this.testedAccountLimit(account) > 1;
+    const activeBackups = this.activeBackupSlots.get(account) ?? 0;
+    const hasRoom = reserve ? account.activeRequests < overall && (options.modelRoute?.backup
+      ? activeBackups < capacity
+      : account.activeRequests < capacity && account.activeRequests - activeBackups < overall - 1)
+      : account.activeRequests < capacity;
+    return hasRoom && (!this.elastic || (this.elastic.canStart(account)
       && this.accounts.reduce((sum, row) => sum + row.activeRequests, 0) < this.elastic.config.maxGlobal));
   }
 
   // A single wake-up for all accounts; no polling and no per-task timer.
   _scheduleAvailability() {
-    if (this.schedulingClosed || (!this.elastic && !this.imapyKernel?.policy?.backup)) return;
+    if (this.schedulingClosed || (!this.elastic && !this.backupOrder().length)) return;
     const now = this.now();
     let next = this.imapyKernel?.nextOfficialRetry?.() ?? Infinity;
     for (const account of this.accounts) {

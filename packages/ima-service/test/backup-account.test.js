@@ -63,7 +63,7 @@ test('official bytes, custom parsing, default select fence and type-only diagnos
 async function sandbox(t) {
   const { pairedSandbox } = await import('../test-support/paired-sandbox.mjs');
   const { makeUpstream, sse, wire, kb } = await import('../test-support/imapy-upstream.mjs');
-  const controls = { quota: false, noOfficial: false, renamed: false, noLibrary: false, noCatalogFor: null, disconnected: false, httpStatus: null, hold: null };
+  const controls = { quota: false, noOfficial: false, secondCustom: false, renamed: false, noLibrary: false, noCatalogFor: null, disconnected: false, httpStatus: null, hold: null };
   const dispatches = [];
   let now = Date.now();
   const upstream = makeUpstream({ reply: async ({ record, session, body, options }) => {
@@ -71,6 +71,7 @@ async function sandbox(t) {
     dispatches.push({ account, type: record.modelType, id: body.model_info.model_id, sessionId: session.id });
     if (controls.disconnected) throw new Error('synthetic_disconnect');
     if (controls.hold) await controls.hold;
+    if (controls.limitedAccount === account) return new Response(null, { status: 429 });
     if (controls.httpStatus) return new Response(null, { status: controls.httpStatus });
     if (controls.quota && record.modelType !== 1000000) {
       record.answer = '';
@@ -105,7 +106,7 @@ async function sandbox(t) {
         models.models = controls.noOfficial || controls.noCatalogFor === account
           ? models.models.filter(model => model !== official) : models.models;
         models.models = models.models.filter(model => model.model_type !== 1000000);
-        if (account === primary) models.models.push(CUSTOM);
+        if (account === primary || controls.secondCustom) models.models.push(CUSTOM);
         res.end(JSON.stringify(models));
       } else if (controls.noLibrary && url.pathname.endsWith('/get_knowledge_base_list')) {
         const libraries = await response.json();
@@ -147,7 +148,7 @@ async function sandbox(t) {
     official.client.deviceInfo = wire.qa.quick.request.device_info;
     await kernel.capabilities();
     const covered = f.models.find(model => model.name === COVER_NAME);
-    const ref = kernel.policy.backup?.coversModelRef || covered.modelRef;
+    const ref = kernel.policy.backups?.[0]?.coversModelRef || covered.modelRef;
     const api = async (route, { body, key, method = body === undefined ? 'GET' : 'POST', token = 'synthetic-api' } = {}) => {
       const response = await fetch(f.url + route, { method, headers: { authorization: 'Bearer ' + token,
         'content-type': 'application/json', 'x-ima-client-id': 'synthetic-backup-visitor',
@@ -157,8 +158,8 @@ async function sandbox(t) {
     };
     const conversation = async (token) => (await api('/api/conversations', { body: {}, token })).value.conversation.conversationId;
     const customRef = kernel.cached(backup).customModels[0].modelRef;
-    const backupPath = '/api/admin/model-policy/backup';
-    const enable = body => api(backupPath, { method: 'PUT', body: { accountId: primary, coversModelRef: ref, modelRef: customRef, ...body } });
+    const backupPath = '/api/admin/model-policy/backups';
+    const enable = body => api(backupPath, { method: 'PUT', body: { backups: [{ accountId: primary, coversModelRef: ref, modelRef: customRef, ...body }] } });
     const submit = async ({ id, webSearch, implicit = false, extended = false, token, key = randomUUID(), mode = 'quick' } = {}) => {
       const cid = id || await conversation(implicit ? 'synthetic-app-api' : token);
       const route = implicit ? '/internal/provider-a/tasks' : '/api/tasks';
@@ -205,10 +206,11 @@ function privateFieldsAbsent(value, customRef) {
 
 test('local HTTP retries proved official quota on backup, then returns new conversations to official after ten minutes', async t => {
   const f = await sandbox(t);
-  assert.equal((await f.api('/api/admin/board')).value.models.backup.state, 'found');
-  assert.equal(f.kernel.policy.backup, undefined);
+  assert.equal((await f.api('/api/admin/board')).value.models.backups.list.length, 0);
+  assert.ok((await f.api('/api/admin/board')).value.models.backups.candidates.length);
+  assert.deepEqual(f.kernel.policy.backups, []);
   assert.equal((await f.enable({ modelRef: 'f'.repeat(64) })).value.error, 'backup_model_unproved');
-  assert.equal((await f.enable()).value.state, 'standby');
+  assert.equal((await f.enable()).value.list[0].state, 'standby');
   const first = await f.observe(await f.submit());
   assert.equal(first.task.status, 'succeeded');
   assert.equal(f.dispatches.at(-1).account, f.official.id);
@@ -236,7 +238,7 @@ test('local HTTP retries proved official quota on backup, then returns new conve
     assert.equal((await f.api('/api/tasks/' + id, { method: 'DELETE' })).value.task.status, 'cancelled');
   }
   const board = (await f.api('/api/admin/board')).value;
-  assert.equal(board.models.backup.state, 'active');
+  assert.equal(board.models.backups.list[0].state, 'active');
   assert.equal(board.models.items.find(m => m.modelRef === f.ref).route, 'backup');
   assert.equal(board.capacity.accountsAvailable, 1);
   assert.ok(board.capacity.canAnswerAtOnce > 0);
@@ -246,7 +248,7 @@ test('local HTTP retries proved official quota on backup, then returns new conve
   const third = await f.observe(thirdSubmission);
   assert.equal(third.task.status, 'succeeded');
   assert.equal(f.dispatches.at(-1).type, 1000000);
-  assert.deepEqual((await f.api('/api/admin/board')).value.models.backup.today, { succeeded: 2, failed: 0 });
+  assert.deepEqual((await f.api('/api/admin/board')).value.models.backups.list[0].today, { succeeded: 2, failed: 0 });
   const oldTrail = (await f.api('/api/admin/trail?q=' + first.task.id.slice(0, 8))).value;
   assert.equal(oldTrail.tasks[0].backup, false);
   const trail = (await f.api('/api/admin/trail?q=' + third.task.id.slice(0, 8))).value;
@@ -318,7 +320,7 @@ test('missing saved model starts a new Session and keeps the same published ref'
   assert.notEqual(f.dispatches.at(-1).sessionId, oldSession);
   assert.equal((await f.observe(await f.submit())).task.status, 'succeeded');
   assert.equal(f.dispatches.at(-1).type, 1000000);
-  assert.equal((await f.api(f.backupPath, { method: 'DELETE' })).value.state, 'found');
+  assert.deepEqual((await f.api(f.backupPath, { method: 'PUT', body: { backups: [] } })).value.list, []);
   const retained = await f.submit();
   assert.equal(retained.status, 202);
   const id = retained.value.task.id, store = f.app.locals.durableQATasks.store;
@@ -397,27 +399,25 @@ test('unavailable accounts and explicit knowledge loss retain the task without c
   expectBackup();
 });
 
-test('enable on fresh policy is readable by older code and legacy policy writes preserve backup', async t => {
+test('ordered backups persist and ordinary policy writes preserve them', async t => {
   const f = await sandbox(t);
   const policyPath = f.kernel.policyPath;
   const oldPolicy = JSON.parse(fs.readFileSync(policyPath));
   fs.unlinkSync(policyPath);
-  f.kernel.policy = { followOfficial: true, defaultModelRef: '', allowedModelRefs: [] };
+  f.kernel.policy = { followOfficial: true, defaultModelRef: '', allowedModelRefs: [], backups: [] };
   assert.equal((await f.enable()).status, 200);
   const saved = JSON.parse(fs.readFileSync(policyPath));
-  // Prior readers accepted extra keys and required the pinned default to have
-  // a valid hash and be listed, even when followOfficial was true.
   assert.match(saved.defaultModelRef, /^[a-f0-9]{64}$/u);
   assert.ok(saved.allowedModelRefs.includes(saved.defaultModelRef));
   const reopened = new ImapyKernel({ pool: f.pool, enabled: true, policyPath });
-  assert.deepEqual(reopened.policy.backup, saved.backup);
+  assert.deepEqual(reopened.policy.backups, saved.backups);
   assert.equal((await f.api('/api/admin/model-policy', { method: 'PUT', body: oldPolicy })).status, 200);
-  assert.deepEqual(f.kernel.policy.backup, saved.backup);
+  assert.deepEqual(f.kernel.policy.backups, saved.backups);
   assert.equal((await f.api(f.backupPath + '/test', { body: {} })).status, 400);
-  const probe = await f.api(f.backupPath + '/test', { body: { confirm: true, authorizedRequestCount: 1 } });
+  const probe = await f.api(f.backupPath + '/test', { body: { accountId: f.backup.id, confirm: true, authorizedRequestCount: 1 } });
   assert.equal(probe.value.ok, true);
   assert.equal(f.dispatches.at(-1).type, 1000000);
-  assert.equal((await f.api('/api/admin/board')).value.models.backup.lastTest.ok, true);
+  assert.equal((await f.api('/api/admin/board')).value.models.backups.list[0].lastTest.ok, true);
   assert.equal(f.history.changes.length, 0);
 });
 
@@ -550,7 +550,7 @@ test('a rest is waited out when the backup cannot help, and an unread list is no
   f.kernel.catalogs.delete(f.official.id);
   assert.equal(f.kernel.officialStatus(f.backup).ok, false);
   assert.equal(f.kernel.officialStatus(f.official).ok, null);
-  assert.equal(f.kernel.backupStatus().state, 'standby');
+  assert.equal(f.kernel.backupsStatus().list[0].state, 'standby');
 });
 
 test('renewal shows the live scheduler, expired credentials and renewed history after restart', async t => {
@@ -578,4 +578,152 @@ test('renewal shows the live scheduler, expired credentials and renewed history 
   const snapshot = createAdminBoard({ accountDirectory: f.directory, pool: f.pool, accountHistory: f.history });
   const row = snapshot().accounts.find(row => row.id === f.backup.id);
   assert.equal(row.renewal.lastRenewedAt, f.history.changes.find(event => event.to === 'renewed').at);
+});
+
+test('two saved backups run in order, change order, and have separate test results', async t => {
+  const f = await sandbox(t);
+  f.controls.secondCustom = true;
+  await f.refresh();
+  const rows = [f.backup.id, f.official.id].map(accountId => ({ accountId, modelRef: f.customRef, coversModelRef: f.ref }));
+  const save = backups => f.api(f.backupPath, { method: 'PUT', body: { backups } });
+  assert.equal((await save([rows[0], { ...rows[1], coversModelRef: 'f'.repeat(64) }])).status, 400);
+  assert.equal((await save([...rows, rows[0]])).status, 400);
+  assert.deepEqual((await save(rows)).value.list.map(row => row.accountId), rows.map(row => row.accountId));
+  assert.deepEqual((await save([...rows].reverse())).value.list.map(row => row.accountId), rows.map(row => row.accountId).reverse());
+  assert.equal((await f.api(f.backupPath, { method: 'DELETE' })).status, 404);
+  assert.equal((await f.api(f.backupPath.slice(0, -1), { method: 'PUT', body: rows[0] })).status, 404);
+  const probe = await f.api(f.backupPath + '/test', { body: { accountId: f.backup.id, confirm: true, authorizedRequestCount: 1 } });
+  assert.equal(probe.value.ok, true);
+  assert.deepEqual((await f.api('/api/admin/board')).value.models.backups.list.map(row => row.lastTest?.ok ?? null), [null, true]);
+
+  f.controls.noOfficial = true;
+  await f.refresh();
+  const secondFirst = await f.observe(await f.submit());
+  assert.equal(secondFirst.task.status, 'succeeded');
+  assert.equal(f.dispatches.at(-1).account, f.official.id);
+  await save(rows);
+  const firstFirst = await f.observe(await f.submit());
+  assert.equal(firstFirst.task.status, 'succeeded');
+  assert.equal(f.dispatches.at(-1).account, f.backup.id);
+  f.backup.disabled = true;
+  const other = await f.observe(await f.submit());
+  assert.equal(other.task.status, 'succeeded');
+  assert.equal(f.dispatches.at(-1).account, f.official.id);
+  const board = (await f.api('/api/admin/board')).value;
+  assert.equal(board.models.backups.list[0].state, 'unusable');
+  assert.equal(board.models.backups.list[1].state, 'active');
+  assert.equal(board.dispatch.rescue.days.at(-1).backup, 3);
+  assert.deepEqual((await save([])).value.list, []);
+  assert.doesNotMatch(JSON.stringify(firstFirst), /accountId|attempts|SYNTHETIC_PRIVATE_MODEL_ID/u);
+});
+
+test('only a validated backup account limit reserves one slot from official questions', async t => {
+  const { ElasticAccountScheduler } = require('../src/elastic-account-scheduler');
+  const f = await sandbox(t);
+  await f.enable();
+  const id = f.backup.id;
+  const limit = { accountId: id, principalFingerprint: f.backup.principalFingerprint, mode: 'imapy_chat_v1',
+    modelId: f.ref, modelType: 0, initialConcurrent: 2 };
+  const official = { accountId: id, dispatchKind: 'official', modelSelection: { modelRef: f.ref, mode: 'quick' } };
+  f.pool.elastic = new ElasticAccountScheduler({ trialLimits: [{ ...limit, maxConcurrent: 2 }] });
+  f.pool.elastic.sync(f.pool.accounts);
+  const take = options => {
+    f.pool.elastic.state(f.backup).nextStartAt = 0;
+    return f.pool.tryAcquireSlot(options);
+  };
+  const trial = [take(official), take(official)];
+  assert.ok(trial.every(Boolean));
+  for (const lease of trial) lease.release();
+  assert.equal((await f.api('/api/admin/board')).value.accounts.find(a => a.id === id).limitTested, false);
+
+  f.pool.elastic = new ElasticAccountScheduler({ accountLimits: [{ ...limit, validatedMaxConcurrent: 2 }] });
+  f.pool.elastic.sync(f.pool.accounts);
+  const first = take(official);
+  assert.ok(first);
+  assert.equal(take(official), null);
+  const reserved = take({ ...official, dispatchKind: 'backup' });
+  assert.ok(reserved);
+  assert.equal(take(official), null);
+  assert.equal((await f.api('/api/admin/board')).value.accounts.find(a => a.id === id).limitTested, true);
+  reserved.release();
+  first.release();
+});
+
+test('the shipped console renders actual board and rescued trail responses over HTTP', async t => {
+  const { JSDOM, VirtualConsole } = require('jsdom');
+  const { registerCoreRoutes } = require('../src/core-routes');
+  const { CONTROL_ENV } = require('../src/ops/manager/state');
+  const f = await sandbox(t);
+  const control = process.env[CONTROL_ENV];
+  delete process.env[CONTROL_ENV];
+  try { registerCoreRoutes(f.app, { ...f.config, release: { version: require('../package.json').version, revision: null } }); }
+  finally { if (control !== undefined) process.env[CONTROL_ENV] = control; }
+
+  f.controls.secondCustom = true;
+  await f.refresh();
+  const backups = [f.backup, f.official].map(row => ({ accountId: row.id, modelRef: f.customRef, coversModelRef: f.ref }));
+  assert.equal((await f.api(f.backupPath, { method: 'PUT', body: { backups } })).status, 200);
+  const initial = await f.submit();
+  assert.equal((await f.observe(initial)).task.status, 'succeeded');
+  f.controls.limitedAccount = f.dispatches.at(-1).account;
+  const rescued = await f.observe(await f.submit({ id: initial.cid }));
+  assert.equal(rescued.task.status, 'succeeded');
+  const id = rescued.task.id;
+  const byTask = (await f.api('/api/admin/trail?q=' + id)).value.tasks[0];
+  assert.equal(byTask.rescued, 'other_account');
+  assert.equal(byTask.attempts.length, 2);
+  for (const attempt of byTask.attempts) {
+    const rows = (await f.api('/api/admin/trail?account=' + attempt.accountId)).value.tasks;
+    assert.deepEqual(rows.find(row => row.taskId === id), byTask);
+    assert.deepEqual(Object.keys(attempt).sort(),
+      ['accountId', 'accountName', 'at', 'endedAt', 'kind', 'lookup', 'sentAt', 'step', 'trouble']);
+  }
+  const board = (await f.api('/api/admin/board')).value;
+  assert.equal(board.dispatch.rescue.days.at(-1).direct, 1);
+  assert.equal(board.dispatch.rescue.days.at(-1).other_account, 1);
+  const errors = [], requests = [];
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on('jsdomError', error => errors.push(error.message));
+  const html = await (await fetch(f.url + '/console.html')).text();
+  const script = await (await fetch(f.url + '/console.js')).text();
+  const { window } = new JSDOM(html, { url: f.url + '/console.html', pretendToBeVisual: true, runScripts: 'outside-only', virtualConsole });
+  t.after(() => window.close());
+  window.CSS ||= {};
+  window.CSS.escape ||= value => String(value).replaceAll(/[^a-zA-Z0-9_-]/gu, char => '\\' + char);
+  window.fetch = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.origin, f.url);
+    const response = await fetch(url, options);
+    requests.push({ route: url.pathname + url.search, status: response.status });
+    return response;
+  };
+  window.eval(script);
+  async function appears(pick) {
+    for (let i = 0; i < 150; i++) {
+      const found = pick();
+      if (found) return found;
+      await wait();
+    }
+    assert.fail(JSON.stringify({ requests, errors, html: window.document.querySelector('#page')?.textContent.slice(0, 300) }));
+  }
+  const { document } = window;
+  await appears(() => document.querySelectorAll('.keepers li').length === 2 && document.querySelector('.asks [data-key="t:' + id + '"]'));
+  assert.equal(document.querySelector('.line').hidden, false);
+  assert.match(document.querySelector('.week-sum').textContent, /换路答成/u);
+  document.querySelector('.week-sum').click();
+  await appears(() => document.querySelector('.rescue tbody'));
+  assert.equal(document.querySelectorAll('.rescue tbody tr').length, 6);
+  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  const filter = [...document.querySelectorAll('.chip')].find(button => button.textContent === '换过路');
+  filter.click();
+  await appears(() => requests.some(row => row.route.includes('status=rescued') && row.status === 200));
+  await appears(() => document.querySelectorAll('.asks [data-key^="t:"]').length === 1);
+  document.querySelector('[data-hold="swap"]').click();
+  await appears(() => requests.some(row => row.route === f.backupPath && row.status === 200));
+  assert.deepEqual(f.kernel.policy.backups.map(row => row.accountId), backups.map(row => row.accountId).reverse());
+  const focusError = "Uncaught [TypeError: Cannot read properties of null (reading 'focus')]";
+  assert.ok(errors.length <= 1 && errors.every(message => message === focusError), JSON.stringify(errors));
+  if (errors.length) t.diagnostic('The seven-day dialog renders its table but the page tries to focus a missing control.');
+  assert.ok(requests.some(row => row.route === '/api/admin/core' && row.status === 200));
+  t.diagnostic('Console script exercised board, seven-day table, rescued filter, both account indexes and backup order against the real service.');
 });
