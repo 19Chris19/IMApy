@@ -100,7 +100,9 @@
     own_model_address_denied: '这个地址不能用，要填公网的 https 地址', own_model_key_rejected: '模型商不认这个密钥', own_model_balance: '模型商那边余额不足',
     own_model_rate_limited: '模型商提示太频繁', own_model_not_available: '模型商那边没有这个模型，请核对模型名', own_model_timeout: '等模型回应超时',
     own_model_unreachable: '连不上模型的地址', own_model_response_invalid: '模型的回答格式不对或中途断开', own_model_daily_limit: '今天的题数用完了',
-    own_library_not_configured: '还没连接知识库', own_library_key_rejected: 'IMA 不认这组接口密钥', own_library_not_found: '找不到这个知识库，请核对编号',
+    own_library_not_configured: '还没连接知识库', own_model_rejected: '模型商不接受这个请求，请核对模型名和地址', own_model_service_error: '模型商那边出错了',
+    own_model_filtered: '模型商拦下了这个回答', own_model_test_in_progress: '正在试，请等它结束',
+    own_library_rejected: 'IMA 开放接口没有接受，请核对三项内容', own_library_unreachable: '连不上 IMA 开放接口', own_library_response_invalid: 'IMA 开放接口返回的内容看不懂', own_library_key_rejected: 'IMA 不认这组接口密钥', own_library_not_found: '找不到这个知识库，请核对编号',
   };
   const FAMILIES = [[/^(?:upstream|protocol)_/u, 'IMA 的回答不完整或格式变了'], [/^model_/u, '模型暂时不能用'], [/^bot_/u, '机器人设置有问题']];
   const reasonText = code => {
@@ -224,7 +226,7 @@
     if (offlineSince) return ['bad', '连不上问答服务', `下面是 ${clock(board.receivedAt)} 的数据，正在重新连接。`];
     const can = capacity.canAnswerAtOnce === null ? '' : `现在最多同时回答 ${capacity.canAnswerAtOnce} 个问题。`;
     const usable = `${known(capacity.accountsAvailable)} 个账号可用，${can}`;
-    if (service.state === 'down' && ownWorks()) return ['warn', '只有你自己的模型能回答', '官方模型暂时用不了。扫码恢复任意一个账号，就都能用了。'];
+    if (['down', 'setup'].includes(service.state) && !service.reasons.includes('persistence_unavailable') && ownWorks()) return ['warn', '只有你自己的模型能回答', `IMA 自带的模型暂时用不了。扫码${accounts.length ? '恢复任意' : '添加'}一个账号，就都能用了。`];
     switch (service.state) {
       case 'ok': return ['ok', '一切正常，可以提问', usable];
       case 'attention': return ['warn', '可以提问，有账号要处理', broken ? `${broken} 个账号要重新扫码。${usable}` : usable];
@@ -596,12 +598,12 @@
   }
   function drawSettings() {
     const { models, library } = board, ownDefault = own?.models.find(row => row.modelRef === own.defaultModelRef);
-    const key = JSON.stringify([models, !board.capacity.accountsAvailable, library, savingModel, ownBusy, ui.modelProblem, modelNews, models.checkedAt && ago(models.checkedAt), ownDefault, Boolean(own)]);
+    const key = JSON.stringify([models, !board.capacity.accountsAvailable, library, savingModel, ownBusy, ui.modelProblem, modelNews, models.checkedAt && ago(models.checkedAt), ownDefault, own?.library.configured && own.models.some(row => row.visible)]);
     if (ui.setKey === key) return;
     ui.setKey = key;
     const inside = [ui.settings, ui.default].some(part => part.contains(document.activeElement)), hold = inside && document.activeElement.getAttribute('data-hold');
-    const off = Boolean(savingModel), items = models.items, current = ownDefault || items.find(item => item.modelRef === models.defaultModelRef);
-    ui.default.replaceChildren(current ? el('button', { class: 'do', type: 'button', 'data-hold': 'default', 'aria-haspopup': 'dialog', disabled: off || Boolean(ownBusy), onclick: event => pickDefault(event.currentTarget) }, el('span', { class: 'dim' }, '默认用'), current.name || '未命名模型', icon('down')) : '');
+    const off = Boolean(savingModel), items = models.items, current = ownDefault || items.find(item => item.modelRef === models.defaultModelRef), pickable = current || own?.library.configured && own.models.some(row => row.visible);
+    ui.default.replaceChildren(pickable ? el('button', { class: 'do', type: 'button', 'data-hold': 'default', 'aria-haspopup': 'dialog', disabled: off || Boolean(ownBusy), onclick: event => pickDefault(event.currentTarget) }, el('span', { class: 'dim' }, '默认用'), current ? current.name || '未命名模型' : '还没选', icon('down')) : '');
     ui.settings.replaceChildren(
       el('div', { class: 'kind-head' }, el('span', {}, el('b', {}, 'IMA 自带的模型'), el('small', {}, '用上面扫码的账号回答，不另外花钱')),
         el('button', { class: `tool ${savingModel === 'read' ? 'turning' : ''}`, type: 'button', 'data-hold': 'read', 'aria-label': '从 IMA 官方同步模型', title: '从 IMA 官方同步模型', disabled: off || !board.capacity.accountsAvailable, onclick: () => void readModels() }, icon('sync'))),
@@ -624,9 +626,9 @@
       closePop(true);
       if (row.modelRef !== now) void (mine ? changeOwn(row.modelRef, { isDefault: true }) : officialDefault(row.modelRef));
     } }, el('span', {}, row.name || '未命名模型'), el('small', {}, mine ? '自己的' : 'IMA 自带'));
-    const mine = own?.library.configured ? own.models.filter(row => row.visible) : [];
+    const mine = own?.library.configured ? own.models.filter(row => row.visible) : [], official = models.items.filter(item => item.enabled !== false);
     openPop(from, { title: '默认用哪个模型', pick: true, text: `用户没有自己选时就用它。${mine.length ? '机器人一直用 IMA 自带的。' : ''}`,
-      extra: el('div', { class: 'picks', role: 'radiogroup', 'aria-label': '默认模型' }, ...models.items.filter(item => item.enabled !== false).map(item => choice(item, false)), ...mine.map(row => choice(row, true))) });
+      extra: el('div', { class: 'picks', role: 'radiogroup', 'aria-label': '默认模型' }, ...official.map(item => choice(item, false)), ...mine.map(row => choice(row, true))) });
   }
   async function officialDefault(modelRef) {
     if (modelRef !== board.models.defaultModelRef) await savePolicy({ defaultModelRef: modelRef }, modelRef);
@@ -658,7 +660,8 @@
     const note = el('span', { role: 'status' });
     return el('div', { class: 'try' }, button(label, async event => {
       const from = event.currentTarget; from.disabled = true; note.className = ''; note.textContent = '正在试…';
-      try { const result = await api(path, { method: 'POST', body: {} }); note.className = result.ok ? 'good' : 'bad'; note.textContent = result.ok ? good(result) : reasonText(result.code) || '没有通'; }
+      try { const result = await api(path, { method: 'POST', body: {} }); note.className = result.ok ? 'good' : 'bad'; const raw = [result.upstreamStatus, result.upstreamCode].filter(value => Number.isInteger(value) && value !== 200).join(' / ');
+        note.textContent = result.ok ? good(result) : `${reasonText(result.code) || '没有通'}${raw ? `（对方返回 ${raw}）` : ''}`; }
       catch (error) { note.className = 'bad'; note.textContent = say(error); }
       from.disabled = false; void loadOwn();
     }), note);
