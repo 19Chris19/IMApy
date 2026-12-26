@@ -431,7 +431,7 @@ class WebAgentAccountDirectory {
       account.runtime.lastCheckCode = code;
       account.runtime.lastCheckMessage = healthMessage(code);
     }
-    if (outcome.sessionValid === false && ['auth_expired', 'auth_rejected'].includes(code)) {
+    if (outcome.sessionValid === false && ['auth_expired', 'auth_rejected', 'refresh_unconfirmed'].includes(code)) {
       account.runtime.loginFailedAt = now;
       account.runtime.loginFailedBy = operation;
     }
@@ -905,7 +905,7 @@ function getImaPrincipalId(headers) {
 }
 
 function loginFailed(runtime) {
-  return runtime.sessionValid === false && ['auth_expired', 'auth_rejected'].includes(runtime.lastCheckCode);
+  return runtime.sessionValid === false && ['auth_expired', 'auth_rejected', 'refresh_unconfirmed'].includes(runtime.lastCheckCode);
 }
 
 function sanitizeAccount(account, options = {}) {

@@ -1379,7 +1379,10 @@ test('admin health APIs persist fixed failure categories without leaking upstrea
           },
           async refreshAuth() {
             if (account.id === 'account-expired') {
-              throw new Error('IMA Web login expired and refresh credentials are unavailable');
+              throw Object.assign(new Error('synthetic renewal refusal'), { refreshRejected: true });
+            }
+            if (account.id === 'account-temporary') {
+              throw new Error('upstream 503: synthetic token invalid');
             }
           },
         };
@@ -1404,8 +1407,15 @@ test('admin health APIs persist fixed failure categories without leaking upstrea
     });
     const expiredBody = await expired.json();
     assert.equal(expired.status, 422);
-    assert.equal(expiredBody.code, 'auth_expired');
+    assert.equal(expiredBody.code, 'auth_rejected');
     assert.match(expiredBody.error, /重新扫码登录/);
+
+    const renewal = await fetch(`${baseUrl}/api/admin/accounts/account-temporary/refresh`, {
+      method: 'POST', headers, body: '{}',
+    });
+    assert.equal(renewal.status, 502);
+    assert.equal((await renewal.json()).code, 'upstream_temporary');
+    assert.equal(accountDirectory.listAccounts().find(account => account.id === 'account-temporary').health.session_valid, null);
 
     const temporary = await fetch(`${baseUrl}/api/admin/accounts/account-temporary/check`, {
       method: 'POST', headers, body: '{}',
