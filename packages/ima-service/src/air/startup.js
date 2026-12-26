@@ -27,7 +27,7 @@ function createAirRuntime({ config, constructors = {} }) {
         const policy = requestOptions.retrievalPolicy;
         if (!policy) return true;
         const current = policies?.accounts().find(row => row.id === account.id);
-        return Boolean(current && policies.eligible(current, policy));
+        return Boolean(current && policies.eligible(current, policy, requestOptions));
       },
       clientFactory: account => new IMAWebAgentClient({ ...account, answerProfile: account.answerProfile || air.answerProfile,
         clientContextProvider: dependencies.poolOptions.clientContextProvider,

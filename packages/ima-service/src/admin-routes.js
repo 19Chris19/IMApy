@@ -39,9 +39,36 @@ function registerAdminRoutes(app, options = {}) {
     if (utcOffset === null) return res.status(400).json({ error: 'invalid_utc_offset' });
     res.json(board(utcOffset));
   });
+  const kernel = app.locals?.imapyKernel;
+  kernel?.attachAccountHistory(options.accountHistory);
+  const backupPath = '/api/admin/model-policy/backup';
+  const backupAction = action => async (req, res) => {
+    try {
+      if (!kernel?.enabled || !kernel.policyReady) return res.status(409).json({ error: 'model_kernel_unavailable' });
+      await action(req, res);
+    } catch (error) {
+      res.status(error.statusCode || 503).json({ error: error.code || 'model_policy_unavailable' });
+    }
+  };
+  app.put(backupPath, noStore, auth, backupAction((req, res) => {
+    kernel.setBackup(req.body);
+    options.onAccountsSynced?.();
+    res.json(board().models.backup);
+  }));
+  app.delete(backupPath, noStore, auth, backupAction((_req, res) => {
+    kernel.deleteBackup();
+    options.onAccountsSynced?.();
+    res.json(board().models.backup);
+  }));
+  app.post(backupPath + '/test', noStore, auth, backupAction(async (req, res) => {
+    if (req.body?.confirm !== true || req.body?.authorizedRequestCount !== 1) {
+      return res.status(400).json({ error: 'backup_test_confirmation_required' });
+    }
+    res.json(await kernel.testBackup(webReadiness?.timeoutMs));
+  }));
   if (options.accountHistory) {
     const trail = createTrail({ store: app.locals?.durableQATasks?.store, history: options.accountHistory,
-      models: () => app.locals?.imapyKernel?.adminStatus()?.accounts?.flatMap(row => row.models || []) || [] });
+      models: () => board().models.items });
     app.get('/api/admin/trail', noStore, auth, (req, res) => {
       try { res.json(trail(req.query)); }
       catch (error) {

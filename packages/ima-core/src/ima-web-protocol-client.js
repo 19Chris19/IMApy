@@ -46,16 +46,66 @@ function checkedSignal(signal) {
 function deviceToken(v) { if (typeof v !== 'string' || !v.length || v.length > 4096) fail('ima_web_device_context_invalid'); return v; }
 const hash = v => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 
-function modelInfo(v) {
+const CUSTOM_MODEL_TYPE = 1000000;
+const modelType = v => v === CUSTOM_MODEL_TYPE ? v : integer(v);
+function modelInfo(v, type = modelType) {
   if (!object(v)) fail('ima_web_model_invalid');
-  return { model_id: text(v.model_id, 256), model_type: integer(v.model_type), enable_enhancement: boolean(v.enable_enhancement) };
+  return { model_id: text(v.model_id, 256), model_type: type(v.model_type), enable_enhancement: boolean(v.enable_enhancement) };
 }
-function parseModelCatalog(payload) {
+function customModel(m) {
+  const read = value => modelInfo({ enable_enhancement: false, ...value });
+  const base = read(m), modes = {};
+  const infos = Object.hasOwn(m, 'sub_model_infos') ? m.sub_model_infos : {};
+  const types = Object.hasOwn(m, 'sub_model_types') ? m.sub_model_types : {};
+  if (!object(infos) || !object(types)) fail('ima_web_modes_missing');
+  const keys = Object.keys(infos);
+  if (keys.length !== Object.keys(types).length || keys.some(key => !['0', '1'].includes(key) || !Object.hasOwn(types, key))) {
+    fail('ima_web_modes_conflicted');
+  }
+  for (const key of keys) {
+    if (!object(infos[key])) fail('ima_web_model_invalid');
+    const info = read(infos[key]);
+    if (info.model_type !== types[key]) fail('ima_web_modes_conflicted');
+    modes[key === '0' ? 'quick' : 'deep'] = info;
+  }
+  if (!keys.length) modes.quick = base;
+  return { modelRef: hash({ base, modes }), name: text(m.model_name, 256), isDefault: false, base, modes, isNew: m.is_new === true };
+}
+
+function customFieldTypes(record) {
+  const fields = [];
+  const valid = key => /^[a-z_0-9]{1,40}$/u.test(key);
+  const type = value => value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+  for (const [key, value] of Object.entries(record)) {
+    if (!valid(key)) continue;
+    fields.push([key, type(value)]);
+    if (object(value)) for (const [child, nested] of Object.entries(value)) {
+      const field = `${key}_${child}`;
+      if (valid(child) && valid(field)) fields.push([field, type(nested)]);
+      if (fields.length >= 40) break;
+    }
+    if (fields.length >= 40) break;
+  }
+  return { fields: Object.fromEntries(fields.slice(0, 40)) };
+}
+
+function parseModelCatalog(payload, { customModels: allowCustomOnly = false } = {}) {
   if (!object(payload) || payload.code !== 0 || !Array.isArray(payload.models) || !payload.models.length || payload.models.length > 64) fail('ima_web_models_invalid');
   const models = [], skipped = { custom: 0, paid: 0, unavailable: 0, invalid: 0 };
+  const customModels = [], customUnreadable = [];
   let firstError;
   for (const m of payload.models) {
-    if (m?.model_type === 1000000) { skipped.custom++; continue; }
+    if (m?.model_type === CUSTOM_MODEL_TYPE) {
+      skipped.custom++;
+      try {
+        const model = customModel(m);
+        if (!customModels.some(item => item.modelRef === model.modelRef)) customModels.push(model);
+      } catch (error) {
+        if (!(error instanceof IMAWebContractError)) throw error;
+        if (customUnreadable.length < 4) customUnreadable.push(customFieldTypes(m));
+      }
+      continue;
+    }
     if (m?.model_type === 110000) { skipped.paid++; continue; }
     if (Array.isArray(m?.tags) && m.tags.some(tag =>
       typeof tag?.copywriting === 'string' && tag.copywriting.replace(/\s/gu, '') === '暂不可用')) {
@@ -63,11 +113,11 @@ function parseModelCatalog(payload) {
       continue;
     }
     try {
-      const base = modelInfo(m), modes = {};
+      const base = modelInfo(m, integer), modes = {};
       if (!object(m.sub_model_infos) || !object(m.sub_model_types)) fail('ima_web_modes_missing');
       for (const [key, mode] of [['0', 'quick'], ['1', 'deep']]) {
         if (!Object.hasOwn(m.sub_model_infos, key)) continue;
-        const value = modelInfo(m.sub_model_infos[key]);
+        const value = modelInfo(m.sub_model_infos[key], integer);
         if (value.model_type !== m.sub_model_types[key]) fail('ima_web_modes_conflicted');
         modes[mode] = value;
       }
@@ -80,14 +130,14 @@ function parseModelCatalog(payload) {
       skipped.invalid++;
     }
   }
-  if (!models.length) {
+  if (!models.length && !(allowCustomOnly && skipped.custom)) {
     if (firstError) throw firstError;
     fail('ima_web_models_invalid');
   }
   if (new Set(models.map(m => m.modelRef)).size !== models.length) fail('ima_web_models_conflicted');
   // Preserve the digest of the selectable model metadata when display flags change.
   const digest = hash(models.map(({ isNew, ...model }) => model));
-  return freeze({ version: text(payload.version || '', 256, true), models, digest, skipped });
+  return freeze({ version: text(payload.version || '', 256, true), models, digest, skipped, customModels, customUnreadable });
 }
 function buildLibraryListRequest(groups = [1001, 1002, 1004, 1005]) {
   if (!Array.isArray(groups) || !groups.length || groups.length > 4) fail('ima_web_groups_invalid');
@@ -199,7 +249,7 @@ function projectGeneralHistory(payload, expectedSessionId) {
     const completionStatus = qa.can_get_stream ? 'in_progress'
       : !Number.isInteger(completeCode) ? 'unverified'
       : completeCode !== 0 ? 'failed' : contentStatus === 'verified' ? 'succeeded' : 'unverified';
-    if (question.model_type !== undefined) integer(question.model_type);
+    if (question.model_type !== undefined) modelType(question.model_type);
     return { clientId, messageId, question: historyText(question.text), answer,
       representation: 'structured_blocks', contentStatus, completionStatus,
       ...(question.model_type !== undefined ? { reportedModelType: question.model_type } : {}),
@@ -327,7 +377,7 @@ function projectScopedAgentHistory(payload, expectedSessionId, expectedKnowledge
       || !['attachments','folder_info_list','tags'].every(key => Array.isArray(question[key]) && question[key].length === 0)) {
       fail('ima_web_history_scope_unproved');
     }
-    integer(question.model_type);
+    modelType(question.model_type);
   }
   const turns = projectKnowledgeHistoryTurns(session, kb).map(turn => ({ ...turn,
     scopeEvidence:'per_turn_command14_and_knowledge_id',modelSelectionEvidence:'reported_mode_type_only' }));
@@ -407,14 +457,15 @@ async function boundedJSON(response, signal) {
 // Trusted SDK only: this module does not register routes, advertise MCP tools,
 // access an account directory, refresh credentials, or persist private results.
 class IMAWebProtocolClient {
-  #headers; #fetch; #now; #busy = false; #catalog = null; #catalogAt = 0; #sessions = new WeakMap(); #attempts = new WeakMap(); #invalidSessions = new WeakSet(); #sessionIds = new Set(); #uncertainCreations = new Set(); #creationRequests = 0; #creating = false; #device;
+  #headers; #customModels; #fetch; #now; #busy = false; #catalog = null; #catalogAt = 0; #sessions = new WeakMap(); #attempts = new WeakMap(); #invalidSessions = new WeakSet(); #sessionIds = new Set(); #uncertainCreations = new Set(); #creationRequests = 0; #creating = false; #device;
   #libraryCatalogs = new WeakMap(); #librarySelections = new WeakMap();
   #materialPages = new WeakMap();
   #checkpointStates = new WeakMap(); #knowledgeHistories = new WeakMap(); #generalHistories = new WeakMap(); #scopedAgentHistories = new WeakMap(); #principal;
-  constructor({ headers, deviceInfo, principalFingerprint, fetchImpl = fetch, now = Date.now } = {}) {
+  constructor({ headers, deviceInfo, principalFingerprint, fetchImpl = fetch, now = Date.now, customModels = false } = {}) {
     if (!object(headers) || typeof fetchImpl !== 'function') fail('ima_web_auth_missing');
     if (principalFingerprint !== undefined && !generalCheckpoints.validPrincipalFingerprint(principalFingerprint)) fail('ima_web_principal_unproved');
     this.#principal = principalFingerprint;
+    this.#customModels = customModels === true;
     const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
     this.#headers = freeze({ 'x-ima-cookie': text(h['x-ima-cookie'], 32768), 'x-ima-bkn': text(h['x-ima-bkn'], 256),
       // Native H5 sends an explicit empty version; this is different from a
@@ -472,14 +523,16 @@ class IMAWebProtocolClient {
     if (this.#busy) fail('ima_web_client_busy');
     checkedSignal(options.signal);
     this.#catalog = null;
-    const catalog = parseModelCatalog(await this.#json(PATHS.models, { scene: 0 }, options));
+    const catalog = parseModelCatalog(await this.#json(PATHS.models, { scene: 0 }, options), { customModels: this.#customModels });
     this.#catalog = catalog; this.#catalogAt = this.#now(); return catalog;
   }
   selectModel({ modelRef, mode, webSearch = false } = {}) {
     const age = this.#now() - this.#catalogAt;
     if (!this.#catalog || !Number.isFinite(age) || age < 0 || age > 300000) fail('ima_web_models_stale');
     if (!['quick', 'deep'].includes(mode)) fail('ima_web_mode_invalid');
-    const model = this.#catalog.models.find(m => m.modelRef === modelRef), value = model?.modes[mode];
+    const model = this.#catalog.models.find(m => m.modelRef === modelRef)
+      || (this.#customModels ? this.#catalog.customModels.find(m => m.modelRef === modelRef) : undefined);
+    const value = model?.modes[mode];
     if (!value) fail('ima_web_model_unavailable');
     boolean(webSearch); if (webSearch && value.enable_enhancement !== true) fail('ima_web_search_unavailable');
     return freeze({ modelRef, mode, catalogDigest: this.#catalog.digest,

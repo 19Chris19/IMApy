@@ -141,9 +141,9 @@ class DurableQATasks {
         catch (error) { this.store.unavailable(); throw error; }
       },
     };
-    const onDispatch = () => {
+    const onDispatch = backup => {
       const { task, isNew } = this.store.create({ ownerKey, scope: 'internal', applicationKey,
-        key: `deep-ask:${key || randomUUID()}`, input, sent: true, accountId, accountAcquiredAt });
+        key: `deep-ask:${key || randomUUID()}`, input, sent: true, accountId, accountAcquiredAt, backup });
       if (!isNew) throw fault('idempotency_conflict', 409);
       id = task.id; context.taskId = id; this.direct.add(id);
     };
@@ -162,7 +162,7 @@ class DurableQATasks {
           const task = this.store.finish(id, 'failed', { failureReason: failure || 'execution_failed', conversationId: input.conversationId, requestId: id });
           if (task.status === 'failed') this.accountHistory?.append({ kind: 'ask_failed', taskId: id,
             conversationId: input.conversationId, application: applicationKey, accountId: accountOf(task),
-            reason: task.trace.terminalReason, receivedAt: task.trace.receivedAt });
+            backup: task.backup, reason: task.trace.terminalReason, receivedAt: task.trace.receivedAt });
           this.store.discard(id);
         }
         this.direct.delete(id);
@@ -292,9 +292,9 @@ class DurableQATasks {
       await taskContext.run({ taskId: task.id, accountId }, () => this.execute({ task, askTrace, kernelScopeRef: this.kernelScopeRef(task), signal: controller.signal, res: response, conversationStore,
         accountLease,
         onUpstreamBinding: bindUpstream,
-        onDispatch: () => {
+        onDispatch: backup => {
           check();
-          this.publish(this.store.running(task.id));
+          this.publish(this.store.running(task.id, backup));
         },
         onUpstreamActivity: ({ bytes } = {}) => {
           check();

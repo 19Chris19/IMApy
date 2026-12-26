@@ -139,7 +139,9 @@ function createApp({
       res.setHeader('Cache-Control', 'no-store');
       try { const owner = getConversationOwnerKey(req, res);
         const upstream = req.query.conversationId ? conversations.getUpstream(req.query.conversationId, owner) : {};
-        res.json(imapyKernel ? await imapyKernel.capabilities({ upstream }) : { enabled: false, models: [] });
+        const lastPublicSelection = req.query.conversationId
+          ? conversations.require(req.query.conversationId, owner).turns.at(-1)?.modelSelection : undefined;
+        res.json(imapyKernel ? await imapyKernel.capabilities({ upstream, lastPublicSelection }) : { enabled: false, models: [] });
       } catch (error) { res.status(error.statusCode || 503).json({ error: 'chat_capabilities_unavailable' }); }
     });
   }
@@ -610,8 +612,8 @@ async function dispatchAsk(context) {
   observeExecution(context, 'admitted', 'started');
   if (context.accountLease) markAsk(context, 'accountAcquiredAt');
   const onDispatch = context.onDispatch;
-  context.onDispatch = () => {
-    onDispatch?.();
+  context.onDispatch = backup => {
+    onDispatch?.(backup);
     markAsk(context, 'dispatchedAt');
   };
   if (context.botContract) {

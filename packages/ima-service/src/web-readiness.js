@@ -15,6 +15,34 @@ const validProof = account => {
     proof.scope === hash(account.knowledgeBaseId) && proof.requests === 1 && proof.terminals === 1);
 };
 
+async function runOneQuestionProbe({ controller, timeoutMs, stream, onSent, onEvent }) {
+  const { signal } = controller;
+  let timer, requests = 0, terminals = 0;
+  const run = async () => {
+    for await (const event of stream({ signal, onDispatch() {
+      onSent?.();
+      if (++requests > 1) throw new Error('probe_duplicate_request');
+    } })) {
+      if (event.type === 'done') terminals++;
+      onEvent(event);
+    }
+  };
+  let cancel;
+  try {
+    signal.throwIfAborted();
+    await Promise.race([run(), new Promise((_, reject) => {
+      timer = setTimeout(() => { reject(new Error('probe_timeout')); controller.abort(); }, timeoutMs);
+      cancel = () => reject(new Error('probe_cancelled'));
+      signal.addEventListener('abort', cancel, { once: true });
+    })]);
+    if (signal.aborted) throw new Error('probe_cancelled');
+    return { requests, terminals };
+  } finally {
+    clearTimeout(timer);
+    if (cancel) signal.removeEventListener('abort', cancel);
+  }
+}
+
 class WebReadiness {
   constructor({ directory, pool, mode, timeoutMs = 60000, clientFactory = config => new IMAWebAgentClient(config) }) {
     if (mode && !['classic_knowledge', 'knowledge_agent'].includes(mode)) throw new Error('不支持的网页问答模式');
@@ -29,8 +57,9 @@ class WebReadiness {
       store.settings.webMode = mode || (directory.wasExisting ? 'classic_knowledge' : 'knowledge_agent');
       directory._writeStore();
     }
-    this.pool.webReadiness = account => !account.disabled && !this.pool.refreshJournal?.unconfirmed(account.id) && !account.maintenanceOperation &&
-      account.cooldownUntil <= this.pool.now() && validProof(account) &&
+    this.pool.webReadiness = (account, { ignoreTransient = false } = {}) => !account.disabled && account.knowledgeReady !== false &&
+      !this.pool.refreshJournal?.unconfirmed(account.id) &&
+      (ignoreTransient || (!account.maintenanceOperation && account.cooldownUntil <= this.pool.now())) && validProof(account) &&
       !['auth_expired', 'auth_rejected'].includes(this.directory.getAccount(account.id)?.runtime?.lastCheckCode);
     this.sync();
   }
@@ -73,7 +102,7 @@ class WebReadiness {
         expiredAccounts++;
       }
       const maxConcurrent = account ? (this.pool.accountCapacity?.(account, { mode: this.mode }) ?? account.maxConcurrent ?? 1) : 1;
-      const schedulable = Boolean(this.directory.persistenceReady !== false && account && !account.disabled && !account.maintenanceOperation &&
+      const schedulable = Boolean(this.directory.persistenceReady !== false && account && !account.disabled && account.knowledgeReady !== false && !account.maintenanceOperation &&
         !needsLogin &&
         account.activeRequests < maxConcurrent && (!this.pool.elastic || this.pool._slotAvailable(account, false, { mode: this.mode })) && account.cooldownUntil <= this.pool.now() &&
         (this.mode === 'classic_knowledge' || qualified));
@@ -87,13 +116,13 @@ class WebReadiness {
           account?.cooldownUntil > this.pool.now() ? 'cooling' : schedulable ? 'ready' : 'pending',
         reason: needsLogin ? row.health.last_check_code : job?.code || (qualified ? 'ok' : 'qualification_required') };
     });
-    const eligible = this.pool.accounts.filter(account => this.directory.persistenceReady !== false && !account.disabled && !account.maintenanceOperation &&
+    const eligible = this.pool.accounts.filter(account => this.directory.persistenceReady !== false && !account.disabled && account.knowledgeReady !== false && !account.maintenanceOperation &&
       states.find(state => state.id === account.id)?.state !== 'needs_login' &&
       account.cooldownUntil <= this.pool.now() && (this.mode === 'classic_knowledge' || validProof(account)));
     const totalCapacity = account => Math.max(this.pool.accountCapacity?.(account, { mode: this.mode }) ?? account.maxConcurrent ?? 1,
       this.pool.kernelAccountCapacity?.(account) ?? 0);
     const capacity = eligible.reduce((sum, account) => sum + totalCapacity(account), 0);
-    const knowledgeAgentCapacity = this.pool.accounts.filter(account => this.directory.persistenceReady !== false && !account.disabled && !account.maintenanceOperation &&
+    const knowledgeAgentCapacity = this.pool.accounts.filter(account => this.directory.persistenceReady !== false && !account.disabled && account.knowledgeReady !== false && !account.maintenanceOperation &&
       states.find(state => state.id === account.id)?.state !== 'needs_login' &&
       account.cooldownUntil <= this.pool.now() && validProof(account)).reduce((sum, account) => sum + (this.pool.accountCapacity?.(account, { mode: 'knowledge_agent' }) ?? account.maxConcurrent ?? 1), 0);
     return { mode: this.mode, generation: this.appliedGeneration, capacity: this.pool.capCapacity?.(capacity) ?? capacity, knowledgeAgentCapacity: this.pool.capCapacity?.(knowledgeAgentCapacity) ?? knowledgeAgentCapacity,
@@ -118,7 +147,6 @@ class WebReadiness {
     const job = { running: true, code: 'probe_in_progress', commitApplied: false, controller };
     this.jobs.set(id, job);
     account.maintenanceOperation = 'qualification';
-    let timer;
     try {
       // Quarantine before dispatch, including revalidation in classic mode.
       await this.directory.beginWebQualification(id);
@@ -129,20 +157,15 @@ class WebReadiness {
       // sync can persist pool observations; bind only after those synchronous writes.
       const expected = this.directory.webQualificationBinding(id);
       const client = this.clientFactory(config);
-      let requests = 0, terminals = 0, answerLength = 0, knowledge = false;
-      const run = async () => {
-        for await (const event of client.streamAsk({ question, signal: controller.signal, mode: 'knowledge_agent', allowAuthRefresh: false,
-          onDispatch: () => { observer.sent?.(); requests++; if (requests > 1) throw new Error('probe_duplicate_request'); } })) {
+      let answerLength = 0, knowledge = false;
+      const { requests, terminals } = await runOneQuestionProbe({
+        controller, timeoutMs: this.timeoutMs, onSent: () => observer.sent?.(),
+        stream: options => client.streamAsk({ ...options, question, mode: 'knowledge_agent', allowAuthRefresh: false }),
+        onEvent(event) {
           if (event.type === 'delta') answerLength += String(event.text || '').trim().length;
           if (event.type === 'sources') knowledge ||= event.sources?.length > 0 && (event.sourceKinds || [event.sourceKind]).includes('knowledge');
-          if (event.type === 'done') terminals++;
-        }
-      };
-      await Promise.race([run(), new Promise((_, reject) => {
-        timer = setTimeout(() => { reject(new Error('probe_timeout')); controller.abort(); }, this.timeoutMs);
-        controller.signal.addEventListener('abort', () => reject(new Error('probe_cancelled')), { once: true });
-      })]);
-      if (controller.signal.aborted) throw new Error('probe_cancelled');
+        },
+      });
       if (requests !== 1 || terminals !== 1 || !answerLength || !knowledge) throw new Error('probe_evidence_insufficient');
       const proof = { contract: knowledgeAgentContractDigest(), principalFingerprint: config.principalFingerprint,
         scope: hash(config.knowledgeBaseId), verifiedAt: new Date().toISOString(), requests, terminals };
@@ -160,7 +183,6 @@ class WebReadiness {
         catch { job.code = 'pool_sync_failed'; }
       }
     } finally {
-      clearTimeout(timer);
       controller.abort();
       job.running = false;
       if (job.code === 'pool_sync_failed') {
@@ -209,4 +231,4 @@ class WebReadiness {
       activated };
   }
 }
-module.exports = { WebReadiness, DEFAULT_QUESTION, validProof };
+module.exports = { WebReadiness, DEFAULT_QUESTION, validProof, runOneQuestionProbe };
