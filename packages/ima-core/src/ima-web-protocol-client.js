@@ -634,15 +634,51 @@ class IMAWebProtocolClient {
     this.#knowledgeHistories.set(history, { at: this.#now(), consumed: false });
     return history;
   }
+  async #readScopedAgentHistory(sessionId, knowledgeBaseId, signal, missingOnInvalid = false) {
+    const request = buildGeneralHistoryRequest({ sessionId });
+    const payload = await this.#json(PATHS.history, request, { signal });
+    try {
+      return projectScopedAgentHistory(payload, sessionId, knowledgeBaseId);
+    } catch (error) {
+      if (missingOnInvalid && error instanceof IMAWebContractError) return null;
+      throw error;
+    }
+  }
   async getScopedAgentSessionHistory({ sessionId, knowledgeBaseId, library, signal } = {}) {
-    const request = buildGeneralHistoryRequest({sessionId});
     const kb = this.#resolveLibrary(knowledgeBaseId, library);
     // Reading itself grants no lease or pending reconciliation. Only the
     // distinct scoped restore path may combine this private, short-lived
     // receipt with host-owned principal and per-turn checkpoint evidence.
-    const history = projectScopedAgentHistory(await this.#json(PATHS.history, request, {signal}), request.session_id, kb);
+    const history = await this.#readScopedAgentHistory(sessionId, kb, signal);
     this.#scopedAgentHistories.set(history, {at:this.#now(),consumed:false});
     return history;
+  }
+  async lookUpScopedAgentAnswer({ checkpoint, library, signal } = {}) {
+    const saved = scopedCheckpoints.normalizeScopedAgentCheckpoint(checkpoint);
+    const pending = saved?.attempts.at(-1);
+    if (pending?.status !== 'pending') fail('ima_web_checkpoint_invalid');
+    if (!this.#principal || saved.principalFingerprint !== this.#principal) fail('ima_web_principal_unproved');
+    this.validateKnowledgeBaseSelection({ library });
+    if (library.knowledgeBaseId !== saved.knowledgeBaseId) return { status: 'missing' };
+
+    const history = await this.#readScopedAgentHistory(saved.sessionId, saved.knowledgeBaseId, signal, true);
+    const turn = history?.turns.find(turn => turn.clientId === pending.clientId);
+    if (!turn || checkpoints.digestText(turn.question) !== pending.questionDigest
+      || turn.reportedModelType !== pending.selection.modelInfo.model_type) return { status: 'missing' };
+    if (turn.completionStatus === 'in_progress') return { status: 'generating' };
+    if (turn.contentStatus === 'unsupported' || !['succeeded', 'failed'].includes(turn.completionStatus)) {
+      return { status: 'missing' };
+    }
+
+    const settled = { ...pending, status: turn.completionStatus, completionCode: turn.completionCode,
+      answerDigest: checkpoints.digestText(turn.answer) };
+    const next = scopedCheckpoints.normalizeScopedAgentCheckpoint({
+      ...saved, attempts: [...saved.attempts.slice(0, -1), settled],
+    });
+    if (!next) return { status: 'missing' };
+    if (settled.status === 'failed') return { status: 'failed', completionCode: settled.completionCode, checkpoint: next };
+    const { answer, citationMap, sources, knowledgeEvidence } = turn;
+    return { status: 'answered', answer, citationMap, sources, ...(knowledgeEvidence ? { knowledgeEvidence } : {}), checkpoint: next };
   }
   getKnowledgeSessionCheckpoint({ session } = {}) {
     const selection = this.#sessions.get(session);

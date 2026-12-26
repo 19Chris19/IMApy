@@ -15,8 +15,8 @@
     {
       "file": "packages/ima-core/src/ima-web-protocol-client.js",
       "originalSha256": "420b09e44583ae4dd60b56eb1ec765a9baa88ec745e22361f5db25c27b1eac8a",
-      "currentSha256": "f4b613b9c6338eba934fc14d1920658a30e4bdbaf95aed17c441cffa317c57bb",
-      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration. Filter the official built-in model catalog per row while preserving model references and the catalog digest format; synthetic only. Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only."
+      "currentSha256": "9505bd2aa0902de15d6c76f3f44715da4c3071327fe6e4ce88ae21890f0de929",
+      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration. Filter the official built-in model catalog per row while preserving model references and the catalog digest format; synthetic only. Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only. Reconcile a scoped pending attempt from exact read-only Session history. Synthetic only."
     },
     {
       "file": "packages/ima-core/src/scoped-agent-checkpoint.js",
