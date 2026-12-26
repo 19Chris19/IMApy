@@ -89,7 +89,7 @@ rehearse('rollback is refused until a person signs in again; backup and restore 
   assert.equal((await command(['adopt', '--config', fixture.config, '--check'])).value.accounts.unconfirmedRefresh, 1);
   const out = path.join(fixture.directory, 'backup'), target = path.join(fixture.directory, 'restored');
   const saved = await command(['backup', '--config', fixture.config, '--out', out]);
-  assert.equal(saved.value.counts.accounts.unconfirmedRefresh, 1); assert.deepEqual(saved.value.notIncluded, []);
+  assert.equal(saved.value.counts.accounts.unconfirmedRefresh, 1); assert.deepEqual(saved.value.notIncluded, ['accounts.json.history.jsonl']);
   const restored = await command(['restore', '--from', out, '--state-dir', target]);
   assert.equal(restored.value.counts.accounts.unconfirmedRefresh, 1);
   assert.equal(fs.statSync(path.join(target, path.basename(markerFile(fixture)))).mode & 0o777, 0o600);

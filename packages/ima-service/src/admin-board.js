@@ -5,7 +5,6 @@ const { operationsReadiness } = require('./operations/runtime-view');
 const HOUR = 3_600_000;
 const RETAIN_HOURS = 48;
 const ACCOUNT_STATES = new Set(['available', 'answering', 'resting', 'unconfirmed', 'needs_login', 'disabled', 'checking']);
-const AUTH_FAILURES = new Set(['auth_expired', 'auth_rejected', 'refresh_unconfirmed']);
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const text = value => typeof value === 'string' && value.length ? value : null;
 function instant(value) {
@@ -79,7 +78,7 @@ function taskIndex(store, now) {
     entries.delete(id);
     if (!task) return;
     const { trace = {}, status } = task;
-    const accountId = text(task.upstreamBinding?.accountId || task.pairReceipt?.accountId);
+    const accountId = text(task.accountId || task.upstreamBinding?.accountId || task.pairReceipt?.accountId);
     const start = count(trace.executionStartedAt);
     const end = count(trace.terminalAt);
     let row;
@@ -166,19 +165,6 @@ function actionList(state, pool, readiness, enroll) {
   return actions;
 }
 
-function eventCode(event) {
-  switch (event.type) {
-    case 'account_checked': return 'check_ok';
-    case 'account_check_failed': return AUTH_FAILURES.has(event.meta?.code) ? 'login_failed' : 'check_failed';
-    case 'account_refresh_failed': return AUTH_FAILURES.has(event.meta?.code) ? 'login_failed' : null;
-    case 'account_disabled':
-    case 'duplicate_ima_identity_disabled': return 'disabled';
-    case 'account_enabled': return 'enabled';
-    case 'knowledge_agent_qualified': return 'test_ok';
-    default: return null;
-  }
-}
-
 function modelFacts(kernel) {
   const status = kernel?.adminStatus?.();
   const followOfficial = status?.policy?.followOfficial === true;
@@ -213,12 +199,12 @@ function serviceState({ hasEvidence, configured, total, maintenance, ready, limi
 
 function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kernel, durableTasks,
   sharedKnowledgeBaseId, enrollmentManager, maintenance = () => false, accountEvidence = loadAccountEvidence(),
-  now = Date.now }) {
+  now = Date.now, accountHistory }) {
   const stats = taskIndex(durableTasks?.store, now);
   return function snapshot(utcOffset = 0) {
     const time = now();
     const configured = Boolean(sharedKnowledgeBaseId);
-    const rows = accountDirectory.listAccounts({ includeEvents: true });
+    const rows = accountDirectory.listAccounts();
     const raw = new Map((accountDirectory.load?.().accounts || []).map(row => [row.id, row]));
     const byId = new Map((pool?.accounts || []).map(row => [row.id, row]));
     const ready = operationsReadiness(webReadiness?.snapshot(), pool, kernel);
@@ -235,7 +221,11 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       items.push(row);
       activeByAccount.set(row.accountId, items);
     }
-    const events = [];
+    const boardCode = { needs_login: 'login_failed', available: 'enabled' };
+    const events = (accountHistory?.changes || []).slice(-20).reverse().map(change => ({
+      at: change.at, code: boardCode[change.to] || change.to, accountId: change.accountId,
+      accountName: accountHistory.accounts.get(change.accountId)?.name ?? accountHistory.names.get(change.accountId), detail: null,
+    }));
     let needsAttention = false;
     const accounts = rows.map(row => {
       const pooled = byId.get(row.id);
@@ -248,16 +238,6 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       const answeringCount = count(pooled?.activeRequests);
       const hasAllStarts = active.length === answeringCount && answeringCount > 0;
       const resting = count(pooled?.cooldownUntil);
-      for (const event of row.events || []) {
-        const code = eventCode(event), at = instant(event.at);
-        if (code && at) events.push({ at, code, accountId: row.id, accountName: row.name, detail: null });
-      }
-      const addedAt = instant(row.createdAt);
-      if (addedAt) events.push({ at: addedAt, code: 'added', accountId: row.id, accountName: row.name, detail: null });
-      const failedAt = instant(observed?.loginFailedAt);
-      if (failedAt && !events.some(event => event.accountId === row.id && event.code === 'login_failed' && event.at === failedAt)) {
-        events.push({ at: failedAt, code: 'login_failed', accountId: row.id, accountName: row.name, detail: null });
-      }
       return {
         id: row.id, name: row.name, state,
         evidence: { kind: text(observed?.evidence?.kind), at: instant(observed?.evidence?.at) },
@@ -267,7 +247,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
             active.some(row => row.status === 'running') ? 'waiting' : 'preparing' : null } : null,
         restingUntil: state === 'resting' && resting > time ? instant(resting) : null,
         loginExpiresAt: instant(observed?.loginExpiresAt),
-        loginFailedAt: failedAt, loginFailedBy: text(observed?.loginFailedBy),
+        loginFailedAt: instant(observed?.loginFailedAt), loginFailedBy: text(observed?.loginFailedBy),
         limit: count(policyReady.get(row.id)?.maxConcurrent),
         today: accountToday(today, row.id, !unknownToday),
         actions: actionList(state, pooled, webReadiness, Boolean(enrollmentManager)),
@@ -297,7 +277,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       models: modelFacts(kernel),
       library: { configured, name: null, accessible: access.includes(true) ? true :
         access.length > 0 && access.every(value => value === false) ? false : null },
-      events: events.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 20),
+      events,
     };
   };
 }

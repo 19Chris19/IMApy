@@ -261,3 +261,11 @@ whole robot contract suite runs once more with the switch on.
 - With the switch on, history messages carry a `taskId` and long answers are no longer cut
   at 8000 characters. When tasks cannot be stored, new questions get 503
   `task_store_unavailable` and their key is not claimed.
+
+## 完整记录与请求收据
+
+已结束的完整记录一般保留 24 小时。达到 500 条时，新请求可将最老且已处理完收尾的任务提前压成收据。收据保留请求键和双路配对信息。收尾中的任务要等 `completion` 和 `bindingPending` 处理完。
+
+收据在任务结束满 30 天后清理。达到 10,000 条时，新请求优先腾出最老一条已经结束超过 48 小时的可删收据。双路配对在保留期内受保护。仅到了一腿的配对在该任务结束满 30 天后可清理。找不到符合条件的记录时返回 `task_capacity`。一轮自动清理最多处理 16 条。
+
+请求键在收据留存期间仍防重复。收据删除之后，同一个请求键会被当作新提问。
