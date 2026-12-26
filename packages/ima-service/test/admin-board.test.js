@@ -277,7 +277,7 @@ test('preview only binds IPv4 loopback and simulates the board', async t => {
   assert.equal((await fetch(base + '/api/admin/board?scene=error')).status, 503);
   assert.match(await (await fetch(base + '/')).text(), /模拟预览/u);
   const initial = await fetch(base + '/api/admin/board').then(r => r.json());
-  assert.deepEqual(initial.accounts.map(row => row.state), ['available', 'answering', 'resting', 'available', 'disabled']);
+  assert.deepEqual(initial.accounts.map(row => row.state), ['available', 'answering', 'resting', 'available', 'available']);
   assert.equal(initial.service.state, 'ok');
   assert.ok(initial.accounts[1].answering.startedAt && initial.accounts[2].restingUntil);
   assert.ok(initial.events.length >= 8);

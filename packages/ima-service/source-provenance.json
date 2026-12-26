@@ -44,8 +44,8 @@
    "path": "Dockerfile",
    "sourceSha256": "e045f6f22252945cb0ec9ed35250dc1479776b96211500c556167e684e07e8cd",
    "changed": true,
-   "sha256": "59e2aef382545004d399d17549f835b2ad745c512ec3da7e2da5d22055f019a7",
-   "reason": "从仓库根目录构建，带上 ima-core；补运维命令；带上 ima-login"
+   "sha256": "fd07671a4ed3c4b4901dbf01a787a2dabf486453127f996372b534e66c119c6a",
+   "reason": "从仓库根目录构建，带上 ima-core；补运维命令；带上 ima-login；带上 ima-dispatch"
   },
   {
    "path": "LICENSE",
@@ -1268,8 +1268,8 @@
    "path": "test/air-startup-acceptance.test.js",
    "sourceSha256": "fddf5e17779c43bf954a328c6e1b7a809531ca95b0ba1bc8f28e139f75c91e34",
    "changed": true,
-   "sha256": "b72e6022df209f32e6fe7f227a02cd5e50667ced8bfd1ba5bea323bb785a9cd6",
-   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口；镜像与单独安装的布局带上 ima-login"
+   "sha256": "295c60ad4492260439857d6bae5a508d8bf9ab89e20a224b85f64f93184b886d",
+   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口；镜像与单独安装的布局带上 ima-login；带上 ima-dispatch"
   },
   {
    "path": "test/answer-markdown.test.js",
