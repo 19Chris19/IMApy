@@ -111,16 +111,27 @@ const STATES = {
     async enter({ service, fixture, kill, selection }) {
       fixture.hold();
       const sent = await service.submit(await service.conversation(), 'kernel question', { modelSelection: selection });
-      await until(async () => (await service.task(sent.value.task.id)).value.task.status === 'running', 'sent');
+      await until(async () => (await service.task(sent.value.task.id)).value.snapshot.events.some(event => event.event === 'delta'), 'first delta');
       await kill();
       return [[sent, 'indeterminate']];
     },
-    // The conversation stays closed for new questions instead of repeating the unknown one.
-    async after({ service, sent, selection }) {
-      const [[first]] = sent, again = await service.submit(first.value.task.conversationId, 'must not be sent', { modelSelection: selection });
+    async after({ service, sent, selection, fixture, sameVersion }) {
+      const [[first]] = sent;
+      const text = sameVersion ? 'A new question after the interrupted task' : 'must not be sent';
+      const again = await service.submit(first.value.task.conversationId, text, { modelSelection: selection });
       const { task } = await service.finished(again.value.task.id);
-      assert.equal(task.status, 'failed'); assert.equal(task.trace.dispatchedAt, null);
-      return task.trace.terminalReason;
+      if (!sameVersion) {
+        assert.equal(task.status, 'failed'); assert.equal(task.trace.dispatchedAt, null);
+        return task.trace.terminalReason;
+      }
+      assert.equal(task.status, 'succeeded');
+      const questions = fixture.questions();
+      const old = questions.filter(row => row.question === 'kernel question');
+      const fresh = questions.filter(row => row.question.endsWith(text));
+      assert.equal(old.length, 1);
+      assert.equal(fresh.length, 1);
+      assert.notEqual(fresh[0].session, old[0].session);
+      return task.status;
     },
   },
   'a direct question in progress': {
@@ -175,7 +186,7 @@ async function rehearse(t, writer, reader, state) {
       assert.equal(again.value.task.id, task.id, 'the original key returns the original task');
     }
     const recovered = comparable(await view(next, where));
-    return { service: next, outcomes, recovered, after: await state.after?.({ service: next, sent: left, selection }) };
+    return { service: next, outcomes, recovered, after: await state.after?.({ service: next, sent: left, selection, fixture: where, sameVersion: writer === reader }) };
   };
   // Clones the crash before anybody recovers it.
   const other = await clone(t, fixture);

@@ -288,7 +288,7 @@ test('same-account scoped session switches while old entry remains, with two fol
   privateFieldsAbsent(after, f.customRef);
 });
 
-test('missing saved model retains restore error, but new conversations still use the same published ref', async t => {
+test('missing saved model starts a new Session and keeps the same published ref', async t => {
   const f = await sandbox(t);
   await f.enable();
   f.official.disabled = true;
@@ -300,10 +300,11 @@ test('missing saved model retains restore error, but new conversations still use
   assert.equal(caps.defaultSelection.modelRef, f.ref);
   assert.equal(caps.models.find(m => m.modelRef === f.ref).name, COVER_NAME);
   const before = f.dispatches.length;
+  const oldSession = f.dispatches.at(-1).sessionId;
   const follow = await f.observe(await f.submit({ id: first.cid }));
-  assert.equal(follow.task.status, 'failed');
-  assert.ok(follow.snapshot.events.some(row => row.data?.failureReason === 'ima_web_model_unavailable'));
-  assert.equal(f.dispatches.length, before);
+  assert.equal(follow.task.status, 'succeeded');
+  assert.equal(f.dispatches.length, before + 1);
+  assert.notEqual(f.dispatches.at(-1).sessionId, oldSession);
   assert.equal((await f.observe(await f.submit())).task.status, 'succeeded');
   assert.equal(f.dispatches.at(-1).type, 1000000);
   assert.equal((await f.api(f.backupPath, { method: 'DELETE' })).value.state, 'found');
@@ -402,16 +403,28 @@ test('enable on fresh policy is readable by older code and legacy policy writes 
   assert.equal(f.history.changes.length, 0);
 });
 
-test('disconnect after sending a backup question records indeterminate and never resends', async t => {
+test('a disconnected backup checks history and sends again only once in a new Session', async t => {
   const f = await sandbox(t);
   await f.enable();
   f.controls.noOfficial = true;
   await f.refresh();
   f.controls.disconnected = true;
-  const result = await f.observe(await f.submit());
+  const receipt = await f.submit();
+  const manager = f.app.locals.durableQATasks, id = receipt.value.task.id;
+  for (const index of [0, 1]) {
+    const read = () => manager.store.tasks.get(id).attempts[index]?.lookup?.count;
+    for (let i = 0; i < 200 && !read(); i++) await wait();
+    assert.equal(read(), 1);
+    const now = manager.store.now();
+    manager.store.now = () => now + 5000;
+    manager.pump();
+  }
+  const result = await f.observe(receipt);
   assert.equal(result.task.status, 'indeterminate');
-  assert.equal(f.dispatches.length, 1);
-  assert.equal(f.dispatches[0].type, 1000000);
+  assert.deepEqual(f.dispatches.map(row => row.type), [1000000, 1000000]);
+  assert.notEqual(f.dispatches[0].sessionId, f.dispatches[1].sessionId);
+  assert.deepEqual(manager.store.tasks.get(id).attempts.map(row => [row.lookup.result, row.lookup.count]),
+    [['missing', 2], ['missing', 2]]);
 });
 
 test('official renumbering follows the unique name and hiding the covered ref hides both routes', async t => {
@@ -451,12 +464,20 @@ test('elastic congestion uses backup, ordinary start spacing waits and 429 cools
   lease.release();
   scheduler.state(f.backup).nextStartAt = 0;
   f.controls.httpStatus = 503;
-  assert.equal((await f.observe(await f.submit())).task.status, 'indeterminate');
+  const unavailable = await f.submit();
+  assert.equal(unavailable.status, 202);
+  const manager = f.app.locals.durableQATasks;
+  const ended = () => manager.store.tasks.get(unavailable.value.task.id)?.attempts?.[0]?.endedAt;
+  for (let i = 0; i < 200 && !ended(); i++) await wait();
+  assert.ok(ended());
+  scheduler.state(f.backup).nextStartAt = 0;
+  manager.pump();
+  assert.equal((await f.observe(unavailable)).task.status, 'failed');
   assert.equal(scheduler.state(f.backup).failureStreak, 0);
   scheduler.state(f.backup).nextStartAt = 0;
   f.controls.httpStatus = 429;
   const started = await f.submit();
-  assert.equal((await f.observe(started)).task.status, 'indeterminate');
+  assert.equal((await f.observe(started)).task.status, 'failed');
   assert.equal(scheduler.state(f.backup).reason, 'rate_limited');
   assert.equal(f.kernel.routes(f.pool.accounts, options.modelSelection, false).length, 0);
 });

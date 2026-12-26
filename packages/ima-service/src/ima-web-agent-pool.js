@@ -433,13 +433,26 @@ class IMAWebAgentPool {
       && !(options.retrievalPolicy && this.policyEligibility && !this.policyEligibility(account, { ...options, ignoreTransient }));
   }
 
+  dispatchRoutes(options) {
+    const routes = this._modelRoutes({ ...options, accountId: undefined });
+    return routes.sort((left, right) => this._compareAccounts(left.account, right.account, this.imapyKernel.policy.backup?.accountId)).map(route => {
+      const account = route.account;
+      const same = account.id === options.accountId;
+      const sessionBusy = this.elastic && same && options.sessionId && this.activeSessions.has(this._sessionKey(account, options));
+      return { accountId: account.id, kind: route.backup ? 'backup' : 'official', modelRef: route.modelRef,
+        state: this._outOfService(account) || account.cooldownUntil > this.now()
+          ? 'down' : account.maintenanceOperation || sessionBusy || !this._slotAvailable(account, false, { ...options, modelRoute: route }) ? 'busy' : 'ready' };
+    });
+  }
+
   _modelRoutes(options, pair = this._parallelPair(options)) {
     const preferred = options.accountId;
     const accounts = this.accounts.filter(account =>
       (!preferred || [account.id, account.name].includes(preferred)) &&
       this._requestEligible(account, { ...options, modelSelection: undefined }, undefined, true) &&
       this._pairEligible(account, pair, options));
-    return this.imapyKernel?.routes?.(accounts, options.modelSelection, options.sourceIntent === 'web_requested', true, Boolean(this.elastic)) || [];
+    const routes = this.imapyKernel?.routes?.(accounts, options.modelSelection, options.sourceIntent === 'web_requested', true, Boolean(this.elastic)) || [];
+    return options.dispatchKind ? routes.filter(route => route.backup === (options.dispatchKind === 'backup')) : routes;
   }
 
   _runnableAccount(options = {}, routes) {
@@ -817,6 +830,10 @@ class IMAWebAgentPool {
     return account ? this._reserveAccount(account) : null;
   }
 
+  _compareAccounts(left, right, lastAccountId) {
+    return Number(left.id === lastAccountId) - Number(right.id === lastAccountId) || left.lastUsedAt - right.lastUsedAt;
+  }
+
   _findAvailableAccount(eligible = () => true, options = {}, routeFor = () => undefined, lastAccountId) {
     const now = this.now();
     return this.accounts
@@ -827,7 +844,7 @@ class IMAWebAgentPool {
       .filter((account) => !account.maintenanceOperation)
       .filter((account) => this._slotAvailable(account, true, { ...options, modelRoute: routeFor(account) }))
       .filter((account) => account.cooldownUntil <= now)
-      .sort((left, right) => Number(left.id === lastAccountId) - Number(right.id === lastAccountId) || left.lastUsedAt - right.lastUsedAt)[0] || null;
+      .sort((left, right) => this._compareAccounts(left, right, lastAccountId))[0] || null;
   }
 
   _reserveAccount(account, beforeNotify) {

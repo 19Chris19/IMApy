@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { IMAWebProtocolClient } = require('../../ima-core');
+const { IMAWebProtocolClient, normalizeScopedAgentCheckpoint } = require('../../ima-core');
 const { mergeImaClientIdentity } = require('./air/ima-client-identity');
 const { readDeviceContexts } = require('./device-context-store');
 const { parseIMAWebAgentStream } = require('../../ima-core/src/ima-upstream-protocol');
@@ -551,6 +551,35 @@ class ImapyKernel {
     if (!this.routes(eligible, s, web, false, true).length) throw fault('model_selection_unavailable');
     return s;
   }
+  dispatchSessionReady({ accountId, sessionId, kernelVersion, kernelCheckpoint }) {
+    if (!sessionId || kernelVersion !== VERSION) return false;
+    const saved = normalizeScopedAgentCheckpoint(kernelCheckpoint);
+    const last = saved?.attempts.at(-1);
+    if (saved?.sessionId !== sessionId || !['succeeded', 'failed'].includes(last?.status) ||
+      saved.attempts.some(attempt => attempt.completionCode === 1402)) return false;
+    const account = this.pool.accounts.find(a => a.id === accountId);
+    const catalog = account && this.cached(account, true);
+    return Boolean(catalog && [...catalog.models, ...(catalog.customModels || [])]
+      .some(model => model.modelRef === saved.selection.modelRef));
+  }
+
+  async lookupAnswer(accountId, binding, signal) {
+    const account = this.pool.accounts.find(a => a.id === accountId);
+    const checkpoint = binding?.kernelCheckpoint;
+    if (!account || !checkpoint || binding.accountId !== accountId) return { status: 'missing' };
+    const key = this.key(account);
+    const client = this.protocolFactory({ headers: this.protocolHeaders(account),
+      principalFingerprint: protocolPrincipal(account.principalFingerprint), now: this.now,
+      fetchImpl: (url, options) => {
+        if (this.key(account) !== key) throw fault('credential_generation_stale');
+        return account.client._fetch(url, options);
+      },
+    });
+    const catalog = await client.listKnowledgeBases({ signal });
+    const library = client.selectKnowledgeBase({ catalog, knowledgeBaseId: checkpoint.knowledgeBaseId });
+    return client.lookUpScopedAgentAnswer({ checkpoint, library, signal });
+  }
+
   async *stream(a, options) {
     const requested = selection(options.modelSelection), key = this.key(a), signal = options.signal;
     const route = options.modelRoute || this.routes([a], requested, options.sourceIntent === 'web_requested', true)[0];
@@ -632,7 +661,7 @@ class ImapyKernel {
     options.onSession?.(session.sessionId, { answerProfile: 'ima_agent_auto' });
     const modelSelection = { ...requested, modelRef: route.publicRef, name: route.name, kernelVersion: VERSION, reported: null };
     yield { type: 'selection', modelSelection };
-    for await (const event of client.streamAsk({ session, question: options.question, clientId: options.requestId || randomUUID(), signal, timeoutMs: null,
+    for await (const event of client.streamAsk({ session, question: options.question, clientId: options.wireClientId || options.requestId || randomUUID(), signal, timeoutMs: null,
       onCheckpoint: saved => { if (this.key(a) !== key) throw fault('credential_generation_stale');
         options.onKernelCheckpoint?.({ kernelVersion: VERSION, kernelCheckpoint: saved, sessionId: session.sessionId, sessionAnswerProfile: 'ima_agent_auto' }); return { committed: true }; } })) {
       if (this.key(a) !== key) throw fault('credential_generation_stale');

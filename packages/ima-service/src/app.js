@@ -173,12 +173,13 @@ function createApp({
         conversations, queue: askQueue, accountPool: imaWebAgentClient, operationsMetrics,
         mode: webReadiness?.mode || config.webAgent?.mode,
         routingOptions: task => botRoutingOptions(task.input.botContract, task.applicationKey || task.scope, task.ownerKey),
-        execute: ({ task, askTrace, kernelScopeRef, signal, res, accountLease, conversationStore: taskConversations, onDispatch, onUpstreamEvent, onUpstreamBinding, onUpstreamActivity }) => dispatchAsk({
+        execute: ({ task, askTrace, kernelScopeRef, signal, res, accountLease, conversationStore: taskConversations, onDispatch, onUpstreamEvent, onUpstreamBinding, onUpstreamActivity, upstreamQuestion, wireClientId, onAttemptError, recovered, skip }) => dispatchAsk({
           config, imaClient, imaWebAgentClient, localRagClient, mimoClient, isSse: true,
           history: conversations.getHistory(task.input.conversationId, task.ownerKey),
           question: task.input.question,
           modelSelection: task.input.modelSelection, kernelScopeRef,
-          upstreamQuestion: !task.input.modelSelection && task.input.source_intent === 'web_requested' ? `${task.input.question}${WEB_REQUESTED_SUFFIX}` : task.input.question,
+          upstreamQuestion: upstreamQuestion ?? (!task.input.modelSelection && task.input.source_intent === 'web_requested' ? `${task.input.question}${WEB_REQUESTED_SUFFIX}` : task.input.question),
+          wireClientId, onAttemptError, recovered, skip,
           sourceIntent: task.input.source_intent, requestId: task.id, req: {}, res, signal,
           askTrace,
           botContract: task.input.botContract, botCompatibility, recentContextConsumer, observation: observer, operationsMetrics,
@@ -1084,7 +1085,7 @@ async function handleStreamingWebAgentAsk(context) {
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
-  writeSse(res, 'conversation', { conversationId, requestId });
+  if (!context.recovered) writeSse(res, 'conversation', { conversationId, requestId });
 
   try {
     const upstream = conversationStore.getUpstream(conversationId, ownerKey);
@@ -1109,11 +1110,22 @@ async function handleStreamingWebAgentAsk(context) {
     let terminals = 0;
     let modelSelection; let kernelEvidence;
     const answerTextStream = createAnswerTextStream({ preserveCitations: !context.botContract });
-    for await (const event of imaWebAgentClient.streamAsk({
+    let skip = context.skip ?? 0;
+    const emitDelta = text => {
+      const visible = text.slice(skip);
+      skip = Math.max(0, skip - text.length);
+      if (visible) writeSse(res, 'delta', { text: visible, requestId });
+    };
+    const recoveredEvents = function* (found) {
+      yield { type: 'sources', sources: found.sources, citationMap: found.citationMap };
+      yield { type: 'delta', text: found.answer };
+      yield { type: 'done', citationMap: found.citationMap };
+    };
+    for await (const event of context.recovered ? recoveredEvents(context.recovered) : imaWebAgentClient.streamAsk({
       ...botRoutingOptions(context.botContract, context.applicationKey, context.ownerKey),
       ...(context.botContract ? { originalQuestion: question } : {}),
       question: upstreamQuestion,
-      ...(context.modelSelection ? { modelSelection: context.modelSelection, sourceIntent, requestId, kernelScopeRef: context.kernelScopeRef,
+      ...(context.modelSelection ? { modelSelection: context.modelSelection, sourceIntent, requestId, wireClientId: context.wireClientId, kernelScopeRef: context.kernelScopeRef,
         onKernelCheckpoint: binding => context.onUpstreamBinding?.({ accountId, ...binding }) } : {}),
       signal,
       ...(context.accountLease ? { accountLease: context.accountLease } : {}),
@@ -1193,7 +1205,7 @@ async function handleStreamingWebAgentAsk(context) {
         const safeText = answerTextStream.push(event.text);
         if (safeText) {
           answer += safeText;
-          writeSse(res, 'delta', { text: safeText, requestId });
+          emitDelta(safeText);
         }
       }
 
@@ -1206,9 +1218,8 @@ async function handleStreamingWebAgentAsk(context) {
     const finalText = answerTextStream.finish();
     if (finalText) {
       answer += finalText;
-      writeSse(res, 'delta', { text: finalText, requestId });
+      emitDelta(finalText);
     }
-
     if (context.durableTask && answer === '') throw new IMAUpstreamProtocolError('upstream_empty_answer');
     if (stages.has('answer')) emitStage('answer', 'completed');
     citationMap = chat.withDisplayNumbers(citationMap, answer);
@@ -1236,8 +1247,9 @@ async function handleStreamingWebAgentAsk(context) {
 
     return res.end();
   } catch (error) {
-    failAsk(context, error);
     observeExecution(context, 'upstream_stream', 'failure', error);
+    if (context.onAttemptError) return context.onAttemptError(error);
+    failAsk(context, error);
     writeSse(res, 'error', {
       error: signal?.aborted ? '请求处理超时，请稍后再试' : toUserSafeError(error),
       failureReason: signal?.aborted ? 'timeout' : classifyFailureReason(error),

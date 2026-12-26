@@ -1,0 +1,239 @@
+'use strict';
+
+const { classify, decide, LIMITS } = require('../../ima-dispatch');
+const { createAnswerTextStream } = require('./answer-text-stream');
+const { safeTaskFailureReason } = require('./durable-qa-failure');
+const { reasonOf } = require('./trail');
+const REPLAN = Symbol('dispatch_replan');
+const { TERMINAL, fault } = require('./durable-qa-store');
+
+const eligible = task => task.scope === 'ordinary' && task.input.modelSelection && !task.input.botContract;
+const lastAttempt = task => task.attempts?.at(-1);
+const answerEvents = new Set(['process', 'sources', 'delta', 'suggestions', 'selection', 'restart']);
+const shownText = task => task.events.slice(lastAttempt(task)?.eventStart ?? 0)
+  .filter(event => event.event === 'delta').map(event => event.data.text).join('');
+
+function snapshotEvents(task) {
+  const attempt = lastAttempt(task);
+  if (!attempt) return task.events;
+  return task.events.filter(event => event.id > attempt.eventStart || !answerEvents.has(event.event))
+    .map(event => task.snapshotAnswer !== undefined && event.event === 'delta'
+      ? { ...event, data: { ...event.data, text: event.id === task.snapshotDelta ? task.snapshotAnswer : '' } }
+      : event);
+}
+
+function upstreamQuestion(task, turns) {
+  const question = task.input.question;
+  if (lastAttempt(task).session !== 'new' || !turns.length) return question;
+  const intro = '以下是之前的对话，仅供理解，请勿重复回答。\n';
+  const end = '\n当前提问：';
+  let remaining = Math.min(LIMITS.recentChars, 2000 - Array.from(intro + end + question).length);
+  if (remaining <= 0) return question;
+  const context = [];
+  for (const turn of turns.slice(-LIMITS.recentTurns).reverse()) {
+    const text = Array.from('问：' + Array.from(turn.question).slice(0, 200).join('') + '\n');
+    if (text.length > remaining) break;
+    context.push({ question: text.join(''), answer: turn.answer }); remaining -= text.length;
+  }
+  for (const item of context) {
+    if (remaining <= 3) break;
+    const text = Array.from(item.answer).slice(0, remaining - 3);
+    item.answerLine = '答：' + text.join('') + '\n'; remaining -= text.length + 3;
+  }
+  return context.length ? intro + context.reverse().map(item => item.question + (item.answerLine || '')).join('') + end + question : question;
+}
+
+class TaskDispatch {
+  constructor(tasks) {
+    this.tasks = tasks;
+    this.oldRecovery = new Set();
+    this.waiting = new Map();
+    this.preparing = new Set();
+  }
+
+  recover(task) {
+    if (!task.attempts) return false;
+    if (task.rebinding) this.applyRebind(task.id);
+    if (lastAttempt(task)?.endedAt === null && lastAttempt(task).sentAt === null) {
+      this.tasks.store.update(task.id, row => {
+        row.attempts.pop();
+        delete row.bindingPending;
+        delete row.upstreamBinding;
+      }, true);
+    }
+    const current = this.tasks.store.tasks.get(task.id);
+    const attempt = lastAttempt(current);
+    if (attempt?.sentAt != null && attempt.endedAt == null) this.fail(task.id, null);
+    if (attempt?.sentAt != null && this.tasks.store.now() - task.createdAt > LIMITS.holdMs) this.oldRecovery.add(task.id);
+    return true;
+  }
+
+  situation(task) {
+    const { tasks } = this;
+    const upstream = tasks.conversations.getUpstream(task.input.conversationId, task.ownerKey);
+    const routes = tasks.accountPool.dispatchRoutes?.({ modelSelection: task.input.modelSelection, sourceIntent: task.input.source_intent,
+      mode: tasks.conversations.require(task.input.conversationId, task.ownerKey).mode, ...upstream }) ?? [];
+    const last = lastAttempt(task);
+    return { now: tasks.store.now(),
+      routes: last ? routes.filter(route => route.accountId === last.accountId && route.kind === last.kind) : routes,
+      conversation: { accountId: upstream.accountId || null,
+      sessionReady: tasks.accountPool.imapyKernel.dispatchSessionReady(upstream) },
+      waitingSince: last?.endedAt ?? task.createdAt, canReplace: task.input.answerRestart === true,
+      attempts: task.attempts.map(attempt => ({ ...attempt, sent: attempt.sentAt != null })),
+      round: 0, lookup: last?.lookup ?? null, canHold: false, cancelled: false };
+  }
+
+  earlierTask(task) {
+    for (const row of this.tasks.store.tasks.values()) {
+      const earlier = task.id === undefined || row.createdAt < task.createdAt ||
+        (row.createdAt === task.createdAt && row.id < task.id);
+      if (earlier && (task.attempts || row.attempts) && row.input.conversationId === task.input.conversationId &&
+        !TERMINAL.has(row.status)) return true;
+    }
+    return false;
+  }
+
+  queueOptions(task, plan, accountOptions) {
+    const { tasks } = this;
+    const choose = () => !tasks.holding && !this.earlierTask(task) && decide(this.situation(tasks.store.tasks.get(task.id)));
+    return {
+      isRunnable: () => { const choice = choose(); return choice && choice.action !== 'wait'; },
+      tryAcquire: () => {
+        const choice = choose();
+        if (!choice || choice.action === 'wait') return null;
+        if (choice.action !== 'ask') throw REPLAN;
+        Object.assign(plan, choice);
+        return tasks.accountPool.tryAcquireSlot({ ...accountOptions(), accountId: plan.accountId,
+          ...(plan.session === 'new' ? { sessionId: '', kernelVersion: undefined, kernelCheckpoint: undefined } : {}),
+          dispatchKind: plan.kind });
+      },
+    };
+  }
+
+  schedule(task) {
+    const { tasks } = this;
+    if (tasks.holding || tasks.controllers.has(task.id) || !task || TERMINAL.has(task.status)) return;
+    this.waiting.set(task.id, task);
+    if (!tasks.preparedModels.has(task.id)) {
+      if (this.preparing.has(task.id)) return;
+      this.preparing.add(task.id);
+      void tasks.accountPool.imapyKernel.prepare({}).then(() => tasks.preparedModels.add(task.id))
+        .catch(error => {
+          if (tasks.available && !tasks.holding && !TERMINAL.has(tasks.store.tasks.get(task.id)?.status)) {
+            tasks.terminal(task.id, 'failed', reasonOf(error.code) || 'execution_failed');
+          }
+        })
+        .finally(() => this.preparing.delete(task.id));
+      return;
+    }
+    if (this.earlierTask(task)) {
+      tasks.schedule(task, {});
+      return;
+    }
+    const last = lastAttempt(task);
+    const action = this.oldRecovery.has(task.id)
+      ? { action: 'look_up', afterMs: 0 }
+      : decide(this.situation(task));
+    if (action.action === 'finish') {
+      tasks.terminal(task.id, action.outcome === 'unknown' ? 'indeterminate' : 'failed',
+        action.outcome === 'unknown' ? 'execution_interrupted' : last?.reason || 'execution_failed');
+    } else if (action.action === 'look_up') {
+      if (this.oldRecovery.has(task.id) || (last.lookup?.at ?? last.endedAt) + action.afterMs <= tasks.store.now()) this.lookup(task, last);
+    } else if (action.action === 'ask' || action.action === 'wait') {
+      tasks.schedule(task, {});
+    }
+  }
+
+  begin(id, route) {
+    const { tasks } = this;
+    const task = tasks.store.update(id, row => {
+      const n = row.attempts.length + 1;
+      row.attempts.push({ n, step: route.step, kind: route.kind, accountId: route.accountId, session: route.session,
+        round: 0, at: tasks.store.now(), sentAt: null, trouble: null, endedAt: null, textShown: false, lookup: null,
+        eventStart: row.events.length });
+      if (n > 1 && row.input.answerRestart) tasks.store.addEvent(row, 'restart', { attempt: n });
+      if (route.session === 'new') {
+        row.rebinding = { previous: tasks.conversations.getUpstream(row.input.conversationId, row.ownerKey), accountId: route.accountId };
+        delete row.bindingPending;
+        delete row.upstreamBinding;
+      }
+    }, true);
+    this.applyRebind(id);
+    tasks.publish(task);
+  }
+
+  applyRebind(id) {
+    const { tasks } = this;
+    const task = tasks.store.tasks.get(id);
+    if (!task.rebinding) return;
+    tasks.conversations.rebindTaskUpstream(task.input.conversationId, task.rebinding, task.ownerKey);
+    tasks.store.update(id, row => { delete row.rebinding; }, true);
+  }
+
+  sent(id, backup) {
+    const { tasks } = this;
+    const updated = tasks.store.running(id, backup, row => {
+      const attempt = lastAttempt(row);
+      attempt.sentAt = tasks.store.now();
+      attempt.binding = row.upstreamBinding;
+      if (attempt.binding?.kernelCheckpoint?.attempts.at(-1)?.status !== 'pending') throw fault('kernel_session_conflict');
+    });
+    tasks.publish(updated);
+  }
+
+  fail(id, error) {
+    const { tasks } = this;
+    if (tasks.holding || !tasks.available) return;
+    const task = tasks.store.update(id, row => {
+      const attempt = lastAttempt(row);
+      const sent = attempt.sentAt != null;
+      attempt.trouble = classify({ code: error?.code, httpStatus: error?.httpStatus, completionCode: error?.completionCode, sent });
+      attempt.reason = reasonOf(error?.code) || safeTaskFailureReason(error?.code, 'execution_failed');
+      attempt.textShown = Boolean(shownText(row));
+      attempt.endedAt = tasks.store.now();
+    }, true);
+    this.waiting.set(id, task);
+  }
+
+  lookup(task, attempt) {
+    const { tasks } = this;
+    const controller = new AbortController();
+    tasks.controllers.set(task.id, controller);
+    void (async () => {
+      let found;
+      try { found = await tasks.accountPool.imapyKernel.lookupAnswer(attempt.accountId, attempt.binding, controller.signal); }
+      catch { found = { status: 'unreachable' }; }
+      if (!tasks.available || tasks.holding || controller.signal.aborted) return;
+      if (found.status === 'answered') {
+        try {
+          const text = createAnswerTextStream({ preserveCitations: true });
+          const answer = text.push(found.answer) + text.finish();
+          if (!answer) throw fault('upstream_empty_answer');
+          const shown = shownText(tasks.store.tasks.get(task.id));
+          const mismatch = !answer.startsWith(shown);
+          const restart = mismatch && task.input.answerRestart;
+          await tasks.completeLookup(task, found, controller.signal, {
+            restart, skip: restart ? 0 : mismatch ? answer.length : shown.length,
+            hiddenAnswer: mismatch && !restart ? answer : undefined,
+          });
+          return;
+        } catch (error) {
+          if (!tasks.available || controller.signal.aborted || tasks.holding) return;
+          if (tasks.store.tasks.get(task.id)?.completion) throw error;
+          found = { status: 'unreachable' };
+        }
+      }
+      const updated = tasks.store.update(task.id, row => {
+        const last = lastAttempt(row);
+        last.lookup = { result: found.status, count: (last.lookup?.count ?? 0) + 1, at: tasks.store.now() };
+      }, true);
+      if (this.oldRecovery.delete(task.id)) tasks.terminal(task.id, 'indeterminate', 'execution_interrupted');
+      else this.waiting.set(task.id, updated);
+    })().catch(error => {
+      if (error.code === 'task_store_unavailable' || tasks.store.tasks.get(task.id)?.completion) tasks.store.unavailable();
+      else if (tasks.available && !controller.signal.aborted) tasks.terminal(task.id, 'indeterminate', 'execution_interrupted');
+    }).finally(() => tasks.controllers.delete(task.id));
+  }
+}
+
+module.exports = { REPLAN, TaskDispatch, eligible, lastAttempt, shownText, snapshotEvents, upstreamQuestion };

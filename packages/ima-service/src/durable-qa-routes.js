@@ -3,6 +3,7 @@
 const { createHash } = require('node:crypto');
 const express = require('express');
 const chat = require('./chat-presentation');
+const { snapshotEvents } = require('./task-dispatch');
 const { identifier, requestKey } = require('./account-history');
 const { fault, hash } = require('./durable-qa-store');
 const { NoAvailableWebAgentAccountError } = require('./ima-web-agent-pool');
@@ -76,6 +77,10 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         retrieval_policy: validation.retrievalPolicy, knowledge_scope_ref: validation.knowledgeScopeRef, source_intent: validation.sourceIntent,
         ...(validation.botContract ? { botContract: validation.botContract } : {}),
         ...(req.body.modelSelection !== undefined ? { modelSelection: selection(req.body.modelSelection) } : {}) };
+      if (scope === 'ordinary' && !validation.botContract && input.modelSelection && req.body.answerRestart !== undefined) {
+        if (typeof req.body.answerRestart !== 'boolean') throw fault('invalid_task_request', 400);
+        if (req.body.answerRestart) input.answerRestart = true;
+      }
       if (input.modelSelection) {
         if (validation.botContract || (req.body.webSearch !== undefined && typeof req.body.webSearch !== 'boolean')) throw fault('model_selection_invalid', 400);
         if (scope === 'internal' && req.body.webSearch !== undefined && req.body.webSearch !== (input.source_intent === 'web_requested')) throw fault('model_selection_invalid',400);
@@ -169,7 +174,7 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
     }));
     router.get('/:id', route((req, res) => {
       const task = tasks.store.owned(req.params.id, req.taskOwner, scope, req.applicationKey || scope);
-      const result = { task: tasks.store.publicTask(task), snapshot: { events: task.events,
+      const result = { task: tasks.store.publicTask(task), snapshot: { events: snapshotEvents(task),
         ...(task.eventsExpired ? { eventsExpired: true, history: { conversationId: task.input.conversationId, taskId: task.id } } : {}) } };
       res.json(req.query.presentation === 'chat_v1' ? chat.projectSnapshot(result) : result);
     }));

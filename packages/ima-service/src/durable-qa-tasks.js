@@ -6,6 +6,8 @@ const { safeTaskFailureReason } = require('./durable-qa-failure');
 const { taskContext, accountOf, reasonOf } = require('./trail');
 const { DurableQAStreamBuffer } = require('./durable-qa-stream-buffer');
 
+const { REPLAN, TaskDispatch, eligible, lastAttempt, shownText, upstreamQuestion } = require('./task-dispatch');
+
 class DurableQATasks {
   constructor({ directory, conversations, queue, execute, accountPool = null, mode, operationsMetrics, routingOptions = () => ({}), storeOptions = {}, heartbeatMs = 15000, rotationMs = 240000 }) {
     this.conversations = conversations;
@@ -28,17 +30,21 @@ class DurableQATasks {
     this.heartbeatMs = heartbeatMs;
     this.rotationMs = rotationMs;
     this.store = new DurableQATaskStore({ parallelPairRetentionMs: accountPool?.parallelPairRetentionMs, ...storeOptions, directory, onUnavailable: () => this.stopExecution() });
+    this.dispatch = new TaskDispatch(this);
     try {
       // Resolve the completion journal before admitting any new requests.
       for (const task of this.store.tasks.values()) {
         if (!TERMINAL.has(task.status) || task.completion) this.startTrace(task);
-        if (task.bindingPending) this.applyBinding(task.id);
         if (task.completion) this.complete(task.id, task.completion);
-        else if (task.status === 'running') this.terminal(task.id, 'indeterminate', 'execution_interrupted');
+        else if (!TERMINAL.has(task.status) && this.dispatch.recover(task)) continue;
+        else {
+          if (task.bindingPending) this.applyBinding(task.id);
+          if (task.status === 'running') this.terminal(task.id, 'indeterminate', 'execution_interrupted');
+        }
       }
       this.restorePairs();
       for (const task of [...this.store.tasks.values()].sort((a, b) => a.createdAt - b.createdAt)) {
-        if (task.status !== 'queued') continue;
+        if (task.status !== 'queued' && !(task.status === 'running' && task.attempts)) continue;
         this.schedule(task);
       }
     } catch {
@@ -109,9 +115,12 @@ class DurableQATasks {
         (conversation.activeRequest && (activeTask?.ownerKey !== ownerKey || activeTask?.scope !== scope))) {
       throw fault('conversation_busy', 409);
     }
-    if (this.pending.size || !this.canSchedule({ scope, applicationKey, ownerKey, input, ...(requestInput !== input ? { defaultModel: true } : {}) })) throw fault('queue_full', 429);
+    const candidate = { scope, applicationKey, ownerKey, input, ...(requestInput !== input ? { defaultModel: true } : {}) };
+    const { queuedRequests, queueLimit } = this.queue.stats();
+    if (this.pending.size || (this.dispatch.waiting.size && queuedRequests + this.dispatch.waiting.size >= queueLimit) ||
+        !this.canSchedule(candidate)) throw fault('queue_full', 429);
     validateNew();
-    const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput });
+    const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput, dispatch: eligible({ scope, input }) });
     this.startTrace(claim.task);
     this.schedule(claim.task);
     return { task: this.store.publicTask(claim.task), isNew: true };
@@ -211,10 +220,13 @@ class DurableQATasks {
     return { active, queued };
   }
 
-  schedule(task) {
-    if (this.holding) { this.pending.set(task.id, task); return; }
+  schedule(task, plan) {
+    if (task.attempts && !plan) {
+      return this.dispatch.schedule(this.store.tasks.get(task.id));
+    }
+    if (this.holding) { if (!plan) this.pending.set(task.id, task); return; }
     const askTrace = this.traceTask(task);
-    if (task.input.modelSelection && !this.preparedModels.has(task.id)) {
+    if (!plan && task.input.modelSelection && !this.preparedModels.has(task.id)) {
       this.pending.set(task.id, task);
       if (this.preparingModels.has(task.id)) return;
       this.preparingModels.add(task.id);
@@ -231,8 +243,9 @@ class DurableQATasks {
         .finally(() => this.preparingModels.delete(task.id));
       return;
     }
-    if (!this.canSchedule(task)) { this.pending.set(task.id, task); return; }
+    if (!this.canSchedule(task, plan)) { if (!plan) this.pending.set(task.id, task); return; }
     this.pending.delete(task.id);
+    if (plan) this.dispatch.waiting.delete(task.id);
     const controller = new AbortController();
     this.controllers.set(task.id, controller);
     let acquired = false;
@@ -250,6 +263,7 @@ class DurableQATasks {
       this.conversations.beginRequest(task.input.conversationId, task.ownerKey);
       acquired = true;
       this.activeConversations.set(task.input.conversationId, { ownerKey: task.ownerKey, scope: task.scope });
+      if (plan) this.dispatch.begin(task.id, plan);
       let upstream = this.conversations.getUpstream(task.input.conversationId, task.ownerKey);
       let turn;
       const bindUpstream = binding => {
@@ -291,10 +305,16 @@ class DurableQATasks {
       const streamBuffer = this.streamBuffers.get(task.id);
       await taskContext.run({ taskId: task.id, accountId }, () => this.execute({ task, askTrace, kernelScopeRef: this.kernelScopeRef(task), signal: controller.signal, res: response, conversationStore,
         accountLease,
+        ...(plan ? {
+          wireClientId: lastAttempt(this.store.tasks.get(task.id)).n === 1 ? task.id : task.id + '-' + lastAttempt(this.store.tasks.get(task.id)).n,
+          upstreamQuestion: upstreamQuestion(this.store.tasks.get(task.id), this.conversations.require(task.input.conversationId, task.ownerKey).turns),
+          onAttemptError: error => { throw error; },
+        } : {}),
         onUpstreamBinding: bindUpstream,
         onDispatch: backup => {
           check();
-          this.publish(this.store.running(task.id, backup));
+          if (plan) this.dispatch.sent(task.id, backup);
+          else this.publish(this.store.running(task.id, backup));
         },
         onUpstreamActivity: ({ bytes } = {}) => {
           check();
@@ -306,13 +326,22 @@ class DurableQATasks {
         },
       }));
       if (this.available && !TERMINAL.has(this.store.tasks.get(task.id).status)) this.terminal(task.id, 'failed', 'upstream_terminal_missing');
-    }, this.queueOptions(task, controller.signal)).catch(error => {
+    }, this.queueOptions(task, controller.signal, plan)).catch(error => {
       if (!this.available || TERMINAL.has(this.store.tasks.get(task.id)?.status)) return;
       // A persisted completion cannot be overwritten with failure after a history fault.
       if (this.store.tasks.get(task.id).completion) {
         this.operationsMetrics?.failAsk(askTrace, 'save_failed');
         this.operationsMetrics?.finishAsk(askTrace, 'indeterminate');
         this.store.unavailable();
+        return;
+      }
+      if (plan && (error === REPLAN || error?.name === 'QueueFullError')) {
+        this.dispatch.waiting.set(task.id, this.store.tasks.get(task.id));
+        return;
+      }
+      if (plan && lastAttempt(this.store.tasks.get(task.id))?.endedAt === null) {
+        try { this.streamBuffers.get(task.id)?.flush(); this.dispatch.fail(task.id, error); }
+        catch { this.store.unavailable(); }
         return;
       }
       try { this.terminal(task.id, 'failed', error?.name === 'NoAvailableWebAgentAccountError' ? 'no_ready_account' :
@@ -322,7 +351,8 @@ class DurableQATasks {
       this.executing.delete(task.id);
       this.streamBuffers.get(task.id)?.close();
       this.streamBuffers.delete(task.id);
-      this.controllers.delete(task.id); this.preparedModels.delete(task.id);
+      this.controllers.delete(task.id);
+      if (!plan) this.preparedModels.delete(task.id);
       if (acquired) {
         this.conversations.endRequest(task.input.conversationId, task.ownerKey);
         this.activeConversations.delete(task.input.conversationId);
@@ -330,14 +360,14 @@ class DurableQATasks {
     });
   }
 
-  canSchedule(task) {
-    const keys = this.queueOptions(task);
+  canSchedule(task, plan) {
+    const keys = this.queueOptions(task, undefined, plan);
     if (typeof this.queue.canAccept === 'function') return this.queue.canAccept(keys);
     const stats = this.queue.stats();
     return stats.activeRequests < stats.maxConcurrent || stats.queuedRequests < stats.queueLimit;
   }
 
-  queueOptions(task, signal) {
+  queueOptions(task, signal, plan) {
     const options = { signal, enqueuedAt: task.createdAt, applicationKey: task.applicationKey || task.scope,
       visitorKey: task.ownerKey, laneKey: task.input.conversationId };
     if (this.accountPool?.tryAcquireSlot) {
@@ -345,7 +375,8 @@ class DurableQATasks {
         ...(task.input.modelSelection ? { modelSelection: task.input.modelSelection, sourceIntent: task.input.source_intent, kernelScopeRef: this.kernelScopeRef(task) } : {}),
         mode: task.input.botContract ? this.conversations.require(task.input.conversationId, task.ownerKey).mode :
           task.input.retrieval_policy || this.conversations.require(task.input.conversationId, task.ownerKey).mode || this.mode, signal });
-      options.isRunnable = () => this.accountPool.canAcquireSlot(accountOptions());
+      if (plan) return { ...options, ...this.dispatch.queueOptions(task, plan, accountOptions) };
+      options.isRunnable = () => !this.dispatch.earlierTask(task) && this.accountPool.canAcquireSlot(accountOptions());
       options.tryAcquire = () => this.accountPool.tryAcquireSlot(accountOptions());
     }
     return options;
@@ -354,6 +385,8 @@ class DurableQATasks {
   pump() {
     if (!this.available) return;
     for (const task of this.pending.values()) this.schedule(task);
+    for (const task of this.dispatch.waiting.values()) this.dispatch.schedule(this.store.tasks.get(task.id));
+    if (!this.holding) this.queue.wake?.();
   }
 
   response(task, getTurn) {
@@ -411,6 +444,33 @@ class DurableQATasks {
     };
   }
 
+  async completeLookup(task, found, signal, { restart, skip, hiddenAnswer }) {
+    let turn;
+    const binding = { ...lastAttempt(task).binding, kernelCheckpoint: found.checkpoint };
+    if (restart) this.publish(this.store.update(task.id, row => {
+      lastAttempt(row).eventStart = row.events.length;
+      this.store.addEvent(row, 'restart', { attempt: lastAttempt(task).n });
+    }, true));
+    if (hiddenAnswer !== undefined) this.store.update(task.id, row => {
+      row.snapshotAnswer = hiddenAnswer;
+      row.snapshotDelta = row.events.find(event => event.id > lastAttempt(row).eventStart && event.event === 'delta')?.id;
+    }, true);
+    const response = this.response(task, () => turn);
+    try {
+      await this.execute({ task, signal, res: response, recovered: found, skip, askTrace: this.traceTask(task),
+        conversationStore: {
+          getUpstream: () => binding,
+          setUpstream() {},
+          appendTurn: (_id, question, answer, metadata) => { turn = { question, answer, metadata, upstream: binding }; },
+        },
+        onAttemptError: error => { throw error; },
+      });
+    } finally {
+      this.streamBuffers.get(task.id)?.close();
+      this.streamBuffers.delete(task.id);
+    }
+  }
+
   complete(id, completion) {
     const task = this.store.tasks.get(id);
     const trace = this.traceTask(task);
@@ -419,7 +479,17 @@ class DurableQATasks {
       this.conversations.appendTaskTurn(task.input.conversationId, task.id, completion.question, completion.answer,
         completion.metadata, task.ownerKey, completion.upstream);
       this.operationsMetrics?.mark(trace, 'savedAt');
-      if (task.bindingPending) this.store.update(id, current => { delete current.bindingPending; delete current.upstreamBinding; }, true);
+      if (task.bindingPending || task.attempts) this.store.update(id, current => {
+        delete current.bindingPending; delete current.upstreamBinding;
+        if (current.attempts) {
+          const attempt = lastAttempt(current);
+          if (attempt.trouble === 'unknown_outcome' && attempt.lookup?.result !== 'answered') attempt.lookup = { result: 'answered', count: (attempt.lookup?.count ?? 0) + 1, at: this.store.now() };
+          attempt.textShown ||= Boolean(shownText(current));
+          attempt.endedAt ??= this.store.now();
+          for (const previous of current.attempts) delete previous.binding;
+        }
+      }, true);
+      this.pending.delete(id); this.dispatch.waiting.delete(id); this.preparedModels.delete(id);
       finished = this.store.finish(id, 'succeeded', completion.done);
     } catch (error) {
       this.operationsMetrics?.failAsk(trace, 'save_failed');
@@ -438,7 +508,7 @@ class DurableQATasks {
   }
 
   terminal(id, status, reason) {
-    this.pending.delete(id); this.preparedModels.delete(id);
+    this.pending.delete(id); this.dispatch.waiting.delete(id); this.preparedModels.delete(id);
     if (this.store.tasks.get(id)?.bindingPending) this.applyBinding(id);
     this.streamBuffers.get(id)?.flush();
     this.streamBuffers.get(id)?.close();

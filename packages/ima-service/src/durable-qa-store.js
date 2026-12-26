@@ -57,6 +57,10 @@ function endTask(task, status, data, now, capacityKind) {
   task.trace.terminalReason = status === 'succeeded' ? 'completed' : data.failureReason || status;
   if (capacityKind) task.trace.capacityKind = capacityKind;
   delete task.completion;
+  for (const attempt of task.attempts ?? []) {
+    if (attempt.endedAt === null) attempt.endedAt = now;
+    delete attempt.binding;
+  }
   addEvent(task, status === 'succeeded' ? 'done' : 'error', data);
   addEvent(task, 'task.status', { status });
 }
@@ -197,7 +201,7 @@ class DurableQATaskStore {
   }
 
   // `sent` records a question that is about to leave: its first bytes on disk already say "running".
-  create({ ownerKey, scope, key, input, requestInput = input, applicationKey = scope, sent = false, accountId = null, accountAcquiredAt = null, backup = false }) {
+  create({ ownerKey, scope, key, input, requestInput = input, applicationKey = scope, dispatch = false, sent = false, accountId = null, accountAcquiredAt = null, backup = false }) {
     if (!validApplicationKey(applicationKey)) throw fault('invalid_application_identity', 400);
     const existing = this.find(ownerKey, scope, key, requestInput, applicationKey);
     if (existing) return { task: existing, isNew: false };
@@ -208,6 +212,7 @@ class DurableQATaskStore {
       trace: { receivedAt: this.now(), dispatchedAt: null, firstUpstreamEventAt: null, lastUpstreamActivityAt: null,
         lastUpstreamEventAt: null, rawUpstreamBytes: 0, rawUpstreamChunks: 0,
         terminalAt: null, terminalReason: null, subscriptions: 0, disconnects: 0, rotations: 0 }, events: [] };
+    if (dispatch) task.attempts = [];
     this.addEvent(task, 'task.status', { status: 'queued' });
     if (sent) {
       if (accountId) Object.assign(task, { accountId, accountAcquiredAt });
@@ -240,13 +245,16 @@ class DurableQATaskStore {
     });
   }
 
-  running(id, backup = false) {
+  running(id, backup = false, onSend) {
     return this.update(id, task => {
-      if (task.status !== 'queued') throw fault('task_terminal', 409);
-      task.status = 'running';
+      if (task.status !== 'queued' && !(onSend && task.status === 'running')) throw fault('task_terminal', 409);
+      onSend?.(task);
       if (backup === true) task.backup = true;
-      task.trace.dispatchedAt = this.now();
-      this.addEvent(task, 'task.status', { status: 'running' });
+      task.trace.dispatchedAt ??= this.now();
+      if (task.status !== 'running') {
+        task.status = 'running';
+        this.addEvent(task, 'task.status', { status: 'running' });
+      }
     });
   }
 
@@ -328,6 +336,8 @@ class DurableQATaskStore {
     this.update(task.id, receipt => {
       receipt.lastEventId = receipt.events.length;
       receipt.events = [];
+      delete receipt.snapshotAnswer;
+      delete receipt.snapshotDelta;
       receipt.eventsExpired = true;
       receipt.trailModelRef = receipt.input.modelSelection?.modelRef ?? null;
       receipt.trailWeb = receipt.input.source_intent === 'web_requested' || receipt.input.retrieval_policy === 'web';

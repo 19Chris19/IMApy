@@ -134,6 +134,22 @@ class ConversationStore {
     return this.setUpstream(id, {}, ownerKey);
   }
 
+  rebindTaskUpstream(id, { previous, accountId }, ownerKey = '') {
+    const conversation = this.require(id, ownerKey);
+    const next = { accountId, sessionId: '' };
+    if (JSON.stringify(conversation.upstream) === JSON.stringify(next)) return;
+    if (JSON.stringify(this.getUpstream(id, ownerKey)) !== JSON.stringify(previous)) throw new Error('task_affinity_conflict');
+    const saved = structuredClone(conversation);
+    try {
+      conversation.upstream = next;
+      this.touch(conversation);
+      this._write();
+    } catch (error) {
+      this.conversations.set(id, saved);
+      throw error;
+    }
+  }
+
   bindTaskUpstream(id, upstream, ownerKey = '') {
     const conversation = this.require(id, ownerKey);
     const previous = structuredClone(conversation);
