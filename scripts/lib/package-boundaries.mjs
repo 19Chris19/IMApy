@@ -12,8 +12,9 @@ export const PACKAGE_RULES = Object.freeze({
   'ima-agent': { packages: ['ima-core', 'ima-runtime'], external: ['@modelcontextprotocol/sdk', 'zod'], files: ['package.json'] },
   // Experimental; kept only until the service has taken what it needs from it.
   'ima-provider-adapter': { packages: ['ima-core', 'ima-login', 'ima-runtime'], external: [] },
+  'ima-dispatch': { packages: [], external: [] },
   // The service brings its own package.json; its external dependencies are listed there.
-  'ima-service': { packages: ['ima-core', 'ima-login'], external: 'own-manifest' },
+  'ima-service': { packages: ['ima-core', 'ima-login', 'ima-dispatch'], external: 'own-manifest' },
 });
 export const PERSONAL_PACKAGES = Object.freeze(['ima-core', 'ima-login', 'ima-runtime', 'ima-agent', 'ima-provider-adapter']);
 const SOURCE = /\.(?:[cm]?js)$/u;
@@ -46,7 +47,7 @@ async function references(files) {
   for (const file of files) {
     const text = await fs.readFile(file, 'utf8');
     for (const match of text.matchAll(/(['"`])(\.\.?\/[^'"`\s$]*)\1/gu)) seen.push({ from: file, specifier: match[2], literal: true });
-    for (const match of text.matchAll(/(['"`])(ima-(?:core|login|runtime|agent|provider-adapter|service))\1/gu)) {
+    for (const match of text.matchAll(/(['"`])(ima-(?:core|login|runtime|agent|provider-adapter|service|dispatch))\1/gu)) {
       seen.push({ from: file, specifier: match[2], sibling: true });
     }
   }
@@ -104,7 +105,7 @@ export async function checkExportList(root, policy) {
 export function checkPersonalContents({ packageMembers, buildInputs, manifest }) {
   const problems = [];
   for (const file of packageMembers) if (file.startsWith('packages/') && !file.startsWith('packages/ima-core/')) problems.push(`package contains ${file}`);
-  for (const file of [...packageMembers, ...buildInputs]) if (/(?:^|\/)ima-service(?:\/|$)/u.test(file)) problems.push(`service file ${file}`);
+  for (const file of [...packageMembers, ...buildInputs]) if (/(?:^|\/)ima-(?:service|dispatch)(?:\/|$)/u.test(file)) problems.push(`service edition file ${file}`);
   for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies', 'bundleDependencies', 'bundledDependencies']) {
     if (Object.keys(manifest[field] || {}).length) problems.push(`manifest declares ${field}`);
   }

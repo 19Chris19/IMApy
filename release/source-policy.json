@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "directories": ["bin", "packages/ima-core", "packages/ima-login", "packages/ima-runtime", "packages/ima-agent", "packages/ima-provider-adapter", "tests", "skills", "scripts/lib", "reports/public", "assets/readme"],
-  "withheldPackages": ["packages/ima-service"],
+  "withheldPackages": ["packages/ima-service", "packages/ima-dispatch"],
   "files": [
     "package.json", "package-lock.json", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md", ".gitignore", ".github/workflows/ci.yml",
     "scripts/build.mjs", "scripts/pack.mjs", "scripts/check-recorded-acceptance.mjs", "scripts/check-release.mjs", "scripts/export-release.mjs",

@@ -3,6 +3,8 @@
 **
 !packages/ima-core
 !packages/ima-login
+!packages/ima-dispatch
+packages/ima-dispatch/test
 !packages/ima-service/package.json
 !packages/ima-service/package-lock.json
 !packages/ima-service/provider-a-server.js

@@ -9,9 +9,9 @@ not a deployment tool.
 
 Dependency direction is enforced by tests/unit/package-boundaries.test.mjs. ima-core
 depends on nothing. Personal and service code never import each other. The service may
-use only ima-core and ima-login. The root package keeps zero runtime
+use only ima-core, ima-login and ima-dispatch. ima-dispatch has no dependencies. The root package keeps zero runtime
 dependencies and no workspaces. A new package needs a rule there and an explicit entry
-in release/source-policy.json; the service is withheld from the personal export.
+in release/source-policy.json; the service and ima-dispatch are withheld from the personal export.
 
 Only the eight core capability groups in README/ACCEPTANCE are in the personal alpha's
 supported scope, limited to their recorded evidence. Do not promote roadmap,
