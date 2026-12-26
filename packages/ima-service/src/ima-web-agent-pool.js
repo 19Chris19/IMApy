@@ -207,10 +207,9 @@ class IMAWebAgentPool {
     try {
       return await run();
     } catch (error) {
-      const failure = error?.cause?.refreshDispatched ? error.cause : error;
-      if ((failure?.refreshDispatched || failure?.refreshRejected) && !account.client.credentialWritesSuspended
+      const code = renewalFailureCode(error);
+      if (code && !account.client.credentialWritesSuspended
           && generation === account.client.credentialGeneration && this.accounts.includes(account)) {
-        const code = failure.refreshRejected ? 'auth_rejected' : 'auth_expired';
         account.loginFailed = true;
         account.loginFailedBy = 'refresh';
         account.loginFailurePending = true;
@@ -658,7 +657,7 @@ class IMAWebAgentPool {
         account.client.persistRuntimeEnv?.();
         await this._notifyCredentials(account);
       } catch (error) {
-        throw createAccountHealthError(classifyAccountHealthError(error, 'refresh'), error);
+        throw createAccountHealthError(renewalFailureCode(error) || 'upstream_temporary', error);
       }
       return this._checkAccount(account, options, { refreshed: true });
     });
@@ -1196,6 +1195,11 @@ function normalizeAccountMaxConcurrent(value) {
 function isCooldownError(error) {
   const message = safeErrorMessage(error);
   return /提问太快|too fast|rate limit|429|限流|频繁/i.test(message);
+}
+
+function renewalFailureCode(error) {
+  if (error?.code === 'refresh_unconfirmed') return error.code;
+  return error?.refreshRejected ? 'auth_rejected' : null;
 }
 
 function kernelAuthError(error) {

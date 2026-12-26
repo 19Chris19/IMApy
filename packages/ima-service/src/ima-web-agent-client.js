@@ -250,38 +250,27 @@ class IMAWebAgentClient {
       throw Object.assign(new Error('IMA Web login expired and refresh credentials are unavailable'), { refreshNotSent: true });
     }
 
-    let data;
-    try {
-      const response = await this._fetch(`${IMA_WEB_BASE_URL}${REFRESH_PATH}`, {
-        method: 'POST',
-        headers: {
-          ...this._headers(),
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          user_id: userId,
-          refresh_token: refreshToken,
-          token_type: tokenType,
-        }),
-        ...(options.recorded ? { redirect: 'error' } : {}),
-        signal: options.signal,
-        transportTimeouts: options.transportTimeouts,
-      });
+    const response = await this._fetch(`${IMA_WEB_BASE_URL}${REFRESH_PATH}`, {
+      method: 'POST',
+      headers: {
+        ...this._headers(),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        user_id: userId,
+        refresh_token: refreshToken,
+        token_type: tokenType,
+      }),
+      ...(options.recorded ? { redirect: 'error' } : {}),
+      signal: options.signal,
+      transportTimeouts: options.transportTimeouts,
+    });
 
-      const payload = await readJsonResponse(response, 'IMA auth refresh');
-      this._assertCredentialGeneration(generation, options.signal);
-      data = payload.accountInfo || payload.account_info || payload.data || payload;
-      // Without a new token nothing proves that the renewal took effect.
-      if (!(data.token || data.imaToken || data.ima_token)) throw new Error('IMA auth refresh returned no login');
-    } catch (error) {
-      const cause = error?.cause || error;
-      const failures = cause?.errors?.length ? cause.errors : [cause];
-      if (!error?.refreshNotSent && error?.code !== 'credential_generation_stale' && cause?.code !== 'UND_ERR_CONNECT_TIMEOUT'
-          && !failures.every(item => ['connect', 'getaddrinfo'].includes(item?.syscall))) {
-        error.refreshDispatched = true;
-      }
-      throw error;
-    }
+    const payload = await readJsonResponse(response, 'IMA auth refresh');
+    this._assertCredentialGeneration(generation, options.signal);
+    const data = payload.accountInfo || payload.account_info || payload.data || payload;
+    // Without a new token nothing proves that the renewal took effect.
+    if (!(data.token || data.imaToken || data.ima_token)) throw new Error('IMA auth refresh returned no login');
     const now = Date.now();
     const nextCookie = {
       ...cookie,

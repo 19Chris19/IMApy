@@ -140,7 +140,7 @@ for (const outcome of ['saved', 'rejected', 'unknown', 'journal disabled', 'jour
           renewalRequests++;
           assert.ok(fs.existsSync(storePath + '.pending-refresh.json'));
           if (outcome === 'rejected') throw Object.assign(Error('synthetic refusal'), { refreshRejected: true });
-          if (outcome === 'unknown') throw Object.assign(Error('synthetic lost response'), { refreshDispatched: true });
+          if (outcome === 'unknown') throw Error('synthetic lost response');
           saved.headers = { 'x-ima-cookie': 'IMA-UID=synthetic; IMA-TOKEN=updated' };
         }),
       }),

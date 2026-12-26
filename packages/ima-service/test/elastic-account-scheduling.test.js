@@ -701,28 +701,38 @@ test('startup rejects ambiguous records and invalid kernel scope keys while pres
 });
 
 for (const elastic of [true, false]) {
-  test(`question quarantine permits one ordinary renewal when due (elastic=${elastic})`, async t => {
+  test(`only confirmed renewal failures quarantine the account (elastic=${elastic})`, async t => {
     const { IMAWebAgentClient } = require('../src/ima-web-agent-client');
     const { WebAgentAccountDirectory } = require('../src/web-agent-account-directory');
+    const { RefreshJournal } = require('../src/refresh-journal');
     const clock = new Clock();
     t.mock.method(Date, 'now', clock.now);
-    for (const outcome of ['success', 'refused', 'unknown']) {
+    const cases = [
+      { next: 'success' },
+      { next: 'refused' },
+      { next: 'success', questionDenied: true },
+      { next: 'success', manual: true },
+      { recorded: true },
+    ];
+    for (const { next, questionDenied, manual, recorded } of cases) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-renewal-recovery-'));
       t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
       const options = { storePath: path.join(dir, 'accounts.json'), keyPath: path.join(dir, 'key'), keyMaterial: 'synthetic-only' };
       const directory = new WebAgentAccountDirectory(options);
       directory.addCapturedAccount({ id: 'fixture', knowledgeBaseId: 'scope', tokenExpiresAt: clock.now() + 1000000,
         headers: { 'x-ima-cookie': 'IMA-UID=synthetic; IMA-TOKEN=synthetic; IMA-REFRESH-TOKEN=synthetic', 'x-ima-bkn': '0' } });
+      const refreshJournal = new RefreshJournal({ enabled: Boolean(recorded), storePath: options.storePath,
+        accounts: () => directory.getPoolAccounts(), now: clock.now });
       let renewalRequests = 0;
       const pool = new IMAWebAgentPool({ accounts: directory.getPoolAccounts(), elasticScheduling: { enabled: elastic } }, {
+        refreshJournal,
         now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, managedPersistence: true,
         onAccountCredentialsChange: (id, snapshot) => directory.updateCredentialsFromClient(id, snapshot),
         onAccountHealth: (id, health) => directory.recordAccountHealth(id, health),
         clientFactory: config => new IMAWebAgentClient(config, async url => {
           assert.equal(new URL(url).pathname, '/cgi-bin/auth_login/refresh');
-          renewalRequests++;
-          if (outcome === 'refused') return Response.json({ code: 41 }, { status: 401 });
-          if (outcome === 'unknown') throw Error('synthetic lost response');
+          if (++renewalRequests === 1) return Response.json({ msg: 'synthetic: token invalid' }, { status: 503 });
+          if (next === 'refused') return Response.json({ code: 41 }, { status: 401 });
           return Response.json({ code: 0, token: 'synthetic-renewed', tokenValidTime: 9999 });
         }),
       });
@@ -731,31 +741,50 @@ for (const elastic of [true, false]) {
         throw Object.assign(Error('ima_web_auth_denied'), { code: 'ima_web_auth_denied' });
       } };
       const modelSelection = { modelRef: 'a'.repeat(64), mode: 'quick' };
-      await assert.rejects(collect(pool.streamAsk({ modelSelection })), { code: 'ima_web_auth_denied' });
-      await assert.rejects(collect(pool.streamAsk({ modelSelection })), /可用账号/);
-      assert.equal(await pool.ensureFreshAuth(), false);
-      assert.equal(renewalRequests, 0);
+      if (questionDenied) {
+        await assert.rejects(collect(pool.streamAsk({ modelSelection })), { code: 'ima_web_auth_denied' });
+        await assert.rejects(collect(pool.streamAsk({ modelSelection })), /可用账号/);
+      }
       await clock.advance(1000000);
       const { client } = pool.accounts[0];
-      if (outcome === 'success') await client.runAutoMaintenance(() => client._autoRefresh());
-      else if (outcome === 'unknown') await assert.rejects(client.runAutoMaintenance(() => client._autoRefresh()));
-      else assert.equal(await pool.ensureFreshAuth(), false);
+      const renew = () => client.runAutoMaintenance(() => client._autoRefresh());
+      if (manual) await assert.rejects(pool.refreshAccount('fixture'), { code: 'upstream_temporary' });
+      else await assert.rejects(renew());
       assert.equal(renewalRequests, 1);
+
+      const firstRuntime = directory.getAccount('fixture').runtime;
+      assert.equal(firstRuntime.sessionValid, questionDenied || recorded ? false : null);
+      if (questionDenied || recorded) {
+        await assert.rejects(collect(pool.streamAsk({ modelSelection })), /可用账号/);
+      } else {
+        const lease = pool.tryAcquireSlot({ modelSelection });
+        assert.ok(lease);
+        lease.release();
+      }
+      if (recorded) {
+        assert.equal(refreshJournal.unconfirmed('fixture'), true);
+        assert.equal(firstRuntime.lastCheckCode, 'refresh_unconfirmed');
+        assert.equal(renew(), false);
+        continue;
+      }
+
+      await clock.advance(60000);
+      if (next === 'refused') await assert.rejects(renew());
+      else await renew();
+      assert.equal(renewalRequests, 2);
       const saved = new WebAgentAccountDirectory(options);
       const runtime = saved.getAccount('fixture').runtime;
-      assert.equal(runtime.sessionValid, outcome === 'success');
-      assert.equal(pool.accounts[0].loginFailed, outcome !== 'success');
-      if (outcome === 'success') {
+      assert.equal(runtime.sessionValid, next === 'success');
+      if (next === 'success') {
         const lease = pool.tryAcquireSlot({ modelSelection });
         assert.ok(lease);
         lease.release();
       } else {
-        assert.equal(runtime.lastCheckCode, outcome === 'refused' ? 'auth_rejected' : 'auth_expired');
+        assert.equal(runtime.lastCheckCode, 'auth_rejected');
         assert.equal(runtime.loginFailedBy, 'refresh');
         pool.syncAccounts(saved.getPoolAccounts());
-        assert.equal(await pool.ensureFreshAuth(), false);
-        assert.equal(client.runAutoMaintenance(() => assert.fail('must stay gated')), false);
-        assert.equal(renewalRequests, 1);
+        await assert.rejects(collect(pool.streamAsk({ modelSelection })), /可用账号/);
+        assert.equal(renew(), false);
       }
     }
   });

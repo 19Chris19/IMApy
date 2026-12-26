@@ -958,14 +958,14 @@
    "path": "src/ima-web-agent-client.js",
    "sourceSha256": "989baeba9391d21a837cc70f6e04bcaf6f6dc4ba70c2a4cb8fd3758f84042630",
    "changed": true,
-   "sha256": "6ea98c256823c2d49e5400949fcee23c44147c1869061ab0609bdbb6c2b254c9",
+   "sha256": "1d4224541d8af4086db5357ff3068cc831e38a8ed30dfe619a42ae50866d9e1a",
    "reason": "续期先记录再发出；区分明确拒绝和结果不明；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/ima-web-agent-pool.js",
    "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703",
    "changed": true,
-   "sha256": "be4d3ad247ed313dfda437f6509097844eef868b30beae4aa9ef6be32e69dec4",
+   "sha256": "7d94dd04f3a2a128bf6d6904acf73b90ba9b73714ca31ca2fbf92617a0df1b3c",
    "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
@@ -1090,7 +1090,7 @@
    "path": "src/web-agent-account-directory.js",
    "sourceSha256": "295bd0b4041cc45fbe8788bd1bdbd0ba3d39de1ebf4c56b8962fdb9e028158c4",
    "changed": true,
-   "sha256": "9453102d4102bc2f3c393e5439d93cd23962d5b861e4bab43b617f694168c363",
+   "sha256": "232bfffbed98e27c1b71ef363bcb9f96c98ad70204b456885745612d040dd21e",
    "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
@@ -1281,7 +1281,7 @@
    "path": "test/app.test.js",
    "sourceSha256": "106b6b9bafd8abbe605d03f6e073c904ae2c8f51173248193eadc63b907c083e",
    "changed": true,
-   "sha256": "27ee4722a9c742dd3c7887996cedcfac1f501026a41f633a15561092d0d25d2e",
+   "sha256": "d9e54a243073d2e2074ad4392ae6f4fa7d2f57e41f01eff829dc8fb96b02face",
    "reason": "只改额度错误类的引用路径；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
@@ -1412,7 +1412,7 @@
    "path": "test/elastic-account-scheduling.test.js",
    "sourceSha256": "6062d71418b3672cba9777658b55f3d6061cda7939b6c844b972de6f50660004",
    "changed": true,
-   "sha256": "13ec762dfe19ce19482799a02a44ba1d75fbbc19f1178c2a2450fe64579f6b31",
+   "sha256": "d72a00a6f6b883ae5ba5204ef7041c9464dd549ad337fec935ac0220c79cb29b",
    "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
@@ -1474,7 +1474,7 @@
    "path": "test/ima-web-agent-pool.test.js",
    "sourceSha256": "5534f654b9f45d490229a9c8a89ef35ab21a5207d4ae7648766539814feb0994",
    "changed": true,
-   "sha256": "a36122f15ceb3ff1e3053013fdef4f5c6ed31b3ac761be0472efa2f6d428fab0",
+   "sha256": "002bd4765db6bbfa5f23905d8ebc5f10497af45e515b4a0cd37128b815f88750",
    "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
