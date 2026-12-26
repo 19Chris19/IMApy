@@ -809,7 +809,7 @@ function createSecurityHeadersMiddleware(allowedOrigins = []) {
     } else {
       res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     }
-    if (['/admin.html', '/admin.js', '/admin.css'].includes(req.path)) {
+    if (['/admin.html', '/admin.js', '/admin.css', '/console.html', '/console.js', '/console.css'].includes(req.path)) {
       res.setHeader('Cache-Control', 'no-store');
     }
     next();

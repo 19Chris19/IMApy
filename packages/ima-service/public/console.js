@@ -1,0 +1,626 @@
+// One page for the whole service: accounts, questions, answer settings and the core version.
+// Every fact comes from the service. What it does not know is shown as unknown, never as zero.
+(() => {
+  'use strict';
+  const TOKEN = 'ima-qa-admin-token';
+  const POLL_MS = 3000;
+  const page = document.getElementById('page');
+  const embedded = window.self !== window.top || new URLSearchParams(location.search).get('embed') === '1';
+  if (embedded) document.documentElement.classList.add('embed');
+
+  let token = '';
+  try { token = sessionStorage.getItem(TOKEN) || ''; } catch { /* Storage can be blocked inside a frame. */ }
+  let board = null, core = null, trail = null, boot = null;
+  let offlineSince = 0, timer = 0, opened = '', asked = '', scan = null, pop = null, switching = false;
+  let filter = { account: '', status: '', q: '' }, trailVersion = 0, failedLoads = 0;
+  const busy = new Map(), problems = new Map(), seen = new Set();
+  const ui = {};
+  let entering = 0;
+
+  // ---- small helpers ----
+  function el(tag, props = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (value === undefined || value === null || value === false) continue;
+      if (key === 'class') node.className = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else if (key in node && typeof value !== 'string') node[key] = value;
+      else node.setAttribute(key, value === true ? '' : value);
+    }
+    node.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false));
+    return node;
+  }
+  const known = value => value === null || value === undefined ? '—' : String(value);
+  const pad = value => String(value).padStart(2, '0');
+  const time = at => Date.parse(at || '');
+  const serverNow = () => board ? time(board.observedAt) + (Date.now() - board.receivedAt) : Date.now();
+  function clock(at, seconds) {
+    const date = new Date(at);
+    if (Number.isNaN(date.getTime())) return '—';
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}${seconds ? ':' + pad(date.getSeconds()) : ''}`;
+  }
+  function day(at) {
+    const date = new Date(at);
+    if (Number.isNaN(date.getTime())) return '—';
+    return date.toDateString() === new Date().toDateString() ? clock(at) : `${date.getMonth() + 1}月${date.getDate()}日 ${clock(at)}`;
+  }
+  function span(ms) {
+    const seconds = Math.max(0, Math.round(ms / 1000));
+    if (seconds < 90) return `${seconds} 秒`;
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 90) return `${minutes} 分钟`;
+    const hours = Math.round(minutes / 60);
+    return hours < 36 ? `${hours} 小时` : `${Math.round(hours / 24)} 天`;
+  }
+  const ago = at => { const ms = serverNow() - time(at); return ms < 60000 ? '刚刚' : `${span(ms)}前`; };
+
+  const REASONS = {
+    auth_expired: '登录失效', auth_rejected: '登录被 IMA 拒绝', refresh_unconfirmed: '续期没有得到确认',
+    rate_limited: 'IMA 提示提问太快', quota_exceeded: 'IMA 提示额度用完', timeout: '等 IMA 回应超时',
+    no_ready_account: '当时没有可用账号', account_unavailable: '当时没有可用账号', queue_full: '排队已满',
+    service_draining: '服务正在停止接单', setup_required: '还没填知识库', task_capacity: '任务记录已满',
+    task_cancelled: '提问的人取消了', execution_interrupted: '服务中途停过，不知道有没有答完',
+    execution_failed: '回答过程出错', upstream_terminal_missing: '回答中途断开', save_failed: '答案没有存好',
+    client_disconnected: '提问的人离开了', knowledge_access_denied: '账号看不了这个知识库',
+    invalid_request: '提问内容不符合要求', invalid_task_request: '提问内容不符合要求', conversation_busy: '同一对话还有问题没答完',
+    enrollment_expired: '二维码过期了', browser_closed: '登录窗口被关掉了', quick_login_blocked: '页面走了本机快捷登录，已停止',
+    ima_navigation_timeout: '打不开 IMA 页面', ima_navigation_network_error: '连不上 IMA',
+    knowledge_base_verification_failed: '没能确认知识库权限', qualification_failed: '登录成功，但试答没有通过',
+    account_name_conflict: '已经有同名账号', account_store_unavailable: '账号没有存好', enrollment_failed: '这次扫码没有完成',
+    manager_unreachable: '更新程序没有回应', release_unverifiable: '新版本缺少校验信息，不能更新',
+    drain_timeout: '还有问题没答完，这次没有更新', interrupted: '更新被中断', core_version_changed: '版本刚刚变了，请再看一眼',
+    operation_in_progress: '已经有一次更新在进行', backup_failed: '备份没有成功',
+  };
+  const reasonText = code => code ? REASONS[code] || `原因代码 ${code}` : '';
+
+  class Refused extends Error {
+    constructor(status, body) { super(body?.error || ''); this.status = status; this.code = body?.code || (/^[a-z_]+$/u.test(body?.error || '') ? body.error : ''); }
+  }
+  // Relative addresses keep the page working behind a path of the main site.
+  async function api(path, { method = 'GET', body, raw } = {}) {
+    const response = await fetch(new URL(`api/admin/${path}`, document.baseURI), {
+      method, cache: 'no-store', credentials: 'same-origin',
+      headers: { ...(token ? { 'X-IMA-Admin-Token': token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}) });
+    if (response.status === 401 || response.status === 403) { showLogin(token ? '密码不对，请再试一次。' : ''); throw new Refused(response.status, null); }
+    if (raw && response.ok) return response.blob();
+    const value = await response.json().catch(() => null);
+    if (!response.ok) throw new Refused(response.status, value);
+    return value;
+  }
+  const say = error => reasonText(error.code).replace(/^原因代码.*/u, '') || (error.status && /[\u4e00-\u9fff]/u.test(error.message) ? error.message : '') || '没有成功，请稍后再试';
+
+  // ---- sign-in ----
+  function showLogin(message) {
+    clearTimeout(timer);
+    if (page.querySelector('.login')) { page.querySelector('.err').textContent = message; return; }
+    board = null; ui.ready = false; closePop();
+    const input = el('input', { type: 'password', autocomplete: 'current-password', 'aria-label': '管理密码', required: true });
+    const note = el('p', { class: 'err', role: 'alert' }, message);
+    page.replaceChildren(el('form', { class: 'login', onsubmit: event => {
+      event.preventDefault();
+      token = input.value.trim(); note.textContent = '';
+      try { sessionStorage.setItem(TOKEN, token); } catch { /* Kept in memory only. */ }
+      void load();
+    } }, el('h1', {}, 'AI 问答管理'), el('p', {}, '请输入管理密码。'), input, el('button', { class: 'do main', type: 'submit' }, '进入'), note));
+    page.setAttribute('aria-busy', 'false');
+    input.focus();
+  }
+
+  // ---- a small window that grows out of what was pressed ----
+  function closePop(restore) {
+    if (!pop) return;
+    const { node, from } = pop; pop = null;
+    node.inert = true; node.classList.add('leave');
+    setTimeout(() => node.remove(), 170);
+    from.setAttribute('aria-expanded', 'false');
+    if (restore && from.isConnected) from.focus();
+  }
+  function openPop(from, content) {
+    if (pop?.from === from) { closePop(true); return; }
+    closePop();
+    const node = el('div', { class: 'pop', role: 'dialog', 'aria-label': content.title },
+      el('b', {}, content.title), content.text && el('p', {}, content.text), content.extra,
+      el('div', { class: 'acts' }, el('button', { class: 'do', type: 'button', onclick: () => closePop(true) }, '取消'),
+        el('button', { class: `do main ${content.red ? 'red' : ''}`, type: 'button', onclick: () => { if (content.run() !== false) closePop(true); } }, content.ok)));
+    page.append(node);
+    const base = page.getBoundingClientRect(), at = from.getBoundingClientRect(), box = node.getBoundingClientRect();
+    const width = node.offsetWidth, height = node.offsetHeight;
+    const left = Math.min(Math.max(at.left + at.width / 2 - width / 2, 16), document.documentElement.clientWidth - width - 16);
+    const below = at.bottom + height + 16 < innerHeight || at.top < height + 16;
+    const top = below ? at.bottom + 8 : at.top - height - 8;
+    node.style.left = `${left - base.left}px`; node.style.top = `${top - base.top}px`;
+    node.style.transformOrigin = `${at.left + at.width / 2 - left}px ${below ? -8 : box.height + 8}px`;
+    from.setAttribute('aria-expanded', 'true');
+    pop = { node, from };
+    (node.querySelector('input') || node.querySelector('.main')).focus({ preventScroll: true });
+    node.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target.tagName === 'INPUT') node.querySelector('.main').click(); });
+  }
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closePop(true); });
+  document.addEventListener('pointerdown', event => { if (pop && !pop.node.contains(event.target) && !pop.from.contains(event.target)) closePop(); });
+  window.addEventListener('resize', () => { if (pop && !pop.node.contains(document.activeElement)) closePop(); });
+
+  // ---- page frame ----
+  function frame() {
+    if (ui.ready) return;
+    ui.lamp = el('div', { class: 'lamp' }); ui.title = el('h1', { 'aria-live': 'polite' }); ui.sub = el('p');
+    ui.nums = el('dl', { class: 'nums' });
+    ui.day = el('div', { class: 'day', role: 'img' });
+    ui.axis = el('div', { class: 'axis' });
+    ui.grid = el('div', { class: 'grid' });
+    ui.add = el('button', { class: 'do main', type: 'button', onclick: () => askName() }, '＋ 扫码添加');
+    ui.find = el('input', { type: 'search', placeholder: '粘贴问题编号或会话编号', 'aria-label': '按编号查一次提问', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' });
+    ui.filters = el('div', { class: 'find' });
+    ui.asks = el('ul', { class: 'asks' }); ui.asksNote = el('div');
+    ui.asksPart = el('section', { hidden: true }, el('div', { class: 'bar' }, el('h2', {}, '提问记录'), ui.filters), ui.asks, ui.asksNote);
+    ui.settings = el('div'); ui.core = el('div', { class: 'core' }); ui.log = el('ul', { class: 'log' });
+    ui.top = el('header', { class: 'top' }, el('div', { class: 'say' }, ui.lamp, el('div', {}, ui.title, ui.sub)), ui.nums);
+    page.replaceChildren(ui.top, ui.day, ui.axis,
+      el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '账号'), ui.add), ui.grid),
+      ui.asksPart,
+      el('div', { class: 'low' }, el('section', {}, el('h2', {}, '回答设置'), ui.settings, ui.core),
+        el('section', {}, el('h2', {}, '最近发生'), ui.log)),
+      embedded ? '' : el('p', { class: 'old' }, el('a', { href: 'admin.html' }, '旧版后台')));
+    let typing;
+    ui.find.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => setFilter({ q: ui.find.value.trim(), account: '', status: '' }), 350); });
+    ui.ready = true; page.setAttribute('aria-busy', 'false');
+  }
+
+  // ---- status sentence ----
+  function operationRunning() { return core?.operation && !core.operation.result; }
+  function headline() {
+    const { service, capacity, accounts } = board, broken = accounts.filter(row => row.state === 'needs_login').length;
+    if (switching) return ['blue', '正在换核心，马上回来', '服务会断开一小会儿，这个页面会自己接上。'];
+    if (offlineSince) return ['bad', '连不上问答服务', `下面是 ${clock(board.receivedAt)} 的数据，正在重新连接。`];
+    const can = capacity.canAnswerAtOnce === null ? '' : `现在最多同时回答 ${capacity.canAnswerAtOnce} 个问题。`;
+    const usable = `${known(capacity.accountsAvailable)} 个账号可用，${can}`;
+    switch (service.state) {
+      case 'ok': return ['ok', '一切正常，可以提问', usable];
+      case 'attention': return ['warn', '可以提问，有账号要处理', broken ? `${broken} 个账号要重新扫码。${usable}` : usable];
+      case 'maintenance': return ['blue', '正在维护', '维护结束后自动恢复提问。'];
+      case 'setup': return ['blue', service.reasons.includes('library_unconfigured') ? '先填知识库，再添加账号' : '扫码添加第一个账号，就能开始回答', '添加完会自动试答一题，答对才上岗。'];
+      case 'down': return ['bad', '现在不能提问', service.reasons.includes('persistence_unavailable') ? '数据存不下来，请先检查服务器的磁盘。'
+        : accounts.some(row => row.state === 'resting') && !broken ? '账号都在歇着，到时间会自动恢复。' : '扫码恢复任意一个账号，就能重新开始回答。'];
+      default: return ['rest', '还不能确定能不能提问', '有些状态没有读到，正在重新读取。'];
+    }
+  }
+  function drawTop() {
+    const [tone, title, text] = headline();
+    ui.top.dataset.tone = tone;
+    if (ui.title.textContent !== title) ui.title.textContent = title;
+    ui.sub.textContent = text;
+    const { capacity, today } = board;
+    ui.nums.replaceChildren(...[['正在回答', capacity.answering], ['排队', capacity.queued], ['今天答成', today.succeeded], ['没答成', today.failed]]
+      .map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, known(value)))));
+  }
+  function drawDay() {
+    const { hours } = board.today, now = new Date(serverNow()).getHours(), key = JSON.stringify([hours, now]);
+    if (ui.dayKey === key) return;
+    ui.dayKey = key;
+    const most = Math.max(1, ...hours.map(row => row.succeeded || 0));
+    if (!ui.day.children.length) {
+      ui.day.replaceChildren(...hours.map(() => el('i')));
+      ui.axis.replaceChildren(...[0, 6, 12, 18, 24].map(hour => el('span', {}, `${hour} 点`)));
+    }
+    hours.forEach((row, i) => {
+      const bar = ui.day.children[i], later = i > now;
+      bar.className = `${row.succeeded ? '' : 'none'} ${i === now ? 'now' : ''} ${later ? 'later' : ''} ${row.failed ? 'miss' : ''}`;
+      bar.style.setProperty('--h', `${later ? 0 : (row.succeeded || 0) / most * 86}%`);
+      bar.title = later ? '' : row.succeeded === null ? `${row.hour} 点：不知道` : `${row.hour} 点：答成 ${row.succeeded}${row.failed ? `，没答成 ${row.failed}` : ''}`;
+    });
+    ui.day.setAttribute('aria-label', `今天每小时答成的问题数，共 ${known(board.today.succeeded)} 题`);
+  }
+
+  // ---- accounts ----
+  const STATES = { available: ['可用', 'ok'], answering: ['正在回答', 'blue'], resting: ['歇一会儿', 'rest'], unconfirmed: ['还没确认', 'warn'],
+    needs_login: ['要重新扫码', 'warn'], disabled: ['已停用', 'rest'], checking: ['检查中', 'blue'] };
+  const PHASES = { streaming: '正在写回答', waiting: '正在找资料', preparing: '正在准备' };
+  const FOUND = { question: '提问时', check: '检查时', refresh: '自动续期时', idle: '检查时' };
+  function why(row) {
+    const at = row.evidence?.at;
+    switch (row.state) {
+      case 'answering': return row.answering?.startedAt ? `${PHASES[row.answering.phase] || '正在回答'}，已经 ${span(serverNow() - time(row.answering.startedAt))}`
+        : row.answering?.count > 1 ? `正在回答 ${row.answering.count} 个问题` : '正在回答';
+      case 'resting': return row.restingUntil ? `IMA 要求缓一缓，约 ${span(time(row.restingUntil) - serverNow())}后自动恢复` : '先缓一缓，稍后自动恢复';
+      case 'needs_login': return `${row.loginFailedAt ? day(row.loginFailedAt) + ' ' : ''}${FOUND[row.loginFailedBy] || ''}发现登录失效，已停止派题`;
+      case 'disabled': return '停用中，不会派题';
+      case 'checking': return '正在向 IMA 核对登录';
+      case 'unconfirmed': return at ? `上次确认是${ago(at)}，检查一下就知道能不能用` : '还没有成功回答或检查过';
+      case 'available': return at ? row.evidence.kind === 'answer' ? `${ago(at)}答成一题` : `${ago(at)}检查过，登录有效` : '登录有效';
+      default: return '没有读到这个账号的状态';
+    }
+  }
+  const left = row => row.loginExpiresAt && time(row.loginExpiresAt) > serverNow() ? `登录还剩约 ${span(time(row.loginExpiresAt) - serverNow())}` : '';
+  const DOING = { check: '检查中…', verify: '正在试答…', enable: '启用中…', disable: '停用中…', delete: '删除中…' };
+  async function act(row, action) {
+    if (busy.has(row.id)) return;
+    busy.set(row.id, action); problems.delete(row.id); drawAccounts();
+    try {
+      const result = action === 'delete' ? await api(`accounts/${encodeURIComponent(row.id)}`, { method: 'DELETE' })
+        : await api(`accounts/${encodeURIComponent(row.id)}/${action}`, { method: 'POST', body: action === 'verify' ? { confirm: true, authorizedRequestCount: 1 } : {} });
+      if (result?.success === false) problems.set(row.id, action === 'verify' ? '试答没有通过，这个账号先不接题。' : '没有成功，请稍后再试');
+    } catch (error) { if (error.status !== 401) problems.set(row.id, say(error)); }
+    busy.delete(row.id);
+    await load();
+  }
+  const button = (label, onclick, kind = '', off = false) => el('button', { class: `do ${kind}`, type: 'button', disabled: off, onclick }, label);
+  function actionButton(row, action, kind) {
+    const off = busy.has(row.id);
+    switch (action) {
+      case 'scan': return button(row.state === 'needs_login' ? '扫码恢复' : '重新扫码', () => void startScan({ account: row }), kind, off || Boolean(scan));
+      case 'check': return button('检查', () => void act(row, 'check'), kind, off);
+      case 'test': return button('试答一题', event => openPop(event.currentTarget, { title: '试答一题？', text: '会用这个账号向 IMA 真的提一个固定问题，最长约一分钟。', ok: '开始试答', run: () => { void act(row, 'verify'); } }), kind, off);
+      case 'enable': return button('启用', () => void act(row, 'enable'), kind, off);
+      case 'disable': return button('停用', () => void act(row, 'disable'), kind, off);
+      case 'delete': return button('删除', event => openPop(event.currentTarget, { title: `删除“${row.name}”？`, text: '只删除这里保存的登录，不影响这个人的 IMA 账号。以后要用得重新扫码。', ok: '删除', red: true, run: () => { void act(row, 'delete'); } }), `red ${kind || ''}`, off);
+      default: return null;
+    }
+  }
+  function card(row) {
+    const [label, tone] = STATES[row.state] || ['不知道', 'rest'], open = opened === row.id;
+    const lead = { needs_login: 'scan', unconfirmed: 'check', disabled: 'enable' }[row.state];
+    const main = row.actions.includes(lead) ? lead : row.state === 'disabled' && row.actions.includes('test') ? 'test' : '';
+    const doing = busy.get(row.id);
+    return el('article', { class: `card ${row.state === 'needs_login' ? 'need' : ''} ${row.state === 'disabled' ? 'off' : ''} ${open ? 'wide' : ''}`, 'data-tone': tone },
+      el('button', { class: 'head', type: 'button', 'aria-expanded': String(open), onclick: () => { opened = open ? '' : row.id; drawAccounts(); } },
+        el('b', {}, row.name), el('span', { class: `state ${['answering', 'checking'].includes(row.state) ? 'live' : ''}` }, label)),
+      el('p', { class: 'why' }, why(row)),
+      problems.has(row.id) && el('p', { class: 'err', role: 'alert' }, problems.get(row.id)),
+      el('div', { class: 'foot' }, el('span', { class: 'left' }, doing ? DOING[doing] : left(row)), !doing && main ? actionButton(row, main, row.state === 'needs_login' ? 'fix' : '') : ''),
+      open && el('div', { class: 'more' },
+        el('dl', { class: 'facts' }, ...[['今天答成', row.today.succeeded === null ? '—' : `${row.today.succeeded} 题`], ['没答成', row.today.failed === null ? '—' : `${row.today.failed} 题`],
+          ['一般用时', row.today.medianMs === null ? '—' : span(row.today.medianMs)], ['同时回答', row.limit === null ? '—' : `${row.limit} 题`]]
+          .map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value)))),
+        el('div', { class: 'acts' }, trail && button('看它答过的题', () => { setFilter({ account: row.id, q: '', status: '' }); ui.asksPart.scrollIntoView({ behavior: 'smooth', block: 'start' }); }),
+          ...row.actions.filter(action => action !== main).map(action => actionButton(row, action)))));
+  }
+  // Cards are replaced only when something on them changed, so nothing blinks or loses focus.
+  function patch(parent, items) {
+    const old = new Map([...parent.children].map(node => [node.dataset.key, node]));
+    const nodes = items.map(({ key, sign, make }) => {
+      const before = old.get(key);
+      if (before && before.dataset.sign === sign) return before;
+      const node = make(); node.dataset.key = key; node.dataset.sign = sign;
+      if (!before && !seen.has(key)) { node.classList.add('enter'); node.style.animationDelay = `${Math.min(8, entering++) * 35}ms`; }
+      seen.add(key);
+      if (before?.contains(document.activeElement)) {
+        const at = [...before.querySelectorAll('button')].indexOf(document.activeElement);
+        queueMicrotask(() => node.querySelectorAll('button')[at]?.focus({ preventScroll: true }));
+      }
+      return node;
+    });
+    entering = 0;
+    if (nodes.length !== parent.children.length || nodes.some((node, i) => parent.children[i] !== node)) parent.replaceChildren(...nodes);
+  }
+  function drawAccounts() {
+    const order = { needs_login: 0, unconfirmed: 1, resting: 2, disabled: 5 };
+    const rows = [...board.accounts].sort((a, b) => (order[a.state] ?? 3) - (order[b.state] ?? 3) || a.name.localeCompare(b.name, 'zh'));
+    const items = rows.filter(row => row.id !== scan?.accountId).map(row => ({ key: `a:${row.id}`, make: () => card(row),
+      sign: JSON.stringify([row.name, row.state, row.actions, opened === row.id && [row.today, row.limit, Boolean(trail)], busy.get(row.id), problems.get(row.id), Boolean(scan)]) }));
+    if (scan) items.unshift({ key: 'scan', sign: '', make: scanCard });
+    if (!items.length) items.push({ key: 'empty', sign: board.service.state, make: () => el('div', { class: 'empty' }, board.library.configured ? '还没有账号。点“扫码添加”，用微信扫一下就行。' : '还没有填知识库编号。在服务器的配置里填好并重启，就能添加账号。') });
+    patch(ui.grid, items);
+    // Times tick inside the card; only a real change replaces it.
+    for (const row of rows) {
+      const node = ui.grid.querySelector(`[data-key="a:${CSS.escape(row.id)}"]`);
+      if (!node) continue;
+      for (const [part, text] of [['.why', why(row)], ['.left', busy.has(row.id) ? DOING[busy.get(row.id)] : left(row)]]) {
+        const target = node.querySelector(part); if (target.textContent !== text) target.textContent = text;
+      }
+    }
+    ui.add.disabled = Boolean(scan) || !board.library.configured || boot?.enrollment?.supportsAdminPageQr === false;
+    ui.add.title = boot?.enrollment?.supportsAdminPageQr === false ? '服务器上没有可用的浏览器，暂时不能在网页上扫码' : '';
+  }
+
+  // ---- scanning ----
+  const STEPS = [['scan', '用微信扫一扫'], ['confirm', '在手机上确认登录'], ['library', '核对能不能看知识库'], ['test', '试答一题，答对才上岗']];
+  function askName() {
+    const taken = new Set(board.accounts.map(row => row.name));
+    let number = board.accounts.length + 1; while (taken.has(`账号 ${number}`)) number++;
+    const input = el('input', { type: 'text', maxlength: '40', value: `账号 ${number}`, 'aria-label': '账号叫什么' });
+    openPop(ui.add, { title: '给这个账号起个名字', text: '方便你以后认出它是谁的。扫码通过后会自动试答一题。', extra: input, ok: '开始扫码', run: () => {
+      const name = input.value.trim(); if (!name) { input.focus(); return false; }
+      void startScan({ name });
+    } });
+    input.select();
+  }
+  async function startScan({ account, name }) {
+    if (scan) return;
+    scan = { accountId: account?.id || '', name: account?.name || name, view: null, error: '', run: {} };
+    const run = scan.run, budget = boot?.enrollment?.qualification?.authorizedRequestCount;
+    opened = ''; drawAccounts();
+    ui.grid.firstElementChild.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    try {
+      const ready = await api('enrollment-preflight', { method: 'POST' });
+      if (!ready.enrollment?.ready) throw new Error();
+      if (scan?.run !== run) return;
+      const { enrollment } = await api('enrollments', { method: 'POST', body: { ...(account ? { reauthAccountId: account.id } : { name }), ...(budget ? { confirmQualification: true, authorizedRequestCount: budget } : {}) } });
+      if (scan?.run !== run) { void api(`enrollments/${encodeURIComponent(enrollment.taskId)}`, { method: 'DELETE' }).catch(() => {}); return; }
+      scan.view = enrollment; void followScan(run);
+    } catch (error) { if (scan?.run === run) { scan.error = say(error); drawScan(); } }
+  }
+  async function followScan(run) {
+    while (scan?.run === run) {
+      drawScan();
+      const { view } = scan;
+      if (view.qrAvailable && view.step === 'scan' && scan.qrAt !== (view.qrUpdatedAt || 'first')) {
+        const mark = view.qrUpdatedAt || 'first';
+        try {
+          const blob = await api(`enrollments/${encodeURIComponent(view.taskId)}/qr`, { raw: true });
+          if (scan?.run !== run) return;
+          if (scan.url) URL.revokeObjectURL(scan.url);
+          scan.url = URL.createObjectURL(blob); scan.qrAt = mark; drawScan();
+        } catch { /* The next round asks again. */ }
+      }
+      if (['done', 'failed', 'cancelled'].includes(view.step)) {
+        if (view.step === 'done') setTimeout(() => { if (scan?.run === run) endScan(); }, 1400);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (scan?.run !== run) return;
+      try { const next = (await api(`enrollments/${encodeURIComponent(view.taskId)}`)).enrollment; if (scan?.run === run) { scan.view = next; scan.error = ''; } }
+      catch (error) {
+        if (scan?.run !== run) return;
+        if (error.status === 404) { scan.view = { ...view, step: 'failed', failure: { code: 'interrupted', canRestart: true } }; }
+        else scan.error = '连接断了一下，正在重试';
+      }
+    }
+  }
+  function endScan() {
+    if (scan?.url) URL.revokeObjectURL(scan.url);
+    scan = null; drawAccounts(); void load();
+  }
+  function cancelScan() {
+    const id = scan?.view?.taskId, over = ['done', 'failed', 'cancelled'].includes(scan?.view?.step);
+    endScan();
+    if (id && !over) void api(`enrollments/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+  }
+  function scanCard() {
+    scan.ui = { image: el('img', { alt: 'IMA 登录二维码', hidden: true }), wait: el('span', {}, '正在取二维码…'), steps: el('ol', { class: 'steps' }, ...STEPS.map(([, text]) => el('li', {}, text))),
+      note: el('p', { class: 'why', role: 'status' }), acts: el('div', { class: 'acts' }), close: button('取消', cancelScan) };
+    scan.ui.box = el('div', { class: 'qr' }, scan.ui.image, scan.ui.wait);
+    const node = el('article', { class: 'card wide' }, el('div', { class: 'head' }, el('b', {}, scan.name), scan.ui.close),
+      el('div', { class: 'scan' }, scan.ui.box, el('div', { class: 'steps' }, scan.ui.steps, scan.ui.note, scan.ui.acts)));
+    drawScan(); return node;
+  }
+  function drawScan() {
+    if (!scan?.ui) return;
+    const { view, error } = scan, parts = scan.ui, step = view?.step, at = STEPS.findIndex(([name]) => name === step);
+    const failed = step === 'failed' || (!view && error);
+    if (at >= 0) scan.reached = at;
+    [...parts.steps.children].forEach((item, i) => { item.className = step === 'done' || i < at ? 'past' : i === at ? 'now' : failed && i < scan.reached ? 'past' : failed && i === (scan.reached || 0) ? 'stuck' : ''; });
+    if (scan.url && parts.image.src !== scan.url) { parts.image.src = scan.url; parts.image.hidden = false; }
+    parts.wait.hidden = Boolean(scan.url);
+    parts.box.classList.toggle('used', at > 0 || step === 'done');
+    parts.box.classList.toggle('dead', Boolean(failed));
+    if (failed) { parts.wait.textContent = '没有二维码'; parts.close.textContent = '关闭'; }
+    const blocked = view?.canContinue, conflict = view?.identityConflict;
+    parts.note.textContent = failed ? `${reasonText(view?.failure?.code) || error}。${view?.commitApplied || view?.failure?.code === 'qualification_failed' ? '登录已保存，可以在账号上点“试答一题”再试。' : ''}`
+      : step === 'done' ? '好了，已经开始接题。'
+        : blocked ? '这个账号还看不了知识库。先在手机上加入知识库，再点继续。'
+          : conflict ? '扫码的不是原来那个微信号。' : error || (step === 'scan' && matchMedia('(pointer: coarse)').matches ? '自己的手机扫不了自己的屏幕，请用另一台手机来扫。' : '');
+    const key = failed ? 'failed' : blocked ? 'blocked' : conflict ? 'conflict' : '';
+    if (parts.acts.dataset.key === key) return;
+    parts.acts.dataset.key = key;
+    const again = { account: scan.accountId ? { id: scan.accountId, name: scan.name } : null, name: scan.name };
+    const send = (path, body) => async event => {
+      event.currentTarget.disabled = true;
+      try { scan.view = (await api(`enrollments/${encodeURIComponent(view.taskId)}/${path}`, { method: 'POST', body })).enrollment; } catch (failure) { if (scan) scan.error = say(failure); }
+      parts.acts.dataset.key = '?'; drawScan();
+    };
+    parts.acts.replaceChildren(...[
+      failed && (!view || view.failure?.canRestart) && button('重新扫一次', () => { endScan(); void startScan(again.account ? { account: again.account } : { name: again.name }); }, 'main'),
+      blocked && button('我加好了，继续', send('continue', {}), 'main'),
+      conflict?.actions?.includes('add') && button('当作新账号添加', send('identity', { action: 'add', name: `${scan.name} 2` })),
+    ].filter(Boolean));
+  }
+
+  // ---- questions: from an account to its questions, and from a question to its account ----
+  function setFilter(next) {
+    filter = { ...filter, ...next }; asked = '';
+    if (!next.q && next.q !== undefined) ui.find.value = '';
+    void loadTrail();
+  }
+  async function loadTrail(more) {
+    const version = more ? trailVersion : ++trailVersion;
+    const query = new URLSearchParams({ limit: more ? '30' : String(Math.max(8, Math.min(100, trail?.pages ? trail.tasks.length : 8))) });
+    for (const [key, value] of Object.entries(filter)) if (value) query.set(key, value);
+    if (more && trail?.nextBefore) query.set('before', trail.nextBefore);
+    try {
+      const value = await api(`trail?${query}`);
+      if (version !== trailVersion) return;
+      trail = more ? { ...value, tasks: [...trail.tasks, ...value.tasks], pages: true } : { ...value, pages: trail?.pages && !filter.q };
+      trail.problem = '';
+      if (filter.q && trail.tasks.length === 1) asked = trail.tasks[0].taskId;
+    } catch (error) {
+      if (version !== trailVersion) return;
+      if (error.status === 404) trail = null;
+      else if (error.status === 400) trail = { tasks: [], refused: [], changes: [], problem: '编号不完整，至少要前 8 位。' };
+    }
+    if (ui.ready && board) drawTrail();
+  }
+  const ENDS = { succeeded: ['答成', 'ok'], failed: ['没答成', 'bad'], cancelled: ['取消了', 'rest'], indeterminate: ['结果不明', 'warn'], queued: ['在排队', 'blue'], running: ['正在回答', 'blue'] };
+  const ref = row => row.taskId.slice(0, 8);
+  function showAccount(id) {
+    opened = id; drawAccounts();
+    const node = ui.grid.querySelector(`[data-key="a:${CSS.escape(id)}"]`);
+    if (!node) return;
+    node.classList.remove('found'); void node.offsetWidth; node.classList.add('found');
+    node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    node.querySelector('.head').focus({ preventScroll: true });
+  }
+  const CHANGES = { available: '恢复可用', resting: '需要歇一会儿', needs_login: '登录失效，停止派题', disabled: '被停用', added: '添加', deleted: '删除', login_restored: '扫码恢复', renewed: '登录自动续上', check_failed: '检查没有通过' };
+  function pathOf(row) {
+    const who = row.account ? row.account.name || '已删除的账号' : '', steps = [];
+    const add = (at, text, tone = '') => { if (at) steps.push([time(at), at, text, tone]); };
+    add(row.receivedAt, '收到问题'); add(row.startedAt, who ? `交给 ${who}` : '开始处理'); add(row.sentAt, '发给 IMA'); add(row.firstTextAt, '开始出字');
+    for (const change of row.accountChanges || []) add(change.at, `${change.accountName || who} ${CHANGES[change.to] || CHANGES[change.kind] || '状态变化'}`, change.to === 'available' ? 'good' : 'warn');
+    if (row.finishedAt) add(row.finishedAt, row.status === 'succeeded' ? `答完，共用 ${span(time(row.finishedAt) - time(row.receivedAt))}` : `${ENDS[row.status]?.[0] || '结束'}${row.reason ? `：${reasonText(row.reason)}` : ''}`, row.status === 'succeeded' ? 'good' : 'bad');
+    steps.sort((a, b) => a[0] - b[0]);
+    const now = row.account && !row.account.deleted ? STATES[row.account.stateNow] : null;
+    return el('div', { class: 'path' }, el('ol', {}, ...steps.map(([, at, text, tone]) => el('li', { class: tone }, el('time', {}, clock(at, true)), el('span', {}, text)))),
+      el('div', { class: 'last' }, now && el('span', { 'data-tone': now[1] }, `${who} 现在：`, el('span', { class: 'state' }, now[0])),
+        row.account && !row.account.deleted && el('button', { class: 'link', type: 'button', onclick: () => showAccount(row.account.id) }, '去看这个账号'),
+        !row.account && el('span', {}, '没有记下用了哪个账号'),
+        el('button', { class: 'link', type: 'button', onclick: event => copy(event.currentTarget, row.taskId) }, '复制问题编号')));
+  }
+  async function copy(from, text) {
+    const label = from.textContent;
+    try { await navigator.clipboard.writeText(text); from.textContent = '已复制'; } catch { from.textContent = text; return; }
+    setTimeout(() => { from.textContent = label; }, 1200);
+  }
+  function askRow(row) {
+    const [label, tone] = ENDS[row.status] || ['不知道', 'rest'], open = asked === row.taskId;
+    const took = row.finishedAt && row.status === 'succeeded' ? ` · ${span(time(row.finishedAt) - time(row.receivedAt))}` : '';
+    const detail = row.status === 'failed' || row.status === 'indeterminate' ? reasonText(row.reason) : '';
+    return el('li', {}, el('button', { class: 'ask', type: 'button', 'aria-expanded': String(open), onclick: () => { asked = open ? '' : row.taskId; drawTrail(); } },
+      el('time', { title: day(row.receivedAt) }, clock(row.receivedAt)), el('span', { class: `state ${row.status === 'running' ? 'live' : ''}`, 'data-tone': tone }, label),
+      el('span', {}, `${row.account ? row.account.name || '已删除的账号' : '账号未知'}${detail ? ` · ${detail}` : took}`),
+      el('span', { class: 'model-name' }, `${row.model?.name || '—'}${row.web ? ' · 联网' : ''}`), el('span', { class: 'code' }, ref(row))), open && pathOf(row));
+  }
+  function drawTrail() {
+    ui.asksPart.hidden = !trail || !board.accounts.length && !trail.tasks.length && !trail.refused?.length;
+    if (!trail) return;
+    const name = filter.account && (board.accounts.find(row => row.id === filter.account)?.name || trail.account?.name || '这个账号');
+    const key = JSON.stringify([filter.account, filter.status, name]);
+    if (ui.filterKey !== key) {
+      ui.filterKey = key;
+      const chip = (label, status) => el('button', { class: 'chip', type: 'button', 'aria-pressed': String(filter.status === status), onclick: () => setFilter({ status }) }, label);
+      const hold = document.activeElement === ui.find;
+      ui.filters.replaceChildren(...(name ? [el('button', { class: 'chip on', type: 'button', 'aria-label': `不再只看${name}`, onclick: () => setFilter({ account: '' }) }, `只看 ${name} ×`)] : []),
+        chip('全部', ''), chip('没答成', 'failed'), ui.find);
+      if (hold) ui.find.focus();
+    }
+    const items = [];
+    if (!filter.status || filter.status === 'failed') for (const row of trail.refused || []) items.push({ at: time(row.at), key: `r:${row.at}:${row.requestKey}`, sign: row.code, make: () => el('li', {}, el('div', { class: 'ask' },
+      el('time', { title: day(row.at) }, clock(row.at)), el('span', { class: 'state', 'data-tone': 'warn' }, '没接收'), el('span', {}, reasonText(row.code)), el('span', { class: 'model-name' }, '没有发给 IMA'), el('span', { class: 'code' }))) });
+    for (const row of trail.tasks) items.push({ at: time(row.receivedAt), key: `t:${row.taskId}`, sign: JSON.stringify([row, asked === row.taskId]), make: () => askRow(row) });
+    items.forEach(item => seen.add(item.key));
+    patch(ui.asks, items.sort((a, b) => b.at - a.at));
+    ui.asks.hidden = !items.length;
+    ui.asksNote.replaceChildren(items.length ? trail.nextBefore ? el('p', { class: 'quiet' }, el('button', { class: 'link', type: 'button', onclick: event => { event.currentTarget.disabled = true; void loadTrail(true); } }, '再看更早的')) : ''
+      : el('p', { class: 'quiet' }, trail.problem || (filter.q ? '没有找到。编号可能抄错了，或者记录已经过期。' : filter.status === 'failed' ? '没有答不成的，挺好。' : '还没有提问。')));
+  }
+
+  // ---- answer settings ----
+  let savingModel = '';
+  async function savePolicy(change, mark) {
+    const { models } = board;
+    savingModel = mark; drawSettings();
+    try {
+      await api('model-policy', { method: 'PUT', body: { followOfficial: models.followOfficial, defaultModelRef: models.defaultModelRef,
+        allowedModelRefs: models.items.filter(item => item.enabled).map(item => item.modelRef), ...change } });
+      ui.modelProblem = '';
+    } catch (error) { ui.modelProblem = say(error); }
+    savingModel = ''; await load();
+  }
+  function modelMenu(event, item) {
+    const { models } = board, def = item.modelRef === models.defaultModelRef;
+    if (def) return;
+    const allowed = models.items.filter(row => row.enabled).map(row => row.modelRef);
+    const off = item.enabled ? allowed.filter(value => value !== item.modelRef) : [...allowed, item.modelRef];
+    openPop(event.currentTarget, { title: item.name, text: item.enabled ? '新对话默认用它，用户仍可以自己换。' : '现在没有开放给用户。', ok: '设为默认', run: () => { void savePolicy({ defaultModelRef: item.modelRef, allowedModelRefs: [...new Set([...allowed, item.modelRef])] }, item.modelRef); },
+      extra: models.followOfficial ? null : el('div', { class: 'acts' }, button(item.enabled ? '不开放给用户' : '开放给用户', () => { closePop(true); void savePolicy({ allowedModelRefs: off }, item.modelRef); })) });
+  }
+  function drawSettings() {
+    const { models, library } = board, key = JSON.stringify([models.followOfficial, models.defaultModelRef, models.items, library, savingModel, ui.modelProblem]);
+    if (ui.setKey === key) return;
+    ui.setKey = key;
+    const hold = ui.settings.contains(document.activeElement) && document.activeElement.getAttribute('data-hold');
+    const items = [...models.items].sort((a, b) => (b.modelRef === models.defaultModelRef) - (a.modelRef === models.defaultModelRef));
+    ui.settings.replaceChildren(
+      el('div', { class: 'set' }, el('span', {}, '跟随官方内置模型', el('small', {}, '官方增减模型，这里自动跟上')),
+        el('button', { class: 'switch', type: 'button', role: 'switch', 'data-hold': 'follow', 'aria-checked': String(models.followOfficial), 'aria-label': '跟随官方内置模型', disabled: Boolean(savingModel) || !models.items.length,
+          onclick: () => void savePolicy({ followOfficial: !models.followOfficial }, 'follow') })),
+      el('div', { class: 'models' }, items.length ? items.map(item => {
+        const def = item.modelRef === models.defaultModelRef;
+        return el('button', { class: `model ${def ? 'def' : ''} ${item.enabled === false ? 'no' : ''}`, type: 'button', 'data-hold': item.modelRef, disabled: Boolean(savingModel), onclick: event => modelMenu(event, item) },
+          `${item.name || '未命名模型'}${def ? ' · 默认' : item.enabled === false ? ' · 未开放' : ''}`, item.isNew && el('sup', {}, '新'));
+      }) : el('span', { class: 'quiet' }, '有可用账号后，这里会列出官方模型。')),
+      ui.modelProblem ? el('p', { class: 'err', role: 'alert' }, ui.modelProblem) : '',
+      el('div', { class: 'set' }, el('span', {}, '提问的知识库'), el('span', {}, !library.configured ? '还没填' : `${library.name || '已设置'} · ${library.accessible === true ? '能访问' : library.accessible === false ? '账号看不了' : '还没核对'}`)));
+    if (hold) ui.settings.querySelector(`[data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });
+  }
+
+  // ---- core version ----
+  const CORE_STEPS = [['downloading', '下载新版本'], ['verifying', '核对文件'], ['preparing', '确认能用现在的数据'], ['draining', '等手上的问题答完'], ['backing_up', '备份'], ['switching', '换成新版本'], ['starting', '启动'], ['confirming', '确认账号能用']];
+  let checking = false, coreProblem = '', showNotes = false;
+  async function loadCore() {
+    try { core = await api('core'); } catch (error) { if (error.status === 404) core = null; }
+    if (ui.ready && board) drawCore();
+  }
+  async function changeCore(kind, version) {
+    coreProblem = '';
+    try { core = await api(`core/${kind}`, { method: 'POST', body: { version } }); } catch (error) { coreProblem = say(error); }
+    drawCore(); wake(1000);
+  }
+  function drawCore() {
+    const key = JSON.stringify([core, checking, coreProblem, showNotes]);
+    ui.core.hidden = !core;
+    if (!core || ui.coreKey === key) return;
+    ui.coreKey = key;
+    const { current, latest, previous, operation } = core, running = operationRunning(), newer = core.updateAvailable && latest;
+    const ended = operation?.result && serverNow() - time(operation.finishedAt) < 86400000 ? operation : null;
+    const state = !core.managed ? '这种安装方式不能在这里更新' : running ? operation.kind === 'update' ? `正在换到 ${operation.to}` : `正在退回 ${operation.to}`
+      : core.checkError ? reasonText(core.checkError) : newer ? `有新版本 ${latest.version}` : core.checkedAt ? `已是最新，${ago(core.checkedAt)}查过` : '还没有查过新版本';
+    const at = running ? CORE_STEPS.findIndex(([name]) => name === operation.step) : -1;
+    ui.core.replaceChildren(el('div', { class: 'set' }, el('span', {}, `核心版本 ${current.version}`, el('small', {}, state)),
+      core.managed && !running ? el('span', { class: 'acts' }, newer && button('看看改了什么', () => { showNotes = !showNotes; drawCore(); }),
+        newer ? button('更新', event => openPop(event.currentTarget, { title: `更新到 ${latest.version}？`, text: '会先等手上的问题答完并备份，再换上新版本。中间有一小会儿不能提问；新版本有问题会自动退回。', ok: '更新', run: () => { void changeCore('update', latest.version); } }), 'main')
+          : button(checking ? '正在查…' : '查新版本', async () => { checking = true; drawCore(); try { core = await api('core/check', { method: 'POST' }); coreProblem = ''; } catch (error) { coreProblem = say(error); } checking = false; drawCore(); }, '', checking)) : ''),
+      showNotes && newer && !running ? el('div', { class: 'notes', tabindex: '0' }, latest.notes || '没有写说明。') : '',
+      running ? el('ol', { class: 'steps' }, ...CORE_STEPS.map(([, text], i) => el('li', { class: i < at ? 'past' : i === at ? 'now' : '' }, text))) : '',
+      ended && !running ? el('p', { class: ended.result === 'done' ? 'quiet' : 'err' }, ended.result === 'done' ? `${day(ended.finishedAt)} 已${ended.kind === 'update' ? '更新到' : '退回'} ${ended.to}，账号还在，建议挑一个试答一题。`
+        : `${day(ended.finishedAt)} 没有换成 ${ended.to}：${reasonText(ended.reason)}。${ended.rolledBack ? `已自动退回 ${ended.from}，数据没有动。` : ended.rolledBack === false ? '也没能退回，请到服务器上看一下。' : '服务没有受影响。'}`) : '',
+      core.managed && core.canRollback && previous && !running ? el('p', { class: 'quiet' }, el('button', { class: 'link', type: 'button', onclick: event => openPop(event.currentTarget, { title: `退回 ${previous.version}？`, text: '继续用现在的数据，账号和对话都不会丢。中间有一小会儿不能提问。', ok: '退回', run: () => { void changeCore('rollback', previous.version); } }) }, `退回上一个版本 ${previous.version}`)) : '',
+      coreProblem ? el('p', { class: 'err', role: 'alert' }, coreProblem) : '');
+  }
+
+  // ---- what happened ----
+  const EVENTS = { login_failed: n => `${n} 登录失效，停止派题`, login_restored: n => `${n} 扫码恢复`, check_ok: n => `${n} 检查过，登录有效`, check_failed: n => `${n} 检查没有通过`, resting: n => `${n} 需要歇一会儿`,
+    disabled: n => `${n} 停用`, enabled: n => `${n} 启用`, added: n => `${n} 添加进来`, deleted: n => `${n} 删除`, test_ok: n => `${n} 试答通过`, test_failed: n => `${n} 试答没有通过`,
+    renewed: n => `${n} 登录自动续上`, model_added: () => '官方新增了模型', model_removed: () => '官方下线了模型' };
+  function drawLog() {
+    const rows = board.events.filter(row => EVENTS[row.code]).slice(0, 8), key = JSON.stringify(rows);
+    if (ui.logKey === key) return;
+    ui.logKey = key;
+    ui.log.replaceChildren(...rows.length ? rows.map(row => el('li', {}, el('time', { title: day(row.at) }, day(row.at)), el('span', {}, EVENTS[row.code](row.accountName || '账号')))) : [el('li', { class: 'quiet' }, '还没有记录。')]);
+  }
+
+  // ---- reading ----
+  function draw() { frame(); drawTop(); drawDay(); drawAccounts(); drawTrail(); drawSettings(); drawCore(); drawLog(); }
+  let rounds = 0, loading = null, again = false;
+  function wake(ms) { clearTimeout(timer); timer = setTimeout(() => void load(), ms); }
+  function load() {
+    if (loading) { again = true; return loading; }
+    clearTimeout(timer);
+    return loading = read().finally(() => { loading = null; if (again) { again = false; void load(); } });
+  }
+  async function read() {
+    try {
+      const value = await api(`board?utcOffset=${-new Date().getTimezoneOffset()}`);
+      if (value?.schema !== 'imapy_admin_board_v1') throw new Refused(502, null);
+      board = { ...value, receivedAt: Date.now() }; offlineSince = 0; failedLoads = 0; switching = false;
+      if (!boot) {
+        boot = await api('bootstrap').catch(() => null);
+        const active = boot?.enrollment?.activeEnrollment;
+        if (active && !scan) { const row = board.accounts.find(item => item.name === active.name); scan = { accountId: active.mode === 'reauth' && row ? row.id : '', name: active.name, view: active, error: '', run: {} }; void followScan(scan.run); }
+      }
+      draw();
+      // Questions refresh with the board; the core version rarely changes unless it is being replaced.
+      if (!trail?.pages && !filter.q) void loadTrail();
+      if (rounds++ % 20 === 0 || operationRunning()) void loadCore();
+      wake(operationRunning() ? 1000 : POLL_MS);
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) return;
+      failedLoads++;
+      if (operationRunning()) switching = true;
+      if (!board) {
+        page.replaceChildren(el('div', { class: 'login' }, el('h1', {}, '连不上问答服务'), el('p', {}, '正在重新连接，接上后会自动打开。'))); page.setAttribute('aria-busy', 'false');
+      } else if (switching || failedLoads > 1) { offlineSince ||= Date.now(); draw(); }
+      wake(switching ? 1500 : Math.min(15000, POLL_MS * failedLoads));
+    }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(timer); else if (board) void load(); });
+  void load();
+})();

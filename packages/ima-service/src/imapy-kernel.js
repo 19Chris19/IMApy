@@ -233,7 +233,7 @@ class ImapyKernel {
     return { version: VERSION, enabled: this.enabled, policyReady: this.policyReady, policy: clone(this.policy), officialPolicy: this.officialPolicy(),
       accounts: this.pool.accounts.map(a => { const c = this.catalogs.get(a.id); return { accountId: a.id,
         contextReady: Boolean(this.device(a)), catalogCurrent: Boolean(c && c.key === this.key(a) && c.expiresAt > this.now()),
-        models: c?.catalog.models.map(m => ({ modelRef: m.modelRef, name: m.name, modes: Object.keys(m.modes) })) || [] }; }) };
+        models: c?.catalog.models.map(m => ({ modelRef: m.modelRef, name: m.name, isNew: m.isNew === true, modes: Object.keys(m.modes) })) || [] }; }) };
   }
   eligibleAccounts(upstream, scopeRef, retrievalPolicy) {
     return this.pool.accounts.filter(a => this.baseEligible(a) && (!upstream.accountId || a.id === upstream.accountId) &&

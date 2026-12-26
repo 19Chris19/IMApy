@@ -3,6 +3,7 @@ const { buildOperationsOverview } = require('./operations-overview');
 const { operationsReadiness } = require('./operations/runtime-view');
 const { normalizeAccountId, resolveAccountWriteTarget } = require('./web-agent-account-directory');
 const { accountManagementView } = require('./account-management-view');
+const { createAdminBoard, parseUtcOffset } = require('./admin-board');
 const {
   HEALTH_CODES,
   classifyAccountHealthError,
@@ -26,6 +27,17 @@ function registerAdminRoutes(app, options = {}) {
     catch(error) { const mismatch=error.message==='operations_status_source_mismatch';res.status(503).json({ success: false, code: mismatch?'operations_status_source_mismatch':'operations_status_unavailable', error: mismatch?'监控来源不匹配，已拒绝合成或未知状态':'独立监控暂不可用' }); }
   });
   const sharedKnowledgeBaseId = String(options.config?.webAgent?.sharedKnowledgeBaseId || '').trim();
+  const board = createAdminBoard({ accountDirectory, pool: options.imaWebAgentClient, webReadiness,
+    askQueue: options.askQueue, kernel: app.locals?.imapyKernel, durableTasks: app.locals?.durableQATasks,
+    sharedKnowledgeBaseId, enrollmentManager, accountEvidence: options.accountEvidence, now: options.now,
+    maintenance: () => Boolean(accountPoolExerciseManager?.isMaintenanceActive?.()
+      || app.locals?.knowledgeAgentQualificationManager?.isMaintenanceActive?.()) });
+  const noStore = (_req, res, next) => { res.set('Cache-Control', 'no-store, private'); next(); };
+  app.get('/api/admin/board', noStore, auth, (req, res) => {
+    const utcOffset = parseUtcOffset(req.query.utcOffset);
+    if (utcOffset === null) return res.status(400).json({ error: 'invalid_utc_offset' });
+    res.json(board(utcOffset));
+  });
   const syncPool = () => {
     if (webReadiness) webReadiness.sync();
     else options.imaWebAgentClient?.syncAccounts?.(accountDirectory.getPoolAccounts());
@@ -273,7 +285,7 @@ function registerAdminRoutes(app, options = {}) {
       }
     });
 
-    app.get('/api/admin/enrollments/:enrollmentId/qr', auth, (req, res) => {
+    app.get('/api/admin/enrollments/:enrollmentId/qr', noStore, auth, (req, res) => {
       try {
         const screenshot = enrollmentManager.getQr(req.params.enrollmentId);
         res.set({

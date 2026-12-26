@@ -287,6 +287,7 @@ class DurableQATaskStore {
     delete next.record; delete next.bytes;
     this.tasks.set(task.id, task); this.states.set(task.id, next);
     this.bytes.set(task.id, next.checkpointBytes + next.logBytes); this.replayBytes.set(task.id, replay);
+    try { this.onChange?.(task.id, task); } catch { /* An observer cannot change a committed write. */ }
   }
 
   // Removes a finished record. At every step what is left on disk is either complete or gone:
@@ -301,6 +302,7 @@ class DurableQATaskStore {
       for (const name of [`${file}l`, file]) { fs.unlinkSync(name); jsonl.syncDirectory(this.directory); }
     } catch { this.unavailable(); throw fault('task_store_unavailable'); }
     for (const map of [this.tasks, this.states, this.bytes, this.replayBytes, this.capacityReasons]) map.delete(id);
+    try { this.onChange?.(id, null); } catch { /* An observer cannot change a committed removal. */ }
   }
 
   prune() {
