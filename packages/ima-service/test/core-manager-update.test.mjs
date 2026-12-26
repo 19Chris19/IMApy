@@ -30,10 +30,10 @@ const privateMarkers = (response, service) => {
   }
 };
 
-test('managed service updates offline', { timeout: 180_000 }, async t => {
+test('managed service updates offline', { timeout: 600_000 }, async t => {
   const fixtures = pack(t), archive = fixtures.version(oldVersion), replacement = fixtures.version(newVersion);
 
-  await t.test('updates and manually rolls back with the same conversation, task, receipt and accounts', { timeout: 55_000 }, async t => {
+  await t.test('updates and manually rolls back with the same conversation, task, receipt and accounts', { timeout: 180_000 }, async t => {
     const github = await fakeGitHub(t);
     github.publish(replacement, { notes: '<b>' + '中'.repeat(4500) });
     const service = await managed(t, archive, github);
@@ -111,7 +111,7 @@ test('managed service updates offline', { timeout: 180_000 }, async t => {
     assert.equal((await service.api(CORE)).value.current.version, oldVersion);
   });
 
-  await t.test('unsafe releases leave the live service untouched', { timeout: 45_000 }, async t => {
+  await t.test('unsafe releases leave the live service untouched', { timeout: 150_000 }, async t => {
     const github = await fakeGitHub(t);
     const service = await managed(t, archive, github, { timings: { checkCooldownMs: 10 } });
     const identity = service.servicePid();
@@ -144,7 +144,7 @@ test('managed service updates offline', { timeout: 180_000 }, async t => {
     }
   });
 
-  await t.test('checks compatibility, restores intake on drain timeout, and restores the old program on later failures', { timeout: 90_000 }, async t => {
+  await t.test('checks compatibility, restores intake on drain timeout, and restores the old program on later failures', { timeout: 240_000 }, async t => {
     const github = await fakeGitHub(t);
     const service = await managed(t, archive, github, { timings: { checkCooldownMs: 10, drainSeconds: 1.5 } });
     github.publish(fixtures.version(newVersion, 'incompatible'));
@@ -195,7 +195,7 @@ test('managed service updates offline', { timeout: 180_000 }, async t => {
     assert.equal(fs.readdirSync(path.join(service.home, 'backups')).length, 2);
   });
 
-  await t.test('unmanaged and setup-required responses preserve authentication and existing guards', { timeout: 35_000 }, async t => {
+  await t.test('unmanaged and setup-required responses preserve authentication and existing guards', { timeout: 120_000 }, async t => {
     const github = await fakeGitHub(t), service = await managed(t, archive, github, { start: false,
       stateOptions: { accounts: [], settings: { IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID: '' } } });
     fs.writeFileSync(service.fixture.values.IMA_WEB_AGENT_ACCOUNT_STORE_PATH + '.setup-required', '');

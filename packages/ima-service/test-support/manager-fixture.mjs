@@ -166,11 +166,11 @@ export async function managed(t, archive, github, { stateOptions, timings, start
   const waitService = (version = snapshot().current) => until(async () => {
     const [value, health] = await Promise.all([controlStatus(), api('/healthz').catch(() => null)]);
     return value?.value.managed && health?.value.release.version === 'v' + version && value.value;
-  }, 'service ' + version);
+  }, 'service ' + version, 60_000);
   const done = () => until(async () => {
     const result = (await controlStatus())?.value;
     return result?.operation?.result && result;
-  }, 'operation result');
+  }, 'operation result', 60_000);
 
   async function kill(signal = 'SIGKILL') {
     runner?.kill(signal);

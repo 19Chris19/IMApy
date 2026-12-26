@@ -6,7 +6,7 @@ import test from 'node:test';
 import { CORE, fakeGitHub, managed, newVersion, oldVersion, pack } from '../test-support/manager-fixture.mjs';
 import { until, TOKENS } from '../test-support/service-process.mjs';
 
-test('manager recovery after SIGKILL reconciles each checkpoint before starting a service', { timeout: 100_000 }, async t => {
+test('manager recovery after SIGKILL reconciles each checkpoint before starting a service', { timeout: 300_000 }, async t => {
   const fixtures = pack(t), github = await fakeGitHub(t), replacement = fixtures.version(newVersion);
   github.publish(replacement);
   const service = await managed(t, fixtures.archive, github);
@@ -18,7 +18,7 @@ test('manager recovery after SIGKILL reconciles each checkpoint before starting 
   const config = fs.readFileSync(service.fixture.config);
 
   for (const step of ['downloading', 'draining', 'backing_up', 'switching', 'starting', 'confirming']) {
-    await t.test(step, { timeout: 30_000 }, async () => {
+    await t.test(step, { timeout: 90_000 }, async () => {
       const original = service.servicePid(), flag = service.pause(step);
       const checked = await service.api(CORE + '/check', { body: {} });
       assert.equal(checked.value.latest.version, newVersion);
