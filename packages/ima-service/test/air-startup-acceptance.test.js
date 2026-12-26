@@ -51,12 +51,12 @@ function environment(directory) {
 }
 
 function dockerCopyLayout(t) {
-  // The image keeps the service in /app and its two shared packages in /ima-core and /ima-login; `directory` stands for `/`.
+  // The image keeps the service in /app and its sibling packages next to it; `directory` stands for `/`.
   const directory = temporaryDirectory(t), context = path.resolve(root, '../..');
   const tracked = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', 'packages'], { cwd: context, encoding: 'utf8' })
     .split('\0').filter(file => file && fs.existsSync(path.join(context, file)));
   const instructions = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8').split('\n').filter(line => /^COPY\s/u.test(line));
-  const publicInputs = new Set(['packages/ima-core', 'packages/ima-login', ...['package.json', 'package-lock.json', 'public', 'src', 'scripts',
+  const publicInputs = new Set(['packages/ima-core', 'packages/ima-login', 'packages/ima-dispatch', ...['package.json', 'package-lock.json', 'public', 'src', 'scripts',
     'provider-a-server.js', 'module.json', 'bin', 'eval/questions.jsonl'].map(file => `packages/ima-service/${file}`)]);
   const allowed = fs.readFileSync(path.join(root, 'Dockerfile.dockerignore'), 'utf8').split('\n');
   assert.equal(allowed.find(line => line && !line.startsWith('#')), '**', 'The build context starts empty');
@@ -65,7 +65,7 @@ function dockerCopyLayout(t) {
   for (const instruction of instructions) {
     const fields = instruction.trim().split(/\s+/u).slice(1);
     const destination = fields.pop();
-    assert.ok(destination && (['/ima-core', '/ima-login'].includes(destination) || !path.isAbsolute(destination)) && !destination.split('/').includes('..'));
+    assert.ok(destination && (['/ima-core', '/ima-login', '/ima-dispatch'].includes(destination) || !path.isAbsolute(destination)) && !destination.split('/').includes('..'));
     for (const source of fields) {
       assert.ok(publicInputs.has(source), `Unreviewed Docker COPY input: ${source}`);
       const directorySource = fs.statSync(path.join(context, source)).isDirectory();
@@ -80,6 +80,7 @@ function dockerCopyLayout(t) {
       }
     }
   }
+  assert.equal(require(path.join(directory, 'ima-dispatch')).LIMITS.sends, 2);
   // Reuse installed dependencies only; this is COPY-layout acceptance, not an image build.
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(directory, 'app/node_modules'), 'dir');
   return path.join(directory, 'app');
@@ -92,10 +93,12 @@ function standaloneLayout(t) {
   execFileSync('tar', ['-xzf', path.basename(result.archive)], { cwd: directory });
   const unpacked = path.join(directory, 'package'), manifest = JSON.parse(fs.readFileSync(path.join(unpacked, 'standalone.json'), 'utf8'));
   for (const [file, digest] of Object.entries(manifest.files)) assert.equal(hash(fs.readFileSync(path.join(unpacked, file))), digest, file);
-  for (const file of ['packages/ima-core/index.js', 'packages/ima-login/src/index.mjs', 'packages/ima-service/package-lock.json', 'packages/ima-service/provider-a-server.js']) {
+  for (const file of ['packages/ima-core/index.js', 'packages/ima-login/src/index.mjs', 'packages/ima-dispatch/index.js',
+    'packages/ima-dispatch/rules.js', 'packages/ima-dispatch/package.json', 'packages/ima-service/package-lock.json', 'packages/ima-service/provider-a-server.js']) {
     assert.ok(manifest.files[file], file);
   }
   assert.doesNotMatch(Object.keys(manifest.files).join('\n'), /(?:^|\/)(?:node_modules|runtime|vendor\/imapy-core|\.env)(?:\/|$)/mu);
+  assert.equal(require(path.join(unpacked, 'packages/ima-dispatch')).LIMITS.sends, 2);
   const service = path.join(unpacked, 'packages/ima-service');
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(service, 'node_modules'), 'dir');
   return service;

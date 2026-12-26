@@ -1,0 +1,11 @@
+{
+  "name": "@ima-local/dispatch",
+  "version": "0.1.0-alpha.3",
+  "private": true,
+  "type": "commonjs",
+  "main": "index.js",
+  "exports": "./index.js",
+  "files": ["index.js", "rules.js", "README.md"],
+  "engines": { "node": ">=22" },
+  "license": "MIT"
+}
