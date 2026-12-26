@@ -84,6 +84,7 @@
       { "role": "accountKey", "setting": "IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH", "required": true, "secret": true },
       { "role": "refreshMarker", "besides": "accountStore", "suffix": ".pending-refresh.json", "secret": true },
       { "role": "setupMarker", "besides": "accountStore", "suffix": ".setup-required" },
+      { "role": "accountHistory", "besides": "accountStore", "suffix": ".history.jsonl" },
       { "role": "conversations", "setting": "IMA_QA_CONVERSATION_STORE_PATH", "required": true, "secret": true },
       { "role": "tasks", "besides": "conversations", "suffix": ".tasks", "directory": true, "secret": true },
       { "role": "requestReceipts", "besides": "conversations", "suffix": ".internal-idempotency.json" },

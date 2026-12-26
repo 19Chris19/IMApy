@@ -118,8 +118,7 @@ test('from an empty installation to a signed-in account without asking IMA anyth
   assert.equal(JSON.parse(fs.readFileSync(fixture.store, 'utf8')).accounts.length, 1);
   await end(service);
   assert.equal(fixture.questions().length, 1); fs.rmSync(path.join(fixture.control, 'questions.jsonl'));
-  assert.deepEqual((await command(['backup', '--config', fixture.config, '--out', path.join(fixture.directory, 'backup')])).value.notIncluded,
-    [path.basename(fixture.store) + '.history.jsonl']);
+  assert.deepEqual((await command(['backup', '--config', fixture.config, '--out', path.join(fixture.directory, 'backup')])).value.notIncluded, []);
   assert.deepEqual(fixture.questions(), []); assert.deepEqual(fixture.remains(), []);
 });
 

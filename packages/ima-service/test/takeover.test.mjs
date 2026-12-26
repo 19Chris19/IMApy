@@ -28,7 +28,7 @@ test('after SIGKILL the next start is up within seconds and nothing is left over
 test('a backup after SIGKILL does not wait either', async t => {
   const fixture = await killed(t), began = Date.now();
   const saved = await cli(fixture, 'backup', '--out', path.join(fixture.directory, 'backup'));
-  assert.equal(saved.state, 'backed_up'); assert.ok(Date.now() - began < 5000); assert.deepEqual(saved.notIncluded, ['accounts.json.history.jsonl']);
+  assert.equal(saved.state, 'backed_up'); assert.ok(Date.now() - began < 5000); assert.deepEqual(saved.notIncluded, []);
 });
 
 test('a process number used again by another process does not count as the holder', async t => {

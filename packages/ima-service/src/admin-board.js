@@ -221,9 +221,9 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       items.push(row);
       activeByAccount.set(row.accountId, items);
     }
-    const boardCode = { needs_login: 'login_failed', available: 'enabled' };
+    const boardCode = { needs_login: 'login_failed', available: 'back' };
     const events = (accountHistory?.changes || []).slice(-20).reverse().map(change => ({
-      at: change.at, code: boardCode[change.to] || change.to, accountId: change.accountId,
+      at: change.at, code: change.from === 'disabled' && change.to === 'available' ? 'enabled' : boardCode[change.to] || change.to, accountId: change.accountId,
       accountName: accountHistory.accounts.get(change.accountId)?.name ?? accountHistory.names.get(change.accountId), detail: null,
     }));
     let needsAttention = false;

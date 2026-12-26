@@ -70,6 +70,19 @@
     manager_unreachable: '更新程序没有回应', release_unverifiable: '新版本缺少校验信息，不能更新',
     drain_timeout: '还有问题没答完，这次没有更新', interrupted: '更新被中断', core_version_changed: '版本刚刚变了，请再看一眼',
     operation_in_progress: '已经有一次更新在进行', backup_failed: '备份没有成功',
+    cancelled: '提问的人取消了', task_request_failed: '没能接收这个问题', task_store_unavailable: '任务记录存不进去，请检查磁盘',
+    conversation_not_found: '找不到这段对话', idempotency_conflict: '同一个请求编号发了不同的问题', maintenance_exercise: '正在做检修测试',
+    queue_wait_timeout: '排队太久，没有等到账号', ima_web_auth_denied: '登录被 IMA 拒绝', upstream_auth: '登录被 IMA 拒绝',
+    ima_web_dispatch_uncertain: '发给 IMA 时断开，不知道有没有收到', ima_web_restore_history_unproved: '接不上之前的对话',
+    ima_web_model_unavailable: 'IMA 暂时不能用这个模型', upstream_quota: 'IMA 提示额度用完', openapi_quota_exceeded: 'IMA 提示额度用完',
+    upstream_temporary: 'IMA 暂时出错', upstream_upstream_service: 'IMA 暂时出错', upstream_failed: 'IMA 没有答成', upstream_rejected: 'IMA 拒绝了这个问题',
+    upstream_bad_request: 'IMA 不接受这个提问', upstream_headers_timeout: '等 IMA 回应超时', upstream_idle_timeout: 'IMA 答到一半没有动静了',
+    upstream_connection_interrupted: '回答中途断开', upstream_empty_answer: 'IMA 返回了空回答',
+    model_account_unavailable: '没有账号能用这个模型', model_selection_unavailable: '这个模型现在不能用', model_kernel_unavailable: '这个模型现在不能用',
+    model_selection_required: '没有选模型', model_selection_invalid: '选的模型不存在', model_catalog_unavailable: '没拿到官方模型列表',
+    model_library_catalog_unavailable: '没拿到知识库列表', model_knowledge_scope_mismatch: '账号看不了这个知识库',
+    recent_context_unavailable: '接不上之前的对话', kernel_session_conflict: '接不上之前的对话',
+    credential_generation_stale: '答题时账号换了新登录',
     manager_not_running: '更新程序没有在运行', release_check_failed: '连不上 GitHub，没查到新版本',
     download_failed: '下载中断', download_idle: '下载太慢，已停止', download_timeout: '下载太慢，已停止',
     download_too_large: '安装包过大，已拒绝', download_url_forbidden: '下载地址不可信，已拒绝',
@@ -83,7 +96,12 @@
     switch_failed: '切换版本没有成功', update_failed: '更新没有成功', start_failed: '新程序没能启动',
     healthcheck_failed: '新程序启动后没有正常回应',
   };
-  const reasonText = code => code ? REASONS[code] || `原因代码 ${code}` : '';
+  const FAMILIES = [[/^(?:upstream|protocol)_/u, 'IMA 的回答不完整或格式变了'], [/^model_/u, '模型暂时不能用'], [/^bot_/u, '机器人设置有问题']];
+  const reasonText = code => {
+    if (!code || REASONS[code]) return REASONS[code] || '';
+    const family = FAMILIES.find(([pattern]) => pattern.test(code));
+    return family ? `${family[1]}（${code}）` : `原因代码 ${code}`;
+  };
 
   class Refused extends Error {
     constructor(status, body) { super(body?.error || ''); this.status = status; this.code = body?.code || (/^[a-z_]+$/u.test(body?.error || '') ? body.error : ''); }
@@ -466,7 +484,7 @@
     const who = row.account ? row.account.name || '已删除的账号' : '', steps = [];
     const add = (at, text, tone = '') => { if (at) steps.push([time(at), at, text, tone]); };
     add(row.receivedAt, '收到问题'); add(row.startedAt, who ? `交给 ${who}` : '开始处理'); add(row.sentAt, '发给 IMA'); add(row.firstTextAt, '开始出字');
-    for (const change of row.accountChanges || []) add(change.at, `${change.accountName || who} ${CHANGES[change.to] || CHANGES[change.kind] || '状态变化'}`, change.to === 'available' ? 'good' : 'warn');
+    for (const change of row.accountChanges || []) add(change.at, `${change.accountName || who} ${CHANGES[change.to] || CHANGES[change.kind] || '状态变化'}`, ['available', 'login_restored', 'renewed'].includes(change.to) ? 'good' : 'warn');
     if (row.finishedAt) add(row.finishedAt, row.status === 'succeeded' ? `答完，共用 ${span(time(row.finishedAt) - time(row.receivedAt))}` : `${ENDS[row.status]?.[0] || '结束'}${row.reason ? `：${reasonText(row.reason)}` : ''}`, row.status === 'succeeded' ? 'good' : 'bad');
     steps.sort((a, b) => a[0] - b[0]);
     const now = row.account && !row.account.deleted ? STATES[row.account.stateNow] : null;
@@ -589,7 +607,7 @@
   }
 
   // ---- what happened ----
-  const EVENTS = { login_failed: n => `${n} 登录失效，停止派题`, login_restored: n => `${n} 扫码恢复`, check_ok: n => `${n} 检查过，登录有效`, check_failed: n => `${n} 检查没有通过`, resting: n => `${n} 需要歇一会儿`,
+  const EVENTS = { login_failed: n => `${n} 登录失效，停止派题`, login_restored: n => `${n} 扫码恢复`, check_ok: n => `${n} 检查过，登录有效`, check_failed: n => `${n} 检查没有通过`, resting: n => `${n} 需要歇一会儿`, back: n => `${n} 又能答题了`,
     disabled: n => `${n} 停用`, enabled: n => `${n} 启用`, added: n => `${n} 添加进来`, deleted: n => `${n} 删除`, test_ok: n => `${n} 试答通过`, test_failed: n => `${n} 试答没有通过`,
     renewed: n => `${n} 登录自动续上`, model_added: () => '官方新增了模型', model_removed: () => '官方下线了模型' };
   function drawLog() {

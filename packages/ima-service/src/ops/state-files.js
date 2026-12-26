@@ -43,6 +43,7 @@ function stateFiles(env) {
     { role: 'accountStoreBeforeGenerations', file: `${accounts}.pre-generation-backup`, secret: true },
     { role: 'refreshMarker', file: accounts + REFRESH_MARKER, secret: true },
     { role: 'setupMarker', file: setupMarkerPath(accounts) },
+    { role: 'accountHistory', file: `${accounts}.history.jsonl` },
     { role: 'accountStatistics', file: `${accounts}.runtime-stats.json` },
     { role: 'qualificationReports', file: path.join(path.dirname(accounts), 'qualification-reports.json') },
     { role: 'conversations', env: 'IMA_QA_CONVERSATION_STORE_PATH', file: conversations, secret: true },

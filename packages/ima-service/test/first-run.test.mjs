@@ -137,9 +137,9 @@ test('without a knowledge base ID a new installation runs, refuses every questio
   assert.equal(refusals.length, 8);
   assert.ok(refusals.every(row => row.kind === 'refused' && row.code === 'setup_required' && row.requestKey === key));
   assert.doesNotMatch(JSON.stringify(refusals), /SAMPLE-QUESTION/u);
-  assert.deepEqual((await command(['backup', '--config', fixture.config, '--out', out])).value.notIncluded,
-    [path.basename(history)]);
+  assert.deepEqual((await command(['backup', '--config', fixture.config, '--out', out])).value.notIncluded, []);
   const restored = (await command(['restore', '--from', out, '--state-dir', copy])).value;
+  assert.equal(fs.readFileSync(path.join(copy, path.basename(history)), 'utf8'), fs.readFileSync(history, 'utf8'));
   const second = await start({ ...fixture, config: restored.config }); assert.deepEqual(second.line.needs, [LIBRARY]); await end(second);
 
   for (const value of ['your_ima_web_numeric_kb_id', '12 34', '0123', `${ID}x`]) {
