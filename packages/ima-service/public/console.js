@@ -674,7 +674,7 @@
     const limit = field('每天最多答几题', { inputmode: 'numeric', value: String(row?.dailyLimit || 200) }, '到了就停，防止花超');
     openPop(from, { title: row ? `修改 ${row.name}` : '添加自己的模型', text: row ? '' : '把模型商给你的三样东西填进来。先存着不用也行，不打开用户就看不到。', form: true, ok: '保存',
       extra: el('div', { class: 'fields' }, address.node, model.node, secret.node, el('div', { class: 'pair' }, name.node, limit.node),
-        row && el('div', { class: 'also' }, tryIt(`${ownPath(row.modelRef)}/test`, '试一下', result => `通了，${((result.firstTextMs || 0) / 1000).toFixed(1)} 秒出字`),
+        row && el('div', { class: 'also' }, tryIt(`${ownPath(row.modelRef)}/test`, '试一下', result => `通了，${Math.max(0.1, (result.firstTextMs || 0) / 1000).toFixed(1)} 秒出字`),
           row.modelRef !== own.defaultModelRef && button('删除', () => openPop(from.isConnected ? from : ui.own, { title: `删除“${row.name}”？`, text: '用户不能再选它。以前的对话还能看，密钥会一起删掉。', ok: '删除', red: true,
             run: async () => { keepOwn(await api(ownPath(row.modelRef), { method: 'DELETE' })); } }), 'red'))),
       run: () => {
