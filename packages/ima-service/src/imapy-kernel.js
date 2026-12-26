@@ -279,8 +279,7 @@ class ImapyKernel {
       (!this.pool.webReadiness || this.pool.webReadiness(a, { ignoreTransient: true }));
   }
   resting(a) {
-    const state = this.pool.elastic?.state(a);
-    return a.cooldownUntil > this.now() || Boolean(state?.failureStreak && state.nextStartAt > this.now());
+    return a.cooldownUntil > this.now() || this.pool.elastic?.state(a)?.restUntil > this.now();
   }
   cached(a, allowExpired = false) {
     const row = this.catalogs.get(a.id);

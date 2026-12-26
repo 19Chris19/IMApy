@@ -81,7 +81,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     const base = { accountId: null, accountName: null, name: null, covers: null, reason: null, today: null, lastTest: null, candidates: [], unreadable: [] };
     if (!backup) return keeper && scene !== 'nobackup' ? { ...base, state: 'found', candidates: [{ accountId: keeper.id, accountName: keeper.name, modelRef: 'c'.repeat(64), name: '我的 DeepSeek', coversModelRef: covers.modelRef, coversName: covers.name }] } : { ...base, state: 'none' };
     const works = ['available', 'answering'].includes(keeper?.state);
-    return { ...base, state: !works ? 'unusable' : scene === 'backup' ? 'active' : 'standby', reason: !keeper ? 'backup_account_missing' : works ? null : 'account_needs_login', accountId: 'demo-4', accountName: keeper?.name || null,
+    return { ...base, state: !works ? 'unusable' : scene === 'backup' ? 'active' : 'standby', reason: !keeper ? 'account_missing' : works ? null : 'login_expired', accountId: 'demo-4', accountName: keeper?.name || null,
       name: '我的 DeepSeek', covers: modelItems.find(row => row.modelRef === backup.coversModelRef) ? { modelRef: backup.coversModelRef, name: modelItems.find(row => row.modelRef === backup.coversModelRef).name } : covers,
       today: { succeeded: scene === 'backup' ? 12 : 0, failed: 0 }, lastTest };
   }
@@ -241,8 +241,8 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
   app.put('/api/admin/model-policy/backup', async (req, res) => { await wait(500); fixture(req.scene).backup = req.body; res.json(backupView(req.scene)); });
   app.delete('/api/admin/model-policy/backup', async (req, res) => { await wait(300); fixture(req.scene).backup = null; res.json(backupView(req.scene)); });
   app.post('/api/admin/model-policy/backup/test', async (req, res) => {
-    if (req.body?.confirm !== true) return res.status(400).json({ error: 'confirmation_required' });
-    await wait(1800); const result = { ok: req.scene !== 'broken', code: req.scene === 'broken' ? 'account_needs_login' : 'ok', firstTextMs: 2100 };
+    if (req.body?.confirm !== true) return res.status(400).json({ error: 'backup_test_confirmation_required' });
+    await wait(1800); const result = { ok: req.scene !== 'broken', code: req.scene === 'broken' ? 'login_expired' : 'ok', firstTextMs: 2100 };
     fixture(req.scene).lastTest = { ok: result.ok, code: result.code, at: timestamp(now()) }; res.json(result);
   });
 

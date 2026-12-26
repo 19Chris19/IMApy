@@ -95,8 +95,10 @@
     disk_full: '磁盘满了', permission_denied: '没有写入权限', backup_write_failed: '备份没有写成功',
     switch_failed: '切换版本没有成功', update_failed: '更新没有成功', start_failed: '新程序没能启动',
     healthcheck_failed: '新程序启动后没有正常回应',
-    backup_model_unproved: '那个账号里现在找不到这个模型，先同步一次', backup_account_missing: '兜底账号已经删掉了', backup_model_missing: '兜底账号里找不到你的模型了',
-    account_disabled: '账号停用了', account_needs_login: '账号登录失效', knowledge_unavailable: '账号看不了这个知识库', account_resting: '账号在歇着',
+    backup_model_unproved: '那个账号里现在找不到这个模型，先同步一次', backup_cover_unproved: '现在找不到这个官方模型，先同步一次',
+    account_missing: '兜底账号已经删掉了', custom_model_unavailable: '兜底账号里找不到你的模型了', quick_unavailable: '你的模型没有快速模式', model_hidden: '它兜底的模型没有对用户打开',
+    account_disabled: '兜底账号停用了', login_expired: '兜底账号登录失效', knowledge_base_unavailable: '账号看不了这个知识库', account_resting: '兜底账号在歇着，稍后自动恢复', device_context_missing: '兜底账号缺设备信息，要重新扫码', principal_unproved: '兜底账号要重新扫码',
+    probe_timeout: '等 IMA 回应超时', probe_evidence_insufficient: '没有答出内容', probe_cancelled: '试答被取消了',
   };
   const FAMILIES = [[/^(?:upstream|protocol)_/u, 'IMA 的回答不完整或格式变了'], [/^model_/u, '模型暂时不能用'], [/^bot_/u, '机器人设置有问题']];
   const reasonText = code => {
@@ -514,7 +516,7 @@
     node.scrollIntoView({ behavior: 'smooth', block: 'center' });
     node.querySelector('.head').focus({ preventScroll: true });
   }
-  const CHANGES = { available: '恢复可用', resting: '需要歇一会儿', needs_login: '登录失效，停止派题', disabled: '被停用', added: '添加', deleted: '删除', login_restored: '扫码恢复', renewed: '登录自动续上', check_failed: '检查没有通过' };
+  const CHANGES = { available: '恢复可用', resting: '需要歇一会儿', needs_login: '登录失效，停止派题', disabled: '被停用', added: '添加', deleted: '删除', login_restored: '扫码恢复', renewed: '登录自动续上', check_failed: '检查没有通过', backup_on: '开始兜底', backup_off: '官方恢复' };
   function pathOf(row) {
     const who = row.account ? row.account.name || '已删除的账号' : '', steps = [];
     const add = (at, text, tone = '') => { if (at) steps.push([time(at), at, text, tone]); };
@@ -658,7 +660,7 @@
     const { accounts, models } = board, backup = models.backup || { state: 'none' }, set = ['standby', 'active', 'unusable'].includes(backup.state);
     const works = row => row.official ? row.official.ok === true : ['available', 'answering'].includes(row.state);
     const name = backup.covers?.name || models.items.find(item => item.modelRef === models.defaultModelRef)?.name || '用户选的模型';
-    return { name, set, state: backup.state, total: accounts.length, able: accounts.filter(works).length, dots: accounts.slice(0, 7).map(row => [works(row) ? 'ok' : (STATES[row.state] || [])[1] === 'warn' || row.knowledge === false ? 'warn' : 'rest', row.name]),
+    return { name, set, state: backup.state, reason: backup.reason, total: accounts.length, able: accounts.filter(works).length, dots: accounts.slice(0, 7).map(row => [works(row) ? 'ok' : (STATES[row.state] || [])[1] === 'warn' || row.knowledge === false ? 'warn' : 'rest', row.name]),
       keeper: set ? backup.accountName || '兜底账号' : '还没设', own: set ? backup.name || '你自己的模型' : '你自己的模型' };
   }
   function drawFlow() {
@@ -675,7 +677,7 @@
     ui.flow.dataset.show = show;
     for (const node of ui.flow.querySelectorAll('[data-show]')) { node.setAttribute('aria-pressed', String(node.dataset.show === show)); node.classList.toggle('live', node.dataset.show === live); }
     const text = show === 'official' ? `先用官方的 ${facts.name}，在能答的账号里轮着派。${facts.set ? '兜底账号排在最后，给它留着余量。' : ''}`
-      : facts.set ? facts.state === 'unusable' ? '兜底账号自己现在也用不了，官方一断就没人能答了。请先把它恢复好。' : '官方额度用完、账号掉线或模型下线时，下一题自动交给兜底账号，用你自己的模型回答。用户看到的还是同一个名字。'
+      : facts.set ? facts.state === 'unusable' && facts.reason !== 'catalog_unavailable' ? '兜底账号自己现在也用不了，官方一断就没人能答了。请先把它恢复好。' : '官方额度用完、账号掉线或模型下线时，下一题自动交给兜底账号，用你自己的模型回答。用户看到的还是同一个名字。'
         : '现在还没有兜底账号。官方答不了时，用户就问不了。';
     const line = ui.flow.lastChild; if (line.textContent !== text) line.textContent = text;
     ui.flow.querySelector('svg').setAttribute('aria-label', text);
@@ -750,11 +752,11 @@
     ui.backupKey = key;
     const hold = ui.backup.contains(document.activeElement) && document.activeElement.getAttribute('data-hold');
     const off = Boolean(backupBusy), set = ['standby', 'active', 'unusable'].includes(backup.state), { today, lastTest } = backup;
-    const does = { standby: ['ok', '待命中'], active: ['warn', '正在顶上'], unusable: ['bad', '用不了'] }[backup.state];
+    const does = { standby: ['ok', '待命中'], active: ['warn', '正在顶上'], unusable: ['bad', '用不了'] }[backup.state], unread = backup.reason === 'catalog_unavailable';
     const press = (label, name, onclick, kind = '') => el('button', { class: `do ${kind}`, type: 'button', 'data-hold': name, disabled: off, onclick }, label);
     const step = (title, text, act) => el('li', {}, el('span', {}, el('b', {}, title), el('small', {}, text)), act);
     ui.backup.replaceChildren(
-      el('div', { class: 'kind-head' }, el('span', {}, el('b', {}, '兜底账号'), el('small', {}, '里面有你自己的模型和密钥，只要一个就够')), does ? el('span', { class: 'state', 'data-tone': does[0] }, does[1]) : ''),
+      el('div', { class: 'kind-head' }, el('span', {}, el('b', {}, '兜底账号'), el('small', {}, '里面有你自己的模型和密钥，只要一个就够')), does ? el('span', { class: 'state', 'data-tone': unread ? 'rest' : does[0] }, unread ? '还没核对' : does[1]) : ''),
       set ? el('dl', { class: 'keeper' }, ...[['账号', backup.accountId && board.accounts.some(row => row.id === backup.accountId) ? el('button', { class: 'link', type: 'button', 'data-hold': 'who', onclick: () => showAccount(backup.accountId) }, backup.accountName || '兜底账号') : backup.accountName || '—'],
         ['里面的模型', backup.name || '—'], ['给谁兜底', backup.covers?.name || '—'], ['今天顶上', today ? `${today.succeeded} 题${today.failed ? `，没答成 ${today.failed}` : ''}` : '—'],
         ['上次试答', lastTest ? `${ago(lastTest.at)}${lastTest.ok ? '，通了' : `，${reasonText(lastTest.code) || '没有通'}`}` : '还没试过']].map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value))))
@@ -765,7 +767,7 @@
       set ? el('div', { class: 'acts' }, press(backupBusy === 'test' ? '正在试…' : '试一题', 'test', event => openPop(event.currentTarget, { title: '让兜底模型试一题？', text: '会真的问一个固定问题，花一点你自己的模型费用。', ok: '开始试', run: () => { void tryBackup(); } })),
         press('不再兜底', 'stop', event => openPop(event.currentTarget, { title: '不再兜底？', text: '官方答不了时，用户就问不了。账号本身不受影响。', ok: '不再兜底', red: true, run: () => { void saveBackup(null, 'stop'); } }), 'red')) : '',
       backup.unreadable?.length ? el('p', { class: 'err' }, `在“${backup.unreadable[0].accountName}”里看到了你的模型，但格式还不认识，暂时不能用。`, el('button', { class: 'link', type: 'button', onclick: event => copy(event.currentTarget, JSON.stringify(backup.unreadable.map(row => row.fields))) }, '复制字段名')) : '',
-      el('p', { class: backupProblem || backup.state === 'unusable' ? 'err' : 'note', role: 'status' }, backupProblem || (backup.state === 'unusable' ? `${reasonText(backup.reason) || '兜底账号现在用不了'}，请尽快处理。` : '')));
+      el('p', { class: backupProblem || backup.state === 'unusable' && !unread ? 'err' : 'note', role: 'status' }, backupProblem || (unread ? '服务刚启动，还没读到它的模型。点模型列表上的同步就会核对。' : backup.state === 'unusable' ? `${reasonText(backup.reason) || '兜底账号现在用不了'}。` : '')));
     if (hold) ui.backup.querySelector(`[data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });
   }
 

@@ -913,7 +913,7 @@
    "path": "src/elastic-account-scheduler.js",
    "sourceSha256": "803883f9720223af2db503576ace4dc4d4990f3422a04e0f579003ed52679a0c",
    "changed": true,
-   "sha256": "83b472d6adce32decc0f64a2ab9f22e54ae17d09070291d9ac4f09ba047b18f4",
+   "sha256": "1cb2e27040c88d5f39ab814d50c467273b14999b40fc1aec5b21538b13d1f7ff",
    "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
@@ -975,7 +975,7 @@
    "path": "src/imapy-kernel.js",
    "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
    "changed": true,
-   "sha256": "709d77d8c64ec73bd49826ad4033c475c868cbdd20baa345667991878cdee956",
+   "sha256": "7038fe8f1f7815a92dd3ebca786299f58b9bdaef7a738972046a6a80a4a35248",
    "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据"
   },
   {

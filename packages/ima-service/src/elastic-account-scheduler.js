@@ -112,6 +112,8 @@ class ElasticAccountScheduler {
     state.spacingMs = Math.min(this.config.maxStartSpacingMs, state.spacingMs * 2);
     const delay = Math.min(this.config.maxBackoffMs, this.config.backoffMs * 2 ** (state.failureStreak - 1));
     state.nextStartAt = Math.max(state.nextStartAt, this.now() + delay);
+    // Told to back off, unlike the ordinary gap between two starts.
+    state.restUntil = state.nextStartAt;
     state.lastChangeAt = this.now();
     state.successes = 0;
     state.demand = false;

@@ -473,10 +473,13 @@ test('a rest is waited out when the backup cannot help, and an unread list is no
   scheduler.congestion(f.official);
   assert.equal(f.pool.tryAcquireSlot(options), null);
   assert.ok((await f.kernel.capabilities()).models.some(model => model.modelRef === f.ref));
-  scheduler.state(f.official).nextStartAt = 0;
+  scheduler.state(f.official).nextStartAt = scheduler.state(f.official).restUntil = 0;
   const lease = f.pool.tryAcquireSlot(options);
   assert.equal(f.pool.taskLeases.get(lease.value).modelRoute.backup, false);
   lease.release();
+  // The rest is over: the ordinary gap before the next start is not a reason to spend the owner's money.
+  assert.ok(scheduler.state(f.official).nextStartAt > f.pool.now());
+  assert.equal(f.kernel.resting(f.official), false);
   f.backup.loginFailed = false;
   f.controls.noCatalogFor = f.backup.id;
   await f.refresh();
