@@ -253,7 +253,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     if (view.operation && !view.operation.result) return res.status(409).json({ error: 'operation_in_progress' });
     if (!to || req.body?.version !== to) return res.status(409).json({ error: 'core_version_changed' });
     core.operation = { kind, from: core.version, to, startedAt: now(), fail: req.scene === 'one' };
-    res.status(202).json(coreView());
+    res.status(202).json({ operation: coreView().operation });
   });
 
   const refs = ['8f3a21c0', '41be90d7', 'c2075e6f', '9d14ab38', '70e6cc52', 'b35f1d09', '1ac8e74b', 'e6027fb4', '5b9d30a1', '3f71c8e2', 'd80a46f3', '27ce5b96'];

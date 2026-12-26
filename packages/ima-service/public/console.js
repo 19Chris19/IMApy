@@ -484,7 +484,7 @@
     const who = row.account ? row.account.name || '已删除的账号' : '', steps = [];
     const add = (at, text, tone = '') => { if (at) steps.push([time(at), at, text, tone]); };
     add(row.receivedAt, '收到问题'); add(row.startedAt, who ? `交给 ${who}` : '开始处理'); add(row.sentAt, '发给 IMA'); add(row.firstTextAt, '开始出字');
-    for (const change of row.accountChanges || []) add(change.at, `${change.accountName || who} ${CHANGES[change.to] || CHANGES[change.kind] || '状态变化'}`, ['available', 'login_restored', 'renewed'].includes(change.to) ? 'good' : 'warn');
+    for (const change of row.accountChanges || []) if (change.from || change.to !== 'available') add(change.at, `${change.accountName || who} ${CHANGES[change.to] || CHANGES[change.kind] || '状态变化'}`, ['available', 'login_restored', 'renewed'].includes(change.to) ? 'good' : 'warn');
     if (row.finishedAt) add(row.finishedAt, row.status === 'succeeded' ? `答完，共用 ${span(time(row.finishedAt) - time(row.receivedAt))}` : `${ENDS[row.status]?.[0] || '结束'}${row.reason ? `：${reasonText(row.reason)}` : ''}`, row.status === 'succeeded' ? 'good' : 'bad');
     steps.sort((a, b) => a[0] - b[0]);
     const now = row.account && !row.account.deleted ? STATES[row.account.stateNow] : null;
@@ -534,10 +534,17 @@
 
   // ---- answer settings ----
   let savingModel = '';
+  async function readModels() {
+    savingModel = 'read'; drawSettings();
+    try { await api('model-policy/refresh', { method: 'POST' }); ui.modelProblem = ''; } catch (error) { ui.modelProblem = say(error); }
+    savingModel = ''; await load();
+  }
   async function savePolicy(change, mark) {
     const { models } = board;
     savingModel = mark; drawSettings();
     try {
+      // The service only accepts a choice it can compare with a list read in the last minutes.
+      await api('model-policy/refresh', { method: 'POST' });
       await api('model-policy', { method: 'PUT', body: { followOfficial: models.followOfficial, defaultModelRef: models.defaultModelRef,
         allowedModelRefs: models.items.filter(item => item.enabled).map(item => item.modelRef), ...change } });
       ui.modelProblem = '';
@@ -553,7 +560,7 @@
       extra: models.followOfficial ? null : el('div', { class: 'acts' }, button(item.enabled ? '不开放给用户' : '开放给用户', () => { closePop(true); void savePolicy({ allowedModelRefs: off }, item.modelRef); })) });
   }
   function drawSettings() {
-    const { models, library } = board, key = JSON.stringify([models.followOfficial, models.defaultModelRef, models.items, library, savingModel, ui.modelProblem]);
+    const { models, library } = board, key = JSON.stringify([models.followOfficial, models.defaultModelRef, models.items, !board.capacity.accountsAvailable, library, savingModel, ui.modelProblem]);
     if (ui.setKey === key) return;
     ui.setKey = key;
     const hold = ui.settings.contains(document.activeElement) && document.activeElement.getAttribute('data-hold');
@@ -566,7 +573,7 @@
         const def = item.modelRef === models.defaultModelRef;
         return el('button', { class: `model ${def ? 'def' : ''} ${item.enabled === false ? 'no' : ''}`, type: 'button', 'data-hold': item.modelRef, disabled: Boolean(savingModel), onclick: event => modelMenu(event, item) },
           `${item.name || '未命名模型'}${def ? ' · 默认' : item.enabled === false ? ' · 未开放' : ''}`, item.isNew && el('sup', {}, '新'));
-      }) : el('span', { class: 'quiet' }, '有可用账号后，这里会列出官方模型。')),
+      }) : board.capacity.accountsAvailable ? button(savingModel ? '正在读取…' : '读取官方模型', () => void readModels(), '', Boolean(savingModel)) : el('span', { class: 'quiet' }, '有可用账号后，这里会列出官方模型。')),
       ui.modelProblem ? el('p', { class: 'err', role: 'alert' }, ui.modelProblem) : '',
       el('div', { class: 'set' }, el('span', {}, '提问的知识库'), el('span', {}, !library.configured ? '还没填' : `${library.name || '已设置'} · ${library.accessible === true ? '能访问' : library.accessible === false ? '账号看不了' : '还没核对'}`)));
     if (hold) ui.settings.querySelector(`[data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });
@@ -581,11 +588,11 @@
   }
   async function changeCore(kind, version) {
     coreProblem = '';
-    try { core = await api(`core/${kind}`, { method: 'POST', body: { version } }); } catch (error) { coreProblem = say(error); }
+    try { const { operation } = await api(`core/${kind}`, { method: 'POST', body: { version } }); core = { ...core, operation }; } catch (error) { coreProblem = say(error); }
     drawCore(); wake(1000);
   }
   function drawCore() {
-    const key = JSON.stringify([core, checking, coreProblem, showNotes]);
+    const away = Boolean(offlineSince), key = JSON.stringify([core, checking, coreProblem, showNotes, away]);
     ui.core.hidden = !core;
     if (!core || ui.coreKey === key) return;
     ui.coreKey = key;
@@ -593,13 +600,14 @@
     const ended = operation?.result && serverNow() - time(operation.finishedAt) < 86400000 ? operation : null;
     const state = !core.managed ? '这种安装方式不能在这里更新' : running ? operation.kind === 'update' ? `正在换到 ${operation.to}` : `正在退回 ${operation.to}`
       : core.checkError ? reasonText(core.checkError) : newer ? `有新版本 ${latest.version}` : core.checkedAt ? `已是最新，${ago(core.checkedAt)}查过` : '还没有查过新版本';
-    const at = running ? CORE_STEPS.findIndex(([name]) => name === operation.step) : -1;
+    // While the service is gone its step cannot be read. It only goes away between the last question and the new start.
+    const at = running ? CORE_STEPS.findIndex(([name]) => name === (away ? 'backing_up' : operation.step)) : -1, now = away ? 3 : 1;
     ui.core.replaceChildren(el('div', { class: 'set' }, el('span', {}, `核心版本 ${current.version}`, el('small', {}, state)),
       core.managed && !running ? el('span', { class: 'acts' }, newer && button('看看改了什么', () => { showNotes = !showNotes; drawCore(); }),
         newer ? button('更新', event => openPop(event.currentTarget, { title: `更新到 ${latest.version}？`, text: '会先等手上的问题答完并备份，再换上新版本。中间有一小会儿不能提问；新版本有问题会自动退回。', ok: '更新', run: () => { void changeCore('update', latest.version); } }), 'main')
           : button(checking ? '正在查…' : '查新版本', async () => { checking = true; drawCore(); try { core = await api('core/check', { method: 'POST' }); coreProblem = ''; } catch (error) { coreProblem = say(error); } checking = false; drawCore(); }, '', checking)) : ''),
       showNotes && newer && !running ? el('div', { class: 'notes', tabindex: '0' }, latest.notes || '没有写说明。') : '',
-      running ? el('ol', { class: 'steps' }, ...CORE_STEPS.map(([, text], i) => el('li', { class: i < at ? 'past' : i === at ? 'now' : '' }, text))) : '',
+      running ? el('ol', { class: 'steps' }, ...CORE_STEPS.map(([, text], i) => el('li', { class: i < at ? 'past' : i < at + now ? 'now' : '' }, text))) : '',
       ended && !running ? el('p', { class: ended.result === 'done' ? 'quiet' : 'err' }, ended.result === 'done' ? `${day(ended.finishedAt)} 已${ended.kind === 'update' ? '更新到' : '退回'} ${ended.to}，账号还在，建议挑一个试答一题。`
         : `${day(ended.finishedAt)} 没有换成 ${ended.to}：${reasonText(ended.reason)}。${ended.rolledBack ? `已自动退回 ${ended.from}，数据没有动。` : ended.rolledBack === false ? '也没能退回，请到服务器上看一下。' : '服务没有受影响。'}`) : '',
       core.managed && core.canRollback && previous && !running ? el('p', { class: 'quiet' }, el('button', { class: 'link', type: 'button', onclick: event => openPop(event.currentTarget, { title: `退回 ${previous.version}？`, text: '继续用现在的数据，账号和对话都不会丢。中间有一小会儿不能提问。', ok: '退回', run: () => { void changeCore('rollback', previous.version); } }) }, `退回上一个版本 ${previous.version}`)) : '',

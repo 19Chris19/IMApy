@@ -70,6 +70,9 @@ test('checks separate login, library and kernel evidence using only the two read
   assert.deepEqual(await kernel.checkAccount(account, new AbortController().signal), {
     code: 'ok', sessionValid: true, knowledgeReady: true, webReady: true,
   });
+  // The model list it just read is kept, so nothing has to read it again.
+  assert.equal(kernel.adminStatus().accounts[0].catalogCurrent, true);
+  assert.ok(kernel.adminStatus().accounts[0].models.length);
 
   // Following the official models needs no ticked list.
   Object.assign(kernel.policy, { followOfficial: true, allowedModelRefs: [] });

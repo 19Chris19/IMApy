@@ -58,6 +58,21 @@ test('all service and account states, and no fabricated unknown facts', () => {
   assert.deepEqual(board.library, { configured: true, name: null, accessible: null });
 });
 
+test('a model list nobody has read yet is not a fault, a real kernel problem is', () => {
+  const kernel = reason => ({ enabled: true, adminStatus: () => null, accountStatus: () => ({ enabled: true, ready: !reason, reason }) });
+  const view = reason => createAdminBoard(fixture({ kernel: kernel(reason) }))();
+  assert.equal(view('catalog_unavailable').service.state, 'ok');
+  assert.equal(view('catalog_unavailable').capacity.canAnswerAtOnce, 2);
+  assert.equal(view('device_context_missing').service.state, 'down');
+});
+
+test('events tell being added, enabled and recovered apart', () => {
+  const change = (from, to) => ({ at: new Date(midnight).toISOString(), accountId: 'synthetic-0', accountName: 'x', from, to });
+  const accountHistory = { accounts: new Map(), names: new Map([['synthetic-0', 'x']]),
+    changes: [change(null, 'added'), change(null, 'available'), change('available', 'resting'), change('resting', 'available'), change('disabled', 'available')] };
+  assert.deepEqual(createAdminBoard(fixture({ accountHistory }))().events.map(row => row.code), ['enabled', 'back', 'resting', 'added']);
+});
+
 test('durable counts survive reopen and shift at UTC midnight', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'synthetic-admin-board-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

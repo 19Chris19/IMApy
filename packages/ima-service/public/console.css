@@ -123,7 +123,7 @@ h1, h2, h3, p { margin: 0; }
 .low h2 { margin-bottom: 6px; }
 .set { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 52px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .set small { display: block; font-size: 12px; color: var(--soft); }
-.set > :last-child:not(button) { text-align: right; }
+.set > :last-child:not(button, :first-child) { text-align: right; }
 .switch { position: relative; flex: none; width: 40px; height: 24px; border-radius: 99px; background: #c3ccd8; transition: background .25s; }
 .switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #1d243333; transition: transform .3s var(--ease); }
 .switch::before { content: ""; position: absolute; inset: -10px; }

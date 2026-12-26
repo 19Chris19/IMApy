@@ -207,7 +207,11 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
     const rows = accountDirectory.listAccounts();
     const raw = new Map((accountDirectory.load?.().accounts || []).map(row => [row.id, row]));
     const byId = new Map((pool?.accounts || []).map(row => [row.id, row]));
-    const ready = operationsReadiness(webReadiness?.snapshot(), pool, kernel);
+    // A model list is read when somebody needs it. Not read yet, as after every restart, is not a fault.
+    const ready = operationsReadiness(webReadiness?.snapshot(), pool, kernel && { enabled: kernel.enabled, accountStatus: account => {
+      const status = kernel.accountStatus(account);
+      return status.reason === 'catalog_unavailable' ? { ...status, ready: true } : status;
+    } });
     const policyReady = new Map((ready?.accounts || []).map(row => [row.id, row]));
     const queue = askQueue?.stats?.();
     const today = stats?.available ? stats.today(time, utcOffset) : null;
@@ -222,7 +226,8 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       activeByAccount.set(row.accountId, items);
     }
     const boardCode = { needs_login: 'login_failed', available: 'back' };
-    const events = (accountHistory?.changes || []).slice(-20).reverse().map(change => ({
+    // A new account's first state is part of being added, not a change.
+    const events = (accountHistory?.changes || []).filter(change => change.from || change.to !== 'available').slice(-20).reverse().map(change => ({
       at: change.at, code: change.from === 'disabled' && change.to === 'available' ? 'enabled' : boardCode[change.to] || change.to, accountId: change.accountId,
       accountName: accountHistory.accounts.get(change.accountId)?.name ?? accountHistory.names.get(change.accountId), detail: null,
     }));

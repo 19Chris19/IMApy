@@ -972,7 +972,7 @@
    "path": "src/imapy-kernel.js",
    "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
    "changed": true,
-   "sha256": "0d722ad9a4d8fa6c327d263d94da475a646af8c963e35d136d13d68520e21ff2",
+   "sha256": "8c9b44ea05c9d0785883af611ccb58d478a502d518d651337e1fe8a00e3be037",
    "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {

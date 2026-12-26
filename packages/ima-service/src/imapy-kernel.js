@@ -152,9 +152,11 @@ class ImapyKernel {
     const client = this.protocolFactory({ headers: this.protocolHeaders(a), deviceInfo: this.device(a), now: this.now,
       fetchImpl: (url, options) => a.client._fetch(url, options) });
     const result = { code: 'ok', sessionValid: null, knowledgeReady: null, webReady: null };
+    const key = this.key(a);
     let libraries;
     try {
       const models = await client.getModels({ signal });
+      this.keepCatalog(a, key, models);
       libraries = await client.listKnowledgeBases({ signal });
       result.sessionValid = true;
       client.selectKnowledgeBase({ catalog: libraries, knowledgeBaseId: a.knowledgeBaseId || a.client.knowledgeBaseId });
@@ -174,6 +176,12 @@ class ImapyKernel {
     return result;
   }
 
+  keepCatalog(a, key, catalog) {
+    if (this.key(a) !== key || !this.pool.accounts.includes(a)) return false;
+    this.catalogs.set(a.id, { key, catalog, expiresAt: this.now() + 300000 });
+    return true;
+  }
+
   async catalog(a, signal) {
     const key = this.key(a), cached = this.catalogs.get(a.id);
     if (cached?.key === key && cached.expiresAt > this.now()) return cached.catalog;
@@ -183,8 +191,8 @@ class ImapyKernel {
         const p = this.protocolFactory({ headers: this.protocolHeaders(a), now: this.now,
           fetchImpl: (u, o) => a.client._fetch(u, o) });
         const catalog = await p.getModels({ signal: AbortSignal.timeout(10000) });
-        if (this.key(a) !== key || !this.pool.accounts.includes(a)) throw fault('model_catalog_stale');
-        this.catalogs.set(a.id, { key, catalog, expiresAt: this.now() + 300000 }); return catalog;
+        if (!this.keepCatalog(a, key, catalog)) throw fault('model_catalog_stale');
+        return catalog;
       })().finally(() => this.inflight.delete(key));
       this.inflight.set(key, pending);
     }
