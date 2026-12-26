@@ -29,6 +29,18 @@ h1, h2, h3, p { margin: 0; }
 .nums dt { font-size: 12px; color: var(--soft); }
 .nums dd { margin: 0; font-size: 22px; line-height: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
+.power { position: relative; display: inline-flex; align-items: center; gap: 6px; margin: 0 0 -20px; padding: 0 0 20px; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.power::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #c0c4cc; }
+.power.enough::after { background: #67c23a; } .power.test::after, .power.add::after { background: #d9822b; animation: nudge 1.8s var(--ease) infinite; }
+@keyframes nudge { 50% { transform: scale(1.5); opacity: .55; } }
+.pop:focus { outline: 0; }
+.power-more .fill { display: block; margin-top: 12px; height: 8px; border-radius: 4px; background: #eef1f5; overflow: hidden; }
+.power-more .fill i { display: block; height: 100%; width: var(--w); border-radius: 4px; background: var(--blue); animation: fill .6s var(--ease); }
+.power-more.add .fill i, .power-more.test .fill i { background: #d9822b; }
+@keyframes fill { from { width: 0; } }
+.power-more dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; margin: 14px 0 0; font-size: 13px; }
+.power-more dt { color: var(--soft); } .power-more dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .power::after, .power-more .fill i { animation: none !important; } }
 .day { display: flex; align-items: flex-end; gap: 3px; height: 64px; }
 .day i { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; border-radius: 3px; }
 .day i::after { content: ""; height: var(--h); min-height: 3px; border-radius: 3px; background: #dbe7f7; transition: height .5s var(--ease), background .15s; }

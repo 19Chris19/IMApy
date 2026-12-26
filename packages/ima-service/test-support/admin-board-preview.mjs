@@ -101,6 +101,16 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       date: timestamp(now() - (6 - i) * 86_400_000).slice(0, 10), direct, look_up, new_session, other_account, backup, failed })) };
   }
 
+  // What the accounts can take together. Tested accounts answer several questions at once.
+  function loadView(scene, available) {
+    const slots = available.reduce((sum, row) => sum + row.limit, 0), untested = available.filter(row => !row.limitTested).length;
+    const perMinute = available.length ? Math.round(slots * 60 / 42) : null, busy = ['one', 'backup'].includes(scene);
+    return { perMinute, secondsPerAnswer: available.length ? 42 : null, samples: available.length ? 180 : 0, slots, untested,
+      peak: perMinute ? { perMinute: Math.max(1, Math.round(perMinute * (busy ? .9 : .4))), at: timestamp(now() - 3_600_000) } : null,
+      waitSeconds: perMinute ? busy ? 14 : 0 : null, advice: !perMinute ? null : !busy ? 'enough' : untested ? 'test' : 'add',
+      addAccounts: busy && !untested ? 2 : null };
+  }
+
   function snapshot(scene, utcOffset = 0) {
     const { accounts, policy, events } = fixture(scene);
     const available = accounts.filter(row => ['answering', 'available'].includes(row.state));
@@ -117,6 +127,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       schema: 'imapy_admin_board_v1', observedAt: timestamp(now()), service,
       capacity: { accountsTotal: accounts.length, accountsAvailable: available.length, canAnswerAtOnce: available.reduce((sum, row) => sum + row.limit, 0),
         answering: accounts.reduce((sum, row) => sum + (row.answering?.count || 0), 0), queued: 0 },
+      load: loadView(scene, available),
       today: { timezone: `UTC${utcOffset < 0 ? '-' : '+'}${String(Math.abs(utcOffset) / 60).padStart(2, '0')}:00`, hours, ...today },
       dispatch: { rules, held: scene === 'held' ? 3 : 0, rescue: accounts.length ? rescueView(scene, today) : { days: [] } },
       accounts: accounts.map(({ manuallyDisabled, ...row }) => ({ ...row, official: { ok: scene !== 'backup' && ['available', 'answering'].includes(row.state), reason: null }, actions: ['answering', 'checking'].includes(row.state)

@@ -153,7 +153,7 @@
   function openPop(from, content) {
     if (pop?.from === from) { closePop(true); return; }
     closePop();
-    const node = el('div', { class: `pop ${content.wide ? 'roomy' : ''}`, role: 'dialog', 'aria-label': content.title },
+    const node = el('div', { class: `pop ${content.wide ? 'roomy' : ''}`, role: 'dialog', tabindex: '-1', 'aria-label': content.title },
       ...[el('b', {}, content.title), content.text && el('p', {}, content.text), content.extra,
       !content.pick && el('div', { class: 'acts' }, el('button', { class: 'do', type: 'button', onclick: () => closePop(true) }, '取消'),
         el('button', { class: `do main ${content.red ? 'red' : ''}`, type: 'button', onclick: () => void go() }, content.ok))].filter(Boolean));
@@ -176,7 +176,7 @@
     node.style.transformOrigin = `${at.left + at.width / 2 - left}px ${at.top + at.height / 2 - top}px`;
     from.setAttribute('aria-expanded', 'true');
     pop = { node, from };
-    (node.querySelector('input, [aria-checked=true]') || node.querySelector('.main, button')).focus({ preventScroll: true });
+    (node.querySelector('input, [aria-checked=true]') || node.querySelector('.main, button') || node).focus({ preventScroll: true });
     node.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target.tagName === 'INPUT') node.querySelector('.main').click(); });
     // A press outside must not throw away something half typed.
     node.addEventListener('input', () => { node.dataset.typed = '1'; });
@@ -244,9 +244,23 @@
     ui.top.dataset.tone = tone;
     if (ui.title.textContent !== title) ui.title.textContent = title;
     ui.sub.textContent = text;
-    const { capacity, today } = board;
-    ui.nums.replaceChildren(...[['正在答', capacity.answering], capacity.queued && ['排队', capacity.queued], ['今天答成', today.succeeded], ['没答成', today.failed]].filter(Boolean)
-      .map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, known(value)))));
+    const { capacity, today, load: power } = board;
+    ui.nums.replaceChildren(...[power && ['每分钟能接', power.perMinute, power], ['正在答', capacity.answering], capacity.queued && ['排队', capacity.queued], ['今天答成', today.succeeded], ['没答成', today.failed]].filter(Boolean)
+      .map(([name, value, more]) => el('div', {}, el('dt', {}, name), el('dd', {}, more
+        ? el('button', { class: `power ${more.advice || ''}`, type: 'button', 'aria-haspopup': 'dialog', 'aria-label': `每分钟能接 ${known(value)} 题，看怎么算的`,
+          onclick: event => openPop(event.currentTarget, { title: ADVICE[more.advice]?.(more) || '数据还不够', pick: true, extra: powerTable(more) }) }, known(value)) : known(value)))));
+  }
+  // How much the accounts can take, and whether that is enough.
+  const ADVICE = { enough: () => '现在够用', test: row => `先测 ${row.untested} 个账号能同时答几题`, add: row => row.addAccounts ? `建议再加 ${row.addAccounts} 个账号` : '建议加账号' };
+  function powerTable(row) {
+    const share = row.peak && row.perMinute ? Math.min(1, row.peak.perMinute / row.perMinute) : 0, bar = el('span', { class: 'fill', 'aria-hidden': 'true' }, el('i'));
+    bar.style.setProperty('--w', `${share * 100}%`);
+    return el('div', { class: `power-more ${row.advice || ''}` }, bar, el('dl', {}, ...[
+      ['今天最忙', row.peak ? `${row.peak.perMinute} 题/分钟，${clock(row.peak.at)}` : '还没有题'],
+      ['同时能答', `${known(row.slots)} 题${row.untested ? `，${row.untested} 个号没测过` : ''}`],
+      ['每题用时', row.secondsPerAnswer === null ? '还不知道' : `${Math.round(row.secondsPerAnswer)} 秒`],
+      ['等多久', row.waitSeconds === null ? '还不知道' : row.waitSeconds < 1 ? '不用等' : `大多在 ${Math.round(row.waitSeconds)} 秒内`],
+    ].flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)])));
   }
   function drawDay() {
     const { hours } = board.today, now = new Date(serverNow()).getHours(), key = JSON.stringify([hours, now]);
