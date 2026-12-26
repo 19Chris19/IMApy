@@ -1148,7 +1148,10 @@
   },
   {
    "path": "test-support/imapy-upstream.mjs",
-   "sourceSha256": "367b4aea1b00245afb5c2285ea981e4c8bc9ff00c16cba4db5c6150983c1b752"
+   "sourceSha256": "367b4aea1b00245afb5c2285ea981e4c8bc9ff00c16cba4db5c6150983c1b752",
+   "changed": true,
+   "sha256": "de3792572b4baaa1552cc4d6666a7c22d692d3c287e3b66d45b2af80c8e9a13a",
+   "reason": "复用模型、会话、流式答复和历史模板搭建本机 HTTP 故障测试"
   },
   {
    "path": "test-support/mobile-ui-checks.mjs",
@@ -1702,6 +1705,14 @@
   }
  ],
  "added": [
+  {
+   "path": "test-support/fake-ima.mjs",
+   "reason": "供调度测试复用的本机多账号故障上游"
+  },
+  {
+   "path": "test/fake-ima.test.mjs",
+   "reason": "用协议客户端验证假上游各故障及断线后查回答案和续问"
+  },
   {
    "path": "src/startup-state-guard.js",
    "reason": "启动防护"

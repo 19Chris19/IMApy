@@ -42,7 +42,7 @@
     },
     {
       "file": "docs/local-protocol-revisions.json",
-      "sha256": "6cb78b665047425dadfbcc5ee216e04293fe4eb0ca291ca28e0f60d74c34b571",
+      "sha256": "b913e352459e1635684de891d0fa180ec54f1b65bfe523c45305cd2f585be2aa",
       "mode": 420
     },
     {
@@ -202,7 +202,7 @@
     },
     {
       "file": "packages/ima-core/src/ima-web-protocol-client.js",
-      "sha256": "63e397af4cd5b52a6fb38720e42cd04c57f73a587edf4e851434229beb544f4c",
+      "sha256": "9505bd2aa0902de15d6c76f3f44715da4c3071327fe6e4ce88ae21890f0de929",
       "mode": 420
     },
     {
@@ -938,6 +938,11 @@
     {
       "file": "tests/unit/release-boundaries.test.mjs",
       "sha256": "1b270452f08ce7d1c3bb0534583525ac1ec6a098d7d367e2678ab4e584756c0b",
+      "mode": 420
+    },
+    {
+      "file": "tests/unit/scoped-agent-answer-lookup.test.mjs",
+      "sha256": "4c756456cb4ff8257ef22072999d707afc7b94a07a62a3c53aca1a558b957034",
       "mode": 420
     },
     {

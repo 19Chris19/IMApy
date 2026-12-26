@@ -5,7 +5,7 @@ export const wire = await load('wire.json'), general = await load('general-chat.
 const scopedHistory = await load('scoped-agent-session-history.json'), boundHistory = await load('bound-session-history.json'), knowledge = await load('knowledge-sessions.json');
 export const kb = 'SCRUBBED_LIBRARY_0';
 export const sse = frames => frames.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join('');
-export function makeUpstream({ reply, editModels, editLibraries, editHistory, initError } = {}) {
+export function makeUpstream({ reply, editModels, editLibraries, editHistory, initError, sessionIdPrefix = 'SCRUBBED_SESSION_' } = {}) {
   const calls = [], sessions = new Map(); let sequence = 0, closed = 0;
   const upstream = {
     calls, sessions, get closeCount() { return closed; },
@@ -15,7 +15,7 @@ export function makeUpstream({ reply, editModels, editLibraries, editHistory, in
       if (pathname.endsWith('/get_knowledge_base_list')) { const value = structuredClone(libraries.response); editLibraries?.(value); return Response.json(value); }
       if (pathname.endsWith('/init_session')) {
         if (initError) throw Error('SYNTHETIC_INIT_UNKNOWN');
-        const kind = body.envInfo.robotType === 5 ? 'knowledge' : 'scoped_agent', id = 'SCRUBBED_SESSION_' + ++sequence;
+        const kind = body.envInfo.robotType === 5 ? 'knowledge' : 'scoped_agent', id = sessionIdPrefix + ++sequence;
         const value = structuredClone(kind === 'knowledge' ? knowledge.profiles.quick.response : general.sessionResponse);
         value.session_id = id; value.session_info.id = id;
         if (kind === 'knowledge') { value.session_info.related_url = kb; value.session_info.knowledge_base_info_with_folder.knowledge_base_id = kb; }
@@ -40,13 +40,14 @@ export function makeUpstream({ reply, editModels, editLibraries, editHistory, in
           qa.format_answer.block_list = [JSON.stringify({ Id: 'SCRUBBED_BODY', Type: 'blockMessage', Data: { text_message: { Text: record.answer } } })];
           return msg;
         });
-        editHistory?.(value); return Response.json(value);
+        editHistory?.(value, session); return Response.json(value);
       }
       if (pathname.endsWith('/qa')) {
         const session = sessions.get(body.session_id); if (!session) throw Error('SYNTHETIC_UNKNOWN_SESSION');
         const record = { clientId: body.client_id, question: body.question, modelType: body.model_info.model_type,
           answer: 'Synthetic answer: ' + body.question, code: 0 };
-        if (reply) return reply({ record, session, options, body });
+        const response = await reply?.({ record, session, options, body });
+        if (response) return response;
         session.records.push(record);
         const middle = Math.floor(record.answer.length / 2);
         return new Response(sse([['MESSAGE', { Text: record.answer.slice(0, middle) }],
