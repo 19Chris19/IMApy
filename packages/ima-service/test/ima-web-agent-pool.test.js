@@ -381,8 +381,8 @@ test('IMAWebAgentPool health check forwards a service-owned first-party context 
   assert.equal(calls[0].allowAuthRefresh, false);
   assert.equal(calls[0].question, undefined);
   assert.equal(result.healthCheck.sessionValid, true);
-  assert.equal(result.healthCheck.knowledgeReady, true);
-  assert.equal(result.healthCheck.webReady, true);
+  assert.equal(result.healthCheck.knowledgeReady, null);
+  assert.equal(result.healthCheck.webReady, null);
 });
 
 test('IMAWebAgentPool fails closed when a health-check client has no first-party context', async () => {

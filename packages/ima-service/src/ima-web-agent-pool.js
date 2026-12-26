@@ -1,7 +1,7 @@
 const { matchesKnowledgeScope } = require('./imapy-kernel');
 const { createHash } = require('node:crypto');
 const { normalizeElasticScheduling, ElasticAccountScheduler } = require('./elastic-account-scheduler');
-const { accountDescriptor } = require('./elastic-validation');
+const { KERNEL_MODE, accountDescriptor } = require('./elastic-validation');
 const { IMAWebAgentClient } = require('./ima-web-agent-client');
 const {
   classifyAccountHealthError,
@@ -30,6 +30,7 @@ class IMAWebAgentPool {
     this.clientFactory = clientFactory;
     this.onAccountStateChange = options.onAccountStateChange || null;
     this.onAccountCredentialsChange = options.onAccountCredentialsChange || null;
+    this.onAccountHealth = options.onAccountHealth;
     this.managedPersistence = options.managedPersistence === true;
     this.refreshJournal = options.refreshJournal || null;
     this.persistenceReady = options.persistenceReady || (() => true);
@@ -80,6 +81,7 @@ class IMAWebAgentPool {
       const existing = existingById.get(id);
       if (existing) {
         const wasDisabled = existing.disabled;
+        const generation = existing.client.credentialGeneration;
         const elasticBindingChanged = existing.principalFingerprint !== config.principalFingerprint
           || existing.modelId !== config.modelId || existing.modelType !== config.modelType;
         existing.name = config.name || existing.name || id;
@@ -90,6 +92,12 @@ class IMAWebAgentPool {
         existing.knowledgeBaseId = config.knowledgeBaseId;
         existing.client.applyConfig?.({ ...config, id, name: existing.name });
         if (elasticBindingChanged) this.elastic?.reset(existing);
+        existing.lastAnswerAt = Math.max(existing.lastAnswerAt || 0, config.lastAnswerAt || 0);
+        existing.lastCheckAt = Math.max(existing.lastCheckAt || 0, Date.parse(config.lastCheckAt) || 0);
+        if (!existing.loginFailurePending || generation !== existing.client.credentialGeneration) {
+          existing.loginFailed = Boolean(config.loginFailed);
+          existing.loginFailedBy = config.loginFailedBy;
+        }
         existing.disabled = Boolean(config.disabled);
         existing.disabledReason = config.disabledReason || '';
         if (existing.disabled) existing.client.stopAutoRefresh?.();
@@ -111,6 +119,11 @@ class IMAWebAgentPool {
         maxConcurrent: normalizeAccountMaxConcurrent(config.maxConcurrent),
         cooldownUntil: Number(config.cooldownUntil || 0),
         consecutiveErrors: Number(config.consecutiveErrors || 0),
+        lastAnswerAt: config.lastAnswerAt || 0,
+        lastCheckAt: Date.parse(config.lastCheckAt) || 0,
+        trackedAt: this.now(),
+        loginFailed: Boolean(config.loginFailed),
+        loginFailedBy: config.loginFailedBy,
         disabled: Boolean(config.disabled),
         disabledReason: config.disabledReason || '',
         lastError: config.lastError || '',
@@ -122,8 +135,8 @@ class IMAWebAgentPool {
         knowledgeBaseId: config.knowledgeBaseId,
       };
       account.client.runAutoMaintenance = fn => {
-        if (account.disabled || account.activeRequests || account.maintenanceOperation) return false;
-        return this._runMaintenanceOperation(account, 'auto_refresh', fn);
+        if (!this._canAutoRefresh(account) || account.activeRequests || account.maintenanceOperation) return false;
+        return this._runMaintenanceOperation(account, 'auto_refresh', () => this._observeRefresh(account, fn));
       };
       account.client.refreshJournal = this.refreshJournal;
       if (this.managedPersistence) {
@@ -185,16 +198,44 @@ class IMAWebAgentPool {
     }
   }
 
+  _canAutoRefresh(account) {
+    return !account.disabled && (!account.loginFailed || account.loginFailedBy === 'question') && !this.refreshJournal?.unconfirmed(account.id);
+  }
+
+  async _observeRefresh(account, run) {
+    const generation = account.client.credentialGeneration;
+    try {
+      return await run();
+    } catch (error) {
+      const failure = error?.cause?.refreshDispatched ? error.cause : error;
+      if ((failure?.refreshDispatched || failure?.refreshRejected) && !account.client.credentialWritesSuspended
+          && generation === account.client.credentialGeneration && this.accounts.includes(account)) {
+        const code = failure.refreshRejected ? 'auth_rejected' : 'auth_expired';
+        account.loginFailed = true;
+        account.loginFailedBy = 'refresh';
+        account.loginFailurePending = true;
+        try {
+          await this.onAccountHealth?.(account.id, { operation: 'refresh', code, sessionValid: false });
+        } catch {
+          // Preserve the renewal error and the in-memory admission gate.
+        } finally {
+          account.loginFailurePending = false;
+        }
+      }
+      throw error;
+    }
+  }
+
   async ensureFreshAuth() {
     const results = await Promise.allSettled(
       this.accounts.map(async (account) => {
-        if (account.disabled || account.activeRequests > 0 || account.maintenanceOperation
+        if (!this._canAutoRefresh(account) || account.activeRequests > 0 || account.maintenanceOperation
             || typeof account.client.ensureFreshAuth !== 'function') {
           return false;
         }
         let refreshed = false;
         await this._runMaintenanceOperation(account, 'refresh', async () => {
-          refreshed = await account.client.ensureFreshAuth();
+          refreshed = await this._observeRefresh(account, () => account.client.ensureFreshAuth());
           account.client.persistRuntimeEnv?.();
           if (refreshed) await this._notifyCredentials(account);
         });
@@ -209,6 +250,39 @@ class IMAWebAgentPool {
     for (const account of this.accounts) {
       if (!account.disabled) account.client.startAutoRefresh?.((_snapshot, generation) => this._notifyCredentials(account, generation));
     }
+  }
+
+  startIdleChecks(minutes) {
+    if (!minutes || this.idleChecks || this.schedulingClosed) return;
+    const interval = minutes * 60000;
+    const spacing = Math.min(interval, 60000);
+    const controller = new AbortController();
+    const state = this.idleChecks = { controller };
+    const schedule = delay => {
+      state.timer = this.setTimer(() => {
+        state.inFlight = (async () => {
+          const now = this.now();
+          const age = account => now - (Math.max(account.lastCheckAt, account.lastAnswerAt) || account.trackedAt);
+          const account = this.persistenceReady() && this.accounts.filter(account =>
+            !this._outOfService(account) && !account.activeRequests && !account.maintenanceOperation
+            && account.cooldownUntil <= now && age(account) >= interval).sort((left, right) => age(right) - age(left))[0];
+          if (account) await this.checkAccount(account.id, { idle: true, signal: controller.signal });
+        })().catch(() => {}).finally(() => {
+          if (!controller.signal.aborted) schedule(spacing);
+        });
+      }, delay);
+      state.timer?.unref?.();
+    };
+    schedule(interval);
+  }
+
+  async stopIdleChecks() {
+    const state = this.idleChecks;
+    if (!state) return;
+    state.controller.abort();
+    this.clearTimer(state.timer);
+    await state.inFlight;
+    if (this.idleChecks === state) this.idleChecks = null;
   }
 
   persistRuntimeEnv() {
@@ -253,6 +327,7 @@ class IMAWebAgentPool {
     const account = options.accountLease ? this._consumeTaskLease(options.accountLease, options) : preferredAccountId
       ? await this._waitForPreferredAccount(preferredAccountId, options.signal)
       : await this._waitForAnyAccount(options.signal, account => this._requestEligible(account, options));
+    const generation = account.client.credentialGeneration;
     let sessionId = '';
     const upstreamOnSession = options.onSession;
     const clientOptions = {
@@ -274,13 +349,17 @@ class IMAWebAgentPool {
       }
       const stream = options.modelSelection ? this.imapyKernel.stream(account, clientOptions) : account.client.streamAsk(clientOptions);
       let reportedSession = false;
+      let hasAnswer = false, completed = false;
       for await (const event of stream) {
         if (!reportedSession && sessionId) {
           reportedSession = true;
           yield { type: 'session', sessionId };
         }
+        if (event.type === 'delta' && event.text?.trim()) hasAnswer = true;
+        if (event.type === 'done') completed = true;
         yield event;
       }
+      if (hasAnswer && completed) account.lastAnswerAt = this.now();
       if (sessionId) {
         if (!reportedSession) {
           yield { type: 'session', sessionId };
@@ -290,8 +369,11 @@ class IMAWebAgentPool {
     } catch (error) {
       if (!options.signal?.aborted && !(error instanceof NoAvailableWebAgentAccountError)) {
         if (!options.modelSelection) await this._markFailure(account, error);
-        else if (['ima_web_auth_denied', 'upstream_auth', 'auth_expired'].includes(error.code)) {
-          await this._markFailure(account, Object.assign(new Error('upstream_auth'), { code: 'auth_expired' }));
+        else if (kernelAuthError(error) && generation === account.client.credentialGeneration) {
+          await this._recordQuestionAuthFailure(account, kernelAuthError(error)).catch(() => {});
+        } else if (this.elastic) {
+          const reason = kernelCongestionReason(error);
+          if (reason) this.elastic.congestion(account, reason);
         }
       }
       throw error;
@@ -301,13 +383,31 @@ class IMAWebAgentPool {
     }
   }
 
+  async _recordQuestionAuthFailure(account, error) {
+    if (account.loginFailed || !this.accounts.includes(account)) return;
+    const code = error.code === 'auth_expired' ? 'auth_expired' : 'auth_rejected';
+    account.loginFailed = true;
+    account.loginFailedBy = 'question';
+    const generation = account.client.credentialGeneration;
+    account.loginFailurePending = true;
+    try {
+      await this.onAccountHealth?.(account.id, { operation: 'question', code, sessionValid: false });
+      if (this.refreshJournal?.enabled && generation === account.client.credentialGeneration
+          && !(account.client.tokenExpiresAt > this.now()) && account.client.hasUsableRefreshCredentials?.(this.now())) {
+        account.renewAfterDrain = { generation };
+      }
+    } finally {
+      account.loginFailurePending = false;
+    }
+  }
+
   onAvailability(listener) {
     this.availabilityListeners.add(listener);
     return () => this.availabilityListeners.delete(listener);
   }
 
   _requestEligible(account, options) {
-    return matchesKnowledgeScope(account, options.kernelScopeRef) &&
+    return !account.loginFailed && matchesKnowledgeScope(account, options.kernelScopeRef) &&
       (!options.modelSelection || this.imapyKernel?.supports(account, options.modelSelection, options.sourceIntent === 'web_requested', true)) && this.persistenceReady() && !account.client.pendingCredentialPersistence && !account.client.credentialWritesSuspended
       && !(options.mode === 'knowledge_agent' && this.webReadiness && !this.webReadiness(account))
       && !(options.retrievalPolicy && this.policyEligibility && !this.policyEligibility(account, options));
@@ -352,14 +452,16 @@ class IMAWebAgentPool {
     if (!account) return null;
     const pairLease = this._recordParallelPairLease(this._parallelPair(options), account.id);
     let elasticTicket;
+    const descriptor = this.elastic && this._elasticDescriptor(account, options);
     const sessionKey = this.elastic && options.sessionId ? this._sessionKey(account, options) : null;
     try { this._reserveAccount(account, () => {
-      elasticTicket = this.elastic?.reserve(account, accountDescriptor(account, options, this.defaultElasticMode));
+      elasticTicket = this.elastic?.reserve(account, descriptor);
       if (sessionKey) this.activeSessions.add(sessionKey);
     }); }
     catch (error) { if (sessionKey) this.activeSessions.delete(sessionKey); pairLease?.release(); throw error; }
     const value = {};
-    const record = { account, pairLease, elasticTicket, sessionId: String(options.sessionId || ''), used: false, released: false, release: () => {
+    const modelSelection = this.elastic && options.modelSelection && { modelRef: descriptor.modelId, mode: options.modelSelection.mode };
+    const record = { account, pairLease, elasticTicket, modelSelection, sessionId: String(options.sessionId || ''), used: false, released: false, release: () => {
       if (record.released) return;
       record.released = true;
       if (sessionKey) this.activeSessions.delete(sessionKey);
@@ -376,8 +478,10 @@ class IMAWebAgentPool {
     const pair = this._parallelPair(options);
     if (!record || record.used || record.released || !this.accounts.includes(account)
         || record.pairLease?.key !== pair?.key || record.pairLease?.leg !== pair?.leg
-        || account.disabled || account.maintenanceOperation || account.cooldownUntil > this.now()
+        || account.disabled || account.loginFailed || account.maintenanceOperation || account.cooldownUntil > this.now()
         || (this.elastic && record.sessionId !== String(options.sessionId || ''))
+        || (this.elastic && (record.modelSelection?.modelRef !== options.modelSelection?.modelRef
+          || record.modelSelection?.mode !== options.modelSelection?.mode))
         || (options.accountId && ![account.id, account.name].includes(options.accountId))
         || !this._requestEligible(account, options)) {
       throw new Error('Invalid account lease');
@@ -517,7 +621,27 @@ class IMAWebAgentPool {
   _releaseAccount(account) {
     account.activeRequests = Math.max(0, account.activeRequests - 1);
     try { this._notifyState(account); }
-    finally { this._notifyAvailability(); }
+    finally {
+      if (!account.activeRequests && account.renewAfterDrain) {
+        const { generation } = account.renewAfterDrain;
+        account.renewAfterDrain = null;
+        if (generation === account.client.credentialGeneration && !account.disabled && account.loginFailed && !this.schedulingClosed && this.accounts.includes(account)) {
+          void this._renewAfterAuthFailure(account);
+        }
+      }
+      this._notifyAvailability();
+    }
+  }
+
+  async _renewAfterAuthFailure(account) {
+    try {
+      await this._runMaintenanceOperation(account, 'refresh', async () => {
+        await this._observeRefresh(account, () => account.client.refreshAuth());
+        await this._notifyCredentials(account);
+      });
+    } catch {
+      // The account stays quarantined until a saved renewal or a fresh login.
+    }
   }
 
   async refreshAccount(accountIdOrName, options = {}) {
@@ -528,7 +652,7 @@ class IMAWebAgentPool {
       }
       try {
         await runWithBoundedSignal(
-          (signal) => account.client.refreshAuth({ ...options, signal }),
+          (signal) => this._observeRefresh(account, () => account.client.refreshAuth({ ...options, signal })),
           options.timeoutMs || this.healthCheckTimeoutMs,
         );
         account.client.persistRuntimeEnv?.();
@@ -546,40 +670,46 @@ class IMAWebAgentPool {
   }
 
   async _checkAccount(account, options = {}, result = {}) {
-    if (typeof account.client.initSession !== 'function') {
-      throw createAccountHealthError('web_context_missing');
-    }
-    const clientContext = account.client.createFirstPartyClientContext?.();
-    if (!clientContext) {
-      throw createAccountHealthError('web_context_missing');
-    }
-
+    const operation = result.refreshed ? 'refresh' : 'check';
+    let health;
     try {
-      await runWithBoundedSignal(
-        (signal) => account.client.initSession({
-          signal,
-          clientContext,
-          // A check must not silently refresh or replace account credentials.
-          allowAuthRefresh: false,
-        }),
-        options.timeoutMs || this.healthCheckTimeoutMs,
-      );
+      health = await runWithBoundedSignal(async signal => {
+        if (this.imapyKernel?.enabled && this.imapyKernel.device(account)) {
+          return this.imapyKernel.checkAccount(account, signal);
+        }
+        const clientContext = account.client.createFirstPartyClientContext?.();
+        if (!clientContext || typeof account.client.initSession !== 'function') {
+          throw createAccountHealthError('web_context_missing');
+        }
+        await account.client.initSession({ signal, clientContext, allowAuthRefresh: false });
+        return { code: 'ok', sessionValid: true, knowledgeReady: null, webReady: null };
+      }, options.timeoutMs || this.healthCheckTimeoutMs, options.signal);
     } catch (error) {
-      throw createAccountHealthError(classifyAccountHealthError(error, result.refreshed ? 'refresh' : 'check'), error);
+      if (options.signal?.aborted) throw error;
+      const code = classifyAccountHealthError(error, operation);
+      health = { code, sessionValid: ['auth_expired', 'auth_rejected'].includes(code) ? false : null,
+        knowledgeReady: null, webReady: null };
     }
-
+    account.lastCheckAt = this.now();
+    const healthCheck = { ...health, operation, checkedAt: new Date(account.lastCheckAt).toISOString(),
+      refreshed: Boolean(result.refreshed) };
+    if (health.sessionValid === false) account.loginFailed = true;
+    if (options.idle && health.code === 'upstream_temporary') {
+      if (this.elastic) this.elastic.congestion(account, 'upstream_error');
+      else account.cooldownUntil = this.now() + this.cooldownMs;
+    }
+    // Idle checks and failed manual checks have no successful management response to persist.
+    if (options.idle || health.code !== 'ok') await this.onAccountHealth?.(account.id, healthCheck);
+    if (health.sessionValid === true) {
+      account.loginFailed = false;
+      if (account.disabledReason === 'auth_failed') {
+        account.disabled = false;
+        account.disabledReason = '';
+      }
+    }
+    if (health.code !== 'ok') throw createAccountHealthError(health.code);
     this._notifyState(account);
-    return {
-      ...this._publicAccountState(account, { includeDetails: true }),
-      healthCheck: {
-        code: 'ok',
-        checkedAt: new Date(this.now()).toISOString(),
-        sessionValid: true,
-        knowledgeReady: true,
-        webReady: true,
-        refreshed: Boolean(result.refreshed),
-      },
-    };
+    return { ...this._publicAccountState(account, { includeDetails: true }), healthCheck };
   }
 
   setAccountDisabled(accountIdOrName, disabled, reason = '') {
@@ -669,7 +799,7 @@ class IMAWebAgentPool {
   }
 
   // Disabled, or waiting for a person because a renewal went out without a confirmed outcome.
-  _outOfService(account) { return Boolean(account.disabled || this.refreshJournal?.unconfirmed(account.id)); }
+  _outOfService(account) { return Boolean(account.disabled || account.loginFailed || this.refreshJournal?.unconfirmed(account.id)); }
 
   _waitForAnyAccount(signal, eligible) {
     signal?.throwIfAborted();
@@ -786,9 +916,19 @@ class IMAWebAgentPool {
     }
   }
 
-  accountCapacity(account, options = {}) {
+  _elasticDescriptor(account, options) {
+    const descriptor = accountDescriptor(account, options, this.defaultElasticMode);
+    return options.modelSelection || descriptor.mode !== KERNEL_MODE ? descriptor : undefined;
+  }
+  // Capacity without a request scope sizes the shared queue.
+  accountCapacity(account, options) {
     const current = this.accounts.find(row => row.id === account.id) || account;
-    return this.elastic ? this.elastic.capacity(current, accountDescriptor(current, options, this.defaultElasticMode)) : current.maxConcurrent;
+    if (!this.elastic) return current.maxConcurrent;
+    const capacity = this.elastic.capacity(current, this._elasticDescriptor(current, options || {}));
+    return options === undefined ? Math.max(capacity, this.kernelAccountCapacity(current)) : capacity;
+  }
+  kernelAccountCapacity(account) {
+    return this.imapyKernel?.enabled && this.elastic ? this.elastic.kernelCapacity(account) : 0;
   }
   capCapacity(capacity) { return this.elastic ? Math.min(capacity, this.elastic.config.maxGlobal) : capacity; }
   availableCapacity(value) {
@@ -797,8 +937,9 @@ class IMAWebAgentPool {
   }
   _sessionKey(account, options) { return JSON.stringify([account.id, options.sessionId]); }
   _slotAvailable(account, recordDemand = false, options = {}) {
-    if (recordDemand && this.elastic && account.activeRequests >= this.accountCapacity(account, options)) this.elastic.markDemand(account);
-    return account.activeRequests < this.accountCapacity(account, options) && (!this.elastic || (this.elastic.canStart(account)
+    const capacity = this.accountCapacity(account, options);
+    if (recordDemand && this.elastic && account.activeRequests >= capacity) this.elastic.markDemand(account);
+    return account.activeRequests < capacity && (!this.elastic || (this.elastic.canStart(account)
       && this.accounts.reduce((sum, row) => sum + row.activeRequests, 0) < this.elastic.config.maxGlobal));
   }
 
@@ -827,6 +968,7 @@ class IMAWebAgentPool {
 
   closeScheduling() {
     this.schedulingClosed = true;
+    void this.stopIdleChecks();
     for (const cancel of [...this.cancelSlotWaiters]) cancel();
     if (this.availabilityTimer) this.clearTimer(this.availabilityTimer);
     this.availabilityTimer = null;
@@ -842,7 +984,7 @@ class IMAWebAgentPool {
   }
 
   _markSuccess(account, ticket) {
-    if (this.elastic && !this.elastic.success(account, ticket)) return;
+    if (account.loginFailed || (this.elastic && !this.elastic.success(account, ticket))) return this._notifyState(account);
     account.consecutiveErrors = 0;
     account.lastError = '';
     account.cooldownUntil = 0;
@@ -852,11 +994,13 @@ class IMAWebAgentPool {
   _markFailure(account, error) {
     account.consecutiveErrors += 1;
     account.lastError = safeErrorMessage(error);
-    if (this.elastic && (isCooldownError(error) || ['upstream_quota', 'rate_limited'].includes(error?.code) || error?.statusCode === 429 || error?.status === 429)) {
-      this.elastic.congestion(account);
-      return this._notifyState(account);
+    if (this.elastic) {
+      if (isCooldownError(error) || ['upstream_quota', 'rate_limited'].includes(error?.code) || error?.statusCode === 429 || error?.status === 429) {
+        this.elastic.congestion(account);
+        return this._notifyState(account);
+      }
+      if (!isAuthError(error) && error?.code !== 'upstream_auth') this.elastic.congestion(account, 'upstream_error');
     }
-    if (this.elastic && !isAuthError(error) && error?.code !== 'upstream_auth') this.elastic.congestion(account, 'upstream_error');
 
     if (isAuthError(error) || (this.elastic && error?.code === 'upstream_auth')) {
       this.elastic?.invalidate(account, 'auth_failed');
@@ -885,14 +1029,14 @@ class IMAWebAgentPool {
       waitingRequests: this.waiters.size + this.slotWaiters,
       waitingPreferredRequests: [...this.waiters].filter(waiter => waiter.kind === 'preferred').length,
       availableSlots: Math.max(0, Math.min(this.capCapacity(Infinity) - accounts.reduce((sum, account) => sum + account.activeRequests, 0), accounts.reduce((sum, account) => sum + account.availableSlots, 0))),
-      capacity: this.capCapacity(this.accounts.filter(account => !account.disabled && !account.maintenanceOperation
+      capacity: this.capCapacity(this.accounts.filter(account => !account.disabled && !account.loginFailed && !account.maintenanceOperation
         && account.cooldownUntil <= now).reduce((sum, account) => sum + this.accountCapacity(account), 0)),
       ...(this.elastic ? { elasticScheduling: { enabled: true, maxPerAccount: this.elastic.config.maxPerAccount,
         maxGlobal: this.elastic.config.maxGlobal, directWaiters: this.slotWaiters } } : {}),
       availableAccounts: accounts.filter((account) => account.status === 'available').length,
       busyAccounts: accounts.filter((account) => account.status === 'busy').length,
       coolingDownAccounts: accounts.filter((account) => account.status === 'cooling_down').length,
-      unavailableAccounts: accounts.filter((account) => account.status === 'unavailable').length,
+      unavailableAccounts: accounts.filter((account) => ['unavailable', 'needs_login'].includes(account.status)).length,
       cooldownMs: this.cooldownMs,
       maxConsecutiveErrors: this.maxConsecutiveErrors,
       healthCheckTimeoutMs: this.healthCheckTimeoutMs,
@@ -940,7 +1084,8 @@ class IMAWebAgentPool {
     const now = options.now || this.now();
     const coolingDown = !account.disabled && account.cooldownUntil > now;
     const outOfService = this._outOfService(account);
-    const status = outOfService || account.maintenanceOperation
+    const needsLogin = account.disabledReason === 'auth_failed' || (!account.disabled && outOfService);
+    const status = needsLogin ? 'needs_login' : outOfService || account.maintenanceOperation
       ? 'unavailable'
       : account.activeRequests > 0
         ? 'busy'
@@ -955,7 +1100,8 @@ class IMAWebAgentPool {
       disabledReason: account.disabledReason || '',
       activeRequests: account.activeRequests,
       maxConcurrent: account.maxConcurrent,
-      ...(this.elastic ? { elastic: this.elastic.snapshot(account, accountDescriptor(account, {}, this.defaultElasticMode)) } : {}),
+      ...(this.elastic ? { elastic: { ...this.elastic.snapshot(account, this._elasticDescriptor(account, {})),
+        ...(options.includeDetails ? { scopes: this.elastic.scopeSnapshots(account) } : {}) } } : {}),
       availableSlots: !outOfService && !account.maintenanceOperation && !coolingDown && (!this.elastic || this.elastic.canStart(account))
         ? Math.max(0, this.accountCapacity(account) - account.activeRequests) : 0,
       cooldownSecondsRemaining: coolingDown
@@ -967,6 +1113,7 @@ class IMAWebAgentPool {
     };
 
     if (options.includeDetails) {
+      item.lastAnswerAt = account.lastAnswerAt || null;
       item.lastError = account.lastError || null;
       item.lastUsedAt = account.lastUsedAt ? new Date(account.lastUsedAt).toISOString() : null;
       item.auth = account.client.getAuthStatus?.();
@@ -987,6 +1134,7 @@ class IMAWebAgentPool {
         lastError: account.lastError,
         lastUsedAt: account.lastUsedAt,
         totalRequests: account.totalRequests,
+        lastAnswerAt: account.lastAnswerAt,
       });
       // Reservations/releases are synchronous. Observe their async failures too.
       if (result && typeof result.catch === 'function') result.catch(() => {
@@ -996,23 +1144,41 @@ class IMAWebAgentPool {
     }
   }
 
+  async _restoreRefreshedLogin(account, generation) {
+    if (generation !== account.client.credentialGeneration || account.client.credentialWritesSuspended) return;
+    if (!this.onAccountCredentialsChange) {
+      await this.onAccountHealth?.(account.id, { operation: 'refresh', code: 'ok', sessionValid: true });
+    }
+    account.loginFailed = false;
+    if (account.disabledReason === 'auth_failed') {
+      account.disabled = false;
+      account.disabledReason = '';
+    }
+  }
+
   _notifyCredentials(account, generation = account.client.credentialGeneration) {
     if (!this.accounts.includes(account) || account.maintenanceOperation === 'qualification'
         || account.client.credentialWritesSuspended || generation !== account.client.credentialGeneration) return;
     if (typeof this.onAccountCredentialsChange === 'function') {
-      const snapshot = account.client.getConfigSnapshot?.() || {};
-      if (!this.managedPersistence) return this.onAccountCredentialsChange(account.id, snapshot);
+      const snapshot = { ...account.client.getConfigSnapshot?.(), refreshed: true };
+      if (!this.managedPersistence) return Promise.resolve(this.onAccountCredentialsChange(account.id, snapshot))
+        .then(() => this._restoreRefreshedLogin(account, generation));
       const key = createHash('sha256').update(JSON.stringify([generation, snapshot])).digest('hex');
       if (account.persistedCredentialKey === key) return;
       if (account.credentialCommit?.key === key) return account.credentialCommit.promise;
       const promise = Promise.resolve().then(() => {
         if (generation !== account.client.credentialGeneration || account.client.credentialWritesSuspended) throw new Error('credential_generation_stale');
         return this.onAccountCredentialsChange(account.id, snapshot);
-      }).then(() => { account.persistedCredentialKey = key; return this.refreshJournal?.saved(account.id); }).finally(() => {
+      }).then(async () => {
+        account.persistedCredentialKey = key;
+        await this._restoreRefreshedLogin(account, generation);
+        await this.refreshJournal?.saved(account.id);
+      }).finally(() => {
         if (account.credentialCommit?.key === key) account.credentialCommit = null;
       });
       account.credentialCommit = { key, promise }; return promise;
     }
+    return this._restoreRefreshedLogin(account, generation);
   }
 }
 
@@ -1032,6 +1198,20 @@ function isCooldownError(error) {
   return /提问太快|too fast|rate limit|429|限流|频繁/i.test(message);
 }
 
+function kernelAuthError(error) {
+  const codes = ['ima_web_auth_denied', 'upstream_auth', 'auth_expired'];
+  if (codes.includes(error?.code)) return error;
+  return codes.includes(error?.cause?.code) ? error.cause : null;
+}
+
+function kernelCongestionReason(error) {
+  if (error?.code === 'ima_web_session_invalid' || error?.completionCode === 1402) return null;
+  if (error?.code === 'upstream_quota' || error?.httpStatus === 429) return 'rate_limited';
+  if (['upstream_temporary', 'upstream_upstream_service'].includes(error?.code)
+      || (Number.isInteger(error?.httpStatus) && error.httpStatus >= 500)) return 'upstream_error';
+  return null;
+}
+
 function isAuthError(error) {
   const message = safeErrorMessage(error);
   return /登录失败|登录过期|未登录|鉴权|unauthorized|forbidden|401|403/i.test(message);
@@ -1041,7 +1221,7 @@ function safeErrorMessage(error) {
   return String(error?.message || error || '服务暂时不可用').slice(0, 240);
 }
 
-async function runWithBoundedSignal(run, timeoutMs) {
+async function runWithBoundedSignal(run, timeoutMs, signal) {
   const controller = new AbortController();
   const boundedTimeoutMs = Math.max(1, Number(timeoutMs) || DEFAULT_ACCOUNT_HEALTH_CHECK_TIMEOUT_MS);
   let timedOut = false;
@@ -1057,7 +1237,8 @@ async function runWithBoundedSignal(run, timeoutMs) {
   });
 
   try {
-    return await Promise.race([Promise.resolve().then(() => run(controller.signal)), timeoutPromise]);
+    const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    return await Promise.race([Promise.resolve().then(() => run(combined)), timeoutPromise]);
   } catch (error) {
     if (timedOut && error?.code !== 'health_check_timeout') {
       const timeoutError = new Error('IMA session health check timed out');

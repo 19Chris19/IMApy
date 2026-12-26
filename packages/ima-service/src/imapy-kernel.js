@@ -136,6 +136,32 @@ class ImapyKernel {
     }
     return headers;
   }
+  async checkAccount(a, signal) {
+    const client = this.protocolFactory({ headers: this.protocolHeaders(a), deviceInfo: this.device(a), now: this.now,
+      fetchImpl: (url, options) => a.client._fetch(url, options) });
+    const result = { code: 'ok', sessionValid: null, knowledgeReady: null, webReady: null };
+    let libraries;
+    try {
+      const models = await client.getModels({ signal });
+      libraries = await client.listKnowledgeBases({ signal });
+      result.sessionValid = true;
+      client.selectKnowledgeBase({ catalog: libraries, knowledgeBaseId: a.knowledgeBaseId || a.client.knowledgeBaseId });
+      result.knowledgeReady = true;
+      result.webReady = Boolean(protocolPrincipal(a.principalFingerprint) && this.policyReady && models.models.some(model =>
+        this.policy.allowedModelRefs.includes(model.modelRef) && Object.keys(model.modes).length));
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason;
+      if (error.code === 'ima_web_auth_denied') {
+        result.code = 'auth_rejected';
+        result.sessionValid = false;
+      } else if (error.code === 'ima_web_library_not_in_catalog' && libraries?.complete) {
+        result.code = 'knowledge_base_unavailable';
+        result.knowledgeReady = false;
+      } else result.code = 'upstream_temporary';
+    }
+    return result;
+  }
+
   async catalog(a, signal) {
     const key = this.key(a), cached = this.catalogs.get(a.id);
     if (cached?.key === key && cached.expiresAt > this.now()) return cached.catalog;
@@ -243,7 +269,12 @@ class ImapyKernel {
       throw fault('model_account_unavailable', 503);
     }
     try { await this.catalog(a, signal); }
-    catch (error) { if (scopedBot && !signal?.aborted) throw fault('model_catalog_unavailable', 503); throw error; }
+    catch (error) {
+      if (!scopedBot || signal?.aborted) throw error;
+      const mapped = fault('model_catalog_unavailable', 503);
+      if (error.code === 'ima_web_auth_denied') Object.defineProperty(mapped, 'cause', { value: error });
+      throw mapped;
+    }
     if (scopedBot && !this.device(a)) throw fault('model_device_context_missing', 503);
     if (!this.supports(a, selected, web)) throw fault('model_selection_unavailable');
     const principal=protocolPrincipal(a.principalFingerprint);if(!principal)throw fault('model_principal_unproved');
@@ -283,7 +314,9 @@ class ImapyKernel {
       library = client.selectKnowledgeBase({ catalog, knowledgeBaseId });
     } catch (error) {
       if (!scopedBot || signal?.aborted) throw error;
-      throw fault(error.code === 'ima_web_library_not_in_catalog' ? 'model_knowledge_scope_mismatch' : 'model_library_catalog_unavailable', 503);
+      const mapped = fault(error.code === 'ima_web_library_not_in_catalog' ? 'model_knowledge_scope_mismatch' : 'model_library_catalog_unavailable', 503);
+      if (error.code === 'ima_web_auth_denied') Object.defineProperty(mapped, 'cause', { value: error });
+      throw mapped;
     }
     let session;
     if (options.kernelCheckpoint) {

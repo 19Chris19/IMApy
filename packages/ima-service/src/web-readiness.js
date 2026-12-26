@@ -66,7 +66,7 @@ class WebReadiness {
       const account = poolById.get(row.id);
       const job = this.jobs.get(row.id);
       const qualified = account && validProof(account);
-      const needsLogin = ['auth_expired', 'auth_rejected', 'refresh_unconfirmed'].includes(row.health?.last_check_code);
+      const needsLogin = Boolean(account?.loginFailed && !account.disabled) || row.status === 'needs_login' || (!account?.disabled && ['auth_expired', 'auth_rejected', 'refresh_unconfirmed'].includes(row.health?.last_check_code));
       if (complete && row.health.last_check_code === 'auth_expired' && !job?.running &&
           !account.disabled && !account.maintenanceOperation && !account.activeRequests &&
           !(account.cooldownUntil > this.pool.now()) && row.status !== 'disabled') {
@@ -90,7 +90,9 @@ class WebReadiness {
     const eligible = this.pool.accounts.filter(account => this.directory.persistenceReady !== false && !account.disabled && !account.maintenanceOperation &&
       states.find(state => state.id === account.id)?.state !== 'needs_login' &&
       account.cooldownUntil <= this.pool.now() && (this.mode === 'classic_knowledge' || validProof(account)));
-    const capacity = eligible.reduce((sum, account) => sum + (this.pool.accountCapacity?.(account, { mode: this.mode }) ?? account.maxConcurrent ?? 1), 0);
+    const totalCapacity = account => Math.max(this.pool.accountCapacity?.(account, { mode: this.mode }) ?? account.maxConcurrent ?? 1,
+      this.pool.kernelAccountCapacity?.(account) ?? 0);
+    const capacity = eligible.reduce((sum, account) => sum + totalCapacity(account), 0);
     const knowledgeAgentCapacity = this.pool.accounts.filter(account => this.directory.persistenceReady !== false && !account.disabled && !account.maintenanceOperation &&
       states.find(state => state.id === account.id)?.state !== 'needs_login' &&
       account.cooldownUntil <= this.pool.now() && validProof(account)).reduce((sum, account) => sum + (this.pool.accountCapacity?.(account, { mode: 'knowledge_agent' }) ?? account.maxConcurrent ?? 1), 0);
@@ -101,7 +103,7 @@ class WebReadiness {
       eligibleAccounts: eligible.length, schedulableAccounts: states.filter(a => a.schedulable).length,
       totalAccounts: this.pool.accounts.length,
       ...(complete ? { expiredAccounts } : {}),
-      totalSlots: this.pool.capCapacity?.(this.pool.accounts.reduce((sum, account) => sum + (this.pool.accountCapacity?.(account, { mode: this.mode }) ?? account.maxConcurrent ?? 1), 0)) ?? this.pool.accounts.reduce((sum, account) => sum + (account.maxConcurrent || 1), 0),
+      totalSlots: this.pool.capCapacity?.(this.pool.accounts.reduce((sum, account) => sum + totalCapacity(account), 0)) ?? this.pool.accounts.reduce((sum, account) => sum + (account.maxConcurrent || 1), 0),
       pending: states.filter(a => !a.qualified).length, accounts: states };
   }
 

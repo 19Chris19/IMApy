@@ -143,9 +143,11 @@ rehearse('a renewal that works ends the same with the switch on and off, and lea
   assert.ok(!results[0].files.some(name => name.includes('refresh')));
 });
 
-rehearse('a clear refusal is not an open question: no marker stays, and the account is tried as before', async t => {
+rehearse('a clear refusal leaves no marker and blocks another automatic renewal', async t => {
   const fixture = await createState(t, { accounts: [due()] }), service = await start(fixture, true, 'refused');
-  await until(() => refreshes(fixture).length > 1, 'the timer goes on');
+  await new Promise(resolve => setTimeout(resolve, 700));
+  assert.equal(refreshes(fixture).length, 1);
+  assert.equal((await health(service, 'due')).last_check_code, 'auth_rejected');
   assert.equal((await readyz(service)).accounts.unconfirmedRefresh, undefined);
   await service.kill('SIGTERM');
   assert.equal(inspectState(fixture.values).accounts.unconfirmedRefresh, undefined);

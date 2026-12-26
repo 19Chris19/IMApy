@@ -147,6 +147,16 @@ async function transact(id, method, args, expectedGeneration, expectedDigest) {
       if (dirty) { account.runtime.updatedAt = next.now(); next._writeStore(); }
       result = true;
     }
+  } else if (method === 'recordAnswerEvidence') {
+    for (const row of args[0]) {
+      const account = next.getAccount(row.id);
+      if (account && account.principalFingerprint === row.principalFingerprint
+          && Number.isSafeInteger(row.lastAnswerAt) && row.lastAnswerAt > (account.runtime.lastAnswerAt || 0)) {
+        account.runtime.lastAnswerAt = row.lastAnswerAt;
+        dirty = true;
+      }
+    }
+    if (dirty) next._writeStore();
   } else if (method === 'mirrorStats') {
     mergeStats();
     for (const account of next.store.accounts) {

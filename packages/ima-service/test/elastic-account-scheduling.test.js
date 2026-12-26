@@ -6,6 +6,13 @@ const { IMAWebAgentPool } = require('../src/ima-web-agent-pool');
 const { createAskQueue } = require('../src/ask-queue');
 const { synchronizeProviderAQueueCapacity, providerAExecutionCapacity } = require('../src/provider-a-capacity');
 const { getConfig } = require('../src/config');
+const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { ImapyKernel, VERSION } = require('../src/imapy-kernel');
+const { parseModelCatalog } = require('../../ima-core/src/ima-web-protocol-client');
+const { knowledgeAgentContractDigest } = require('../src/ima-knowledge-agent-contract');
 const fingerprint = 'a'.repeat(64);
 const descriptor = { accountId: 'fixture', principalFingerprint: fingerprint, mode: 'classic_knowledge', modelId: 'fixture-model', modelType: 3 };
 
@@ -364,3 +371,392 @@ test('a direct caller stays alive while awaiting the paced second submission', a
     (error, stdout) => error ? reject(error) : resolve(stdout)));
   assert.equal(stdout.trim(), 'completed:2');
 });
+
+const kernelRow = { accountId: 'synthetic-kernel', principalFingerprint: fingerprint,
+  mode: VERSION, modelId: 'b'.repeat(64), modelType: 0, initialConcurrent: 3, maxConcurrent: 3 };
+
+async function kernelHarness(t, { elastic = true, reply, app = false } = {}) {
+  const { makeUpstream, wire, kb, sse } = await import('../test-support/imapy-upstream.mjs');
+  const clock = new Clock();
+  const upstream = makeUpstream({ reply: async args => {
+    starts.push({ at: clock.now(), session: args.session.id, id: args.record.clientId });
+    const handled = await reply?.(args, sse);
+    if (handled) return handled;
+    args.session.records.push(args.record);
+    return new Response(sse([['MESSAGE', { Text: args.record.answer }], ['COMPLETED', { Code: 0 }]]));
+  } });
+  const starts = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'elastic-kernel-'));
+  const models = parseModelCatalog(wire.models.response).models;
+  const modelSelection = { modelRef: models[0].modelRef, mode: 'quick' };
+  const row = { ...kernelRow, modelId: modelSelection.modelRef };
+  const accountConfig = { id: row.accountId, principalFingerprint: fingerprint, knowledgeBaseId: kb,
+    modelId: 'legacy-model', modelType: 3, maxConcurrent: 3,
+    webQualification: { principalFingerprint: fingerprint, contract: knowledgeAgentContractDigest(),
+      scope: createHash('sha256').update(kb).digest('hex'), requests: 1, terminals: 1 } };
+  const pool = new IMAWebAgentPool({
+    accounts: [accountConfig], elasticScheduling: { enabled: elastic, trialLimits: [row] },
+  }, {
+    now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    clientFactory: () => ({
+      headers: { 'x-ima-cookie': 'SYNTHETIC_COOKIE', 'x-ima-bkn': 'SYNTHETIC_BKN' },
+      credentialGeneration: 1, deviceInfo: wire.qa.quick.request.device_info, _fetch: upstream.fetch,
+    }),
+  });
+  let closeApp;
+  t.after(async () => {
+    pool.closeScheduling();
+    try { await closeApp?.(); }
+    finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  const imapy = { enabled: true, policyPath: path.join(dir, 'model-policy.json') };
+  const h = { clock, starts, upstream, pool, account: pool.accounts[0], modelSelection, models, row };
+  if (app) {
+    const { WebReadiness } = require('../src/web-readiness');
+    const { ConversationStore } = require('../src/conversation-store');
+    const { createApp } = require('../src/app');
+    const stored = { generation: 1, settings: { webMode: 'knowledge_agent' } };
+    const readiness = new WebReadiness({ pool, directory: {
+      persistenceReady: true, load: () => stored, getPoolAccounts: () => [accountConfig],
+      listAccounts: () => [{ id: accountConfig.id, health: {} }], getAccount: () => ({ runtime: {} }),
+    } });
+    const store = new ConversationStore({ persist: true, storePath: path.join(dir, 'conversations.json') });
+    const config = { qaProvider: 'ima-web-agent', mimo: {}, webAgent: { sharedKnowledgeBaseId: kb },
+      imapy: { ...imapy, defaultTasksEnabled: true, defaultTaskApplications: ['synthetic-app'] },
+      conversations: { storePath: store.storePath }, concurrency: { autoScaleWithAccounts: true, maxConcurrentAsk: 1, queueLimit: 6 },
+      security: { applications: [{ id: 'synthetic-app', apiTokens: ['synthetic-api'], internalServiceTokens: ['synthetic-service'] }] },
+      limits: { maxQuestionLength: 2000 }, rateLimit: { windowMs: 0, max: 0 } };
+    const webApp = createApp({ config, imaWebAgentClient: pool, conversationStore: store, webReadiness: readiness,
+      imapyTestOptions: { now: clock.now } });
+    const askQueue = webApp.locals.imaQaAskQueue;
+    const synchronize = () => synchronizeProviderAQueueCapacity({ askQueue, config, pool, webReadiness: readiness });
+    const unsubscribe = pool.onAvailability(synchronize);
+    synchronize();
+    const server = webApp.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    closeApp = async () => {
+      unsubscribe();
+      await webApp.locals.durableQATasks.close();
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    };
+    const api = async (route, body, key = 'fixture-key') => {
+      const response = await fetch('http://127.0.0.1:' + server.address().port + route, {
+        method: body ? 'POST' : 'GET',
+        headers: { 'content-type': 'application/json', 'x-ima-client-id': 'synthetic-visitor',
+          authorization: route.startsWith('/internal/') ? 'Bearer synthetic-service' : 'Bearer synthetic-api',
+          'idempotency-key': key },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+    Object.assign(h, { api, askQueue, readiness });
+  } else {
+    pool.imapyKernel = new ImapyKernel({ pool, ...imapy, now: clock.now });
+  }
+  const kernel = pool.imapyKernel;
+  await kernel.capabilities();
+  kernel.setPolicy({ defaultModelRef: modelSelection.modelRef, allowedModelRefs: models.map(model => model.modelRef) });
+  h.stream = (question, options = {}) => pool.streamAsk({ question, requestId: question, modelSelection,
+    signal: new AbortController().signal, ...options });
+  h.ask = (question, options) => collect(h.stream(question, options));
+  return h;
+}
+
+test('real kernel tasks in auto mode hold three paced sessions while the fourth waits, including implicit model selection', { timeout: 10000 }, async t => {
+  const hold = gate();
+  const started = Array.from({ length: 4 }, gate);
+  const h = await kernelHarness(t, { app: true, reply({ record }) {
+    started[Number(record.question.slice(-1))].resolve();
+    return hold.promise;
+  } });
+  const tasks = [];
+  assert.equal(h.readiness.snapshot().capacity, 3);
+  assert.equal(h.readiness.snapshot().knowledgeAgentCapacity, 1);
+  assert.equal(h.askQueue.stats().maxConcurrent, 3);
+  for (let i = 0; i < 4; i++) {
+    const conversation = await h.api('/api/conversations', {});
+    assert.equal(conversation.status, 201);
+    const result = await h.api('/internal/provider-a/tasks', {
+      conversationId: conversation.body.conversation.conversationId, question: 'Fixture ' + i,
+    }, 'fixture-' + i);
+    assert.equal(result.status, 202, JSON.stringify(result.body));
+    assert.deepEqual(result.body.task.modelSelection, h.modelSelection);
+    tasks.push(result.body.task.id);
+    if (i < 3) {
+      await started[i].promise;
+      if (i < 2) await h.clock.advance(3000);
+    }
+  }
+  await h.clock.advance(3000);
+  assert.deepEqual(h.starts.map(start => start.at), [1000, 4000, 7000]);
+  assert.deepEqual(h.starts.map(start => start.id), tasks.slice(0, 3));
+  assert.equal(new Set(h.starts.map(start => start.session)).size, 3);
+  assert.equal(h.pool.stats().activeRequests, 3);
+  assert.equal(h.askQueue.stats().activeRequests, 3);
+  assert.equal(h.askQueue.stats().queuedRequests, 1);
+  hold.resolve();
+  for (const id of tasks) {
+    let result;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      result = await h.api('/internal/provider-a/tasks/' + id);
+      if (!['queued', 'running'].includes(result.body.task.status)) break;
+    }
+    assert.equal(result.body.task.status, 'succeeded', JSON.stringify(result.body));
+  }
+  assert.deepEqual(h.starts.map(start => start.id), tasks);
+  assert.equal(new Set(h.starts.map(start => start.session)).size, 4);
+});
+
+test('kernel scopes share occupancy and pacing without lending their ceilings to deep, other models or legacy', async t => {
+  const h = await kernelHarness(t);
+  const { pool, account, clock } = h;
+  const quick = { modelSelection: h.modelSelection };
+  const other = h.models.find(model => model.modelRef !== h.modelSelection.modelRef && model.modes.quick);
+  const narrower = [{ modelSelection: { ...h.modelSelection, mode: 'deep' } }, { modelSelection: {
+    modelRef: other.modelRef, mode: 'quick',
+  } }, { mode: 'classic_knowledge' }];
+  assert.equal(pool.accountCapacity(account), 3);
+  assert.equal(pool.accountCapacity(account, quick), 3);
+  assert.equal(pool.stats().capacity, 3);
+  assert.equal(providerAExecutionCapacity({ pool, airPolicyCapacity: {
+    accounts: () => [account], eligible: () => false,
+  } }), 3);
+  const scopes = pool.stats({ includeDetails: true }).accounts[0].elastic.scopes;
+  assert.deepEqual(scopes, [{ mode: VERSION, modelId: h.row.modelId, modelType: 0,
+    effectiveMaxConcurrent: 3, configuredMaxConcurrent: 3, limitBasis: 'operator_trial' }]);
+  for (const narrow of narrower) {
+    assert.equal(pool.accountCapacity(account, narrow), 1);
+    const first = pool.tryAcquireSlot(quick);
+    await clock.advance(3000);
+    const second = pool.tryAcquireSlot(quick);
+    assert.ok(first && second);
+    await clock.advance(3000);
+    assert.equal(pool.tryAcquireSlot(narrow), null);
+    first.release();
+    second.release();
+    const narrowFirst = pool.tryAcquireSlot(narrow);
+    assert.ok(narrowFirst);
+    await clock.advance(3000);
+    assert.equal(pool.tryAcquireSlot(narrow), null);
+    const wideSecond = pool.tryAcquireSlot(quick);
+    await clock.advance(3000);
+    const wideThird = pool.tryAcquireSlot(quick);
+    assert.ok(wideSecond && wideThird);
+    await clock.advance(3000);
+    assert.equal(pool.tryAcquireSlot(quick), null);
+    narrowFirst.release();
+    wideSecond.release();
+    wideThird.release();
+  }
+  const lease = pool.tryAcquireSlot(quick);
+  await assert.rejects(h.ask('different-selection', { ...narrower[0], accountLease: lease.value }), /Invalid account lease/);
+  lease.release();
+  pool.imapyKernel.enabled = false;
+  assert.equal(pool.stats().capacity, 1);
+});
+
+test('disabled elasticity keeps immediate static slots across kernel models and legacy', async t => {
+  const { pool, account, modelSelection, models, clock } = await kernelHarness(t, { elastic: false });
+  const other = models.find(model => model.modelRef !== modelSelection.modelRef && model.modes.quick);
+  const options = [{ modelSelection }, { modelSelection: { ...modelSelection, mode: 'deep' } }, { mode: 'classic_knowledge' }];
+  const leases = options.map(request => pool.tryAcquireSlot(request));
+  assert.ok(leases.every(Boolean));
+  assert.equal(clock.timers.size, 0);
+  assert.equal(pool.accountCapacity(account, { modelSelection: { modelRef: other.modelRef, mode: 'quick' } }), 3);
+  assert.equal(pool.tryAcquireSlot(), null);
+  leases.forEach(lease => lease.release());
+});
+
+const congestedResponses = [
+  ['completion 3', 3, null, 'upstream_temporary', 'upstream_error'],
+  ['completion quota', 1301, null, 'upstream_quota', 'rate_limited'],
+  ['completion service', 1400, null, 'upstream_upstream_service', 'upstream_error'],
+  ['HTTP 429', null, 429, 'ima_web_http_failed', 'rate_limited'],
+  ['HTTP 503', null, 503, 'ima_web_http_failed', 'upstream_error'],
+];
+for (const [label, completionCode, httpStatus, code, reason] of congestedResponses) {
+  test(label + ' slows the account once, preserves old work and resumes without replay', async t => {
+    for (const elastic of [true, false]) {
+      const old = gate();
+      const h = await kernelHarness(t, { elastic, reply({ record }, sse) {
+        if (record.question === 'running') {
+          const encoder = new TextEncoder();
+          return new Response(new ReadableStream({ async start(controller) {
+            controller.enqueue(encoder.encode(sse([['MESSAGE', { Text: record.answer }]])));
+            await old.promise;
+            controller.enqueue(encoder.encode(sse([['COMPLETED', { Code: 0 }]])));
+            controller.close();
+          } }));
+        }
+        if (record.question !== 'failure') return;
+        return httpStatus ? new Response(null, { status: httpStatus })
+          : new Response(sse([['COMPLETED', { Code: completionCode }]]));
+      } });
+      const stream = h.stream('running');
+      let next;
+      do { next = await stream.next(); } while (!next.done && next.value.type !== 'delta');
+      assert.equal(next.value?.type, 'delta');
+      const running = collect(stream);
+      await h.clock.advance(3000);
+      await assert.rejects(h.ask('failure'), { code, ...(httpStatus ? { httpStatus } : { completionCode }) });
+      assert.equal(h.account.activeRequests, 1);
+      assert.equal(h.account.consecutiveErrors, 0);
+      assert.equal(h.account.cooldownUntil, 0);
+      const state = h.pool.elastic?.state(h.account);
+      if (elastic) {
+        assert.deepEqual([state.limit, state.spacingMs, state.failureStreak, state.epoch, state.reason, state.nextStartAt],
+          [1, 6000, 1, 1, reason, h.clock.now() + 15000]);
+        assert.equal(h.pool.stats({ includeDetails: true }).accounts[0].elastic.scopes[0].effectiveMaxConcurrent, 1);
+      } else {
+        assert.equal(state, undefined);
+        assert.equal(h.pool.stats().capacity, 3);
+      }
+      const resumed = h.ask('resumed');
+      await tick();
+      assert.equal(h.starts.length, elastic ? 2 : 3);
+      old.resolve();
+      assert.equal((await running).at(-1).type, 'done');
+      if (elastic) {
+        assert.equal(state.reason, reason);
+        assert.equal(state.failureStreak, 1);
+        await h.clock.advance(14999);
+        assert.equal(h.starts.length, 2);
+        await h.clock.advance(1);
+      }
+      assert.equal((await resumed).at(-1).type, 'done');
+      assert.deepEqual(h.starts.map(start => start.id), ['running', 'failure', 'resumed']);
+    }
+  });
+}
+
+const ignoredFailures = [
+  ['HTTP authentication', () => new Response(null, { status: 401 }), 'ima_web_auth_denied', true],
+  ['completion authentication', (_args, sse) => new Response(sse([['COMPLETED', { Code: 1100 }]])), 'upstream_auth', true],
+  ['network loss', () => { throw new TypeError('synthetic connection lost'); }, 'ima_web_transport_failed'],
+  ['session invalidation', (_args, sse) => new Response(sse([['COMPLETED', { Code: 1402 }]])), 'ima_web_session_invalid'],
+  ['protocol parsing failure', (_args, sse) => new Response(sse([['UNKNOWN', { Code: 0 }]])), 'protocol_variant_unrecognized'],
+  ['empty response', (_args, sse) => new Response(sse([['COMPLETED', { Code: 0 }]])), 'ima_web_answer_missing'],
+  ['model selection rejected', undefined, null],
+  ['session selection rejected', undefined, 'kernel_session_conflict', false, () => ({ sessionId: 'fixture-legacy' })],
+  ['credential generation changed', undefined, 'ima_web_checkpoint_not_committed', false,
+    account => ({ onKernelCheckpoint: () => { account.client.credentialGeneration++; } })],
+  ['cancellation', ({ options }) => { options.signal.throwIfAborted(); }, 'ima_web_request_interrupted'],
+];
+for (const [label, reply, code, auth, options] of ignoredFailures) {
+  test(label + ' leaves kernel window and spacing unchanged', async t => {
+    for (const elastic of [true, false]) {
+      const stop = new AbortController();
+      const cancelling = label === 'cancellation';
+      const h = await kernelHarness(t, { elastic, ...(cancelling ? { reply(args) {
+        stop.abort();
+        return reply(args);
+      } } : { reply }) });
+      const actual = code ? h.ask('failure', { signal: stop.signal, ...options?.(h.account) })
+        : h.ask('failure', { modelSelection: { ...h.modelSelection, modelRef: 'f'.repeat(64) } });
+      await assert.rejects(actual, code ? { code } : /可用账号/);
+      assert.equal(h.account.disabled, false);
+      assert.equal(h.account.consecutiveErrors, 0);
+      assert.equal(h.account.loginFailed, Boolean(auth));
+      if (auth) {
+        await assert.rejects(h.ask('second'), /可用账号/);
+        assert.equal(h.starts.length, 1);
+        assert.equal(h.pool.stats({ includeDetails: true }).accounts[0].status, 'needs_login');
+      }
+      assert.equal(h.account.cooldownUntil, 0);
+      if (elastic) {
+        const state = h.pool.elastic.state(h.account);
+        assert.deepEqual([state.limit, state.spacingMs, state.failureStreak], [3, 3000, 0]);
+        assert.equal(state.nextStartAt, code ? 4000 : 0);
+      } else assert.equal(h.pool.elastic, null);
+      assert.ok(h.starts.length <= 1);
+    }
+  });
+}
+
+test('startup rejects ambiguous records and invalid kernel scope keys while preserving legacy model keys', () => {
+  const { maxConcurrent, ...scope } = kernelRow;
+  const accepted = { ...scope, validatedMaxConcurrent: maxConcurrent };
+  const env = { IMA_QA_PROVIDER: 'ima-web-agent', IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID: '123' };
+  const load = (accountLimits, trialLimits = []) => getConfig({ ...env,
+    IMA_QA_ELASTIC_ACCOUNT_LIMITS_JSON: JSON.stringify(accountLimits),
+    IMA_QA_ELASTIC_TRIAL_LIMITS_JSON: JSON.stringify(trialLimits) });
+  for (const invalid of [{ modelId: 'b'.repeat(63) }, { modelId: 'B'.repeat(64) }, { modelId: 'legacy-name' },
+    { modelType: -1 }, { modelType: 2 }, { modelType: '0' }]) {
+    assert.throws(() => load([{ ...accepted, ...invalid }]), /Invalid elastic account validation limits/);
+    assert.throws(() => load([], [{ ...kernelRow, ...invalid }]), /Invalid elastic account validation limits/);
+  }
+  assert.throws(() => load([accepted, accepted]), /Invalid elastic account validation limits/);
+  assert.throws(() => load([], [kernelRow, kernelRow]), /Invalid elastic account validation limits/);
+  assert.throws(() => load([accepted], [kernelRow]), /Duplicate elastic acceptance and trial scope/);
+  const scheduler = new ElasticAccountScheduler(load([accepted]).webAgent.elasticScheduling);
+  const bound = { id: accepted.accountId, principalFingerprint: fingerprint, modelId: 'legacy-name', modelType: 3 };
+  const unbound = { id: 'other-account', principalFingerprint: 'c'.repeat(64) };
+  scheduler.sync([bound, unbound]);
+  assert.equal(scheduler.capacity(bound, accepted), 3);
+  assert.equal(scheduler.overallCapacity(unbound), 1);
+  assert.deepEqual(scheduler.scopeSnapshots(unbound), []);
+  assert.equal(load([{ ...accepted, mode: 'knowledge_agent', modelId: 'legacy-name', modelType: 3 }])
+    .webAgent.elasticScheduling.accountLimits[0].modelId, 'legacy-name');
+});
+
+for (const elastic of [true, false]) {
+  test(`question quarantine permits one ordinary renewal when due (elastic=${elastic})`, async t => {
+    const { IMAWebAgentClient } = require('../src/ima-web-agent-client');
+    const { WebAgentAccountDirectory } = require('../src/web-agent-account-directory');
+    const clock = new Clock();
+    t.mock.method(Date, 'now', clock.now);
+    for (const outcome of ['success', 'refused', 'unknown']) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-renewal-recovery-'));
+      t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+      const options = { storePath: path.join(dir, 'accounts.json'), keyPath: path.join(dir, 'key'), keyMaterial: 'synthetic-only' };
+      const directory = new WebAgentAccountDirectory(options);
+      directory.addCapturedAccount({ id: 'fixture', knowledgeBaseId: 'scope', tokenExpiresAt: clock.now() + 1000000,
+        headers: { 'x-ima-cookie': 'IMA-UID=synthetic; IMA-TOKEN=synthetic; IMA-REFRESH-TOKEN=synthetic', 'x-ima-bkn': '0' } });
+      let renewalRequests = 0;
+      const pool = new IMAWebAgentPool({ accounts: directory.getPoolAccounts(), elasticScheduling: { enabled: elastic } }, {
+        now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, managedPersistence: true,
+        onAccountCredentialsChange: (id, snapshot) => directory.updateCredentialsFromClient(id, snapshot),
+        onAccountHealth: (id, health) => directory.recordAccountHealth(id, health),
+        clientFactory: config => new IMAWebAgentClient(config, async url => {
+          assert.equal(new URL(url).pathname, '/cgi-bin/auth_login/refresh');
+          renewalRequests++;
+          if (outcome === 'refused') return Response.json({ code: 41 }, { status: 401 });
+          if (outcome === 'unknown') throw Error('synthetic lost response');
+          return Response.json({ code: 0, token: 'synthetic-renewed', tokenValidTime: 9999 });
+        }),
+      });
+      t.after(() => pool.closeScheduling());
+      pool.imapyKernel = { supports: () => true, async *stream() {
+        throw Object.assign(Error('ima_web_auth_denied'), { code: 'ima_web_auth_denied' });
+      } };
+      const modelSelection = { modelRef: 'a'.repeat(64), mode: 'quick' };
+      await assert.rejects(collect(pool.streamAsk({ modelSelection })), { code: 'ima_web_auth_denied' });
+      await assert.rejects(collect(pool.streamAsk({ modelSelection })), /可用账号/);
+      assert.equal(await pool.ensureFreshAuth(), false);
+      assert.equal(renewalRequests, 0);
+      await clock.advance(1000000);
+      const { client } = pool.accounts[0];
+      if (outcome === 'success') await client.runAutoMaintenance(() => client._autoRefresh());
+      else if (outcome === 'unknown') await assert.rejects(client.runAutoMaintenance(() => client._autoRefresh()));
+      else assert.equal(await pool.ensureFreshAuth(), false);
+      assert.equal(renewalRequests, 1);
+      const saved = new WebAgentAccountDirectory(options);
+      const runtime = saved.getAccount('fixture').runtime;
+      assert.equal(runtime.sessionValid, outcome === 'success');
+      assert.equal(pool.accounts[0].loginFailed, outcome !== 'success');
+      if (outcome === 'success') {
+        const lease = pool.tryAcquireSlot({ modelSelection });
+        assert.ok(lease);
+        lease.release();
+      } else {
+        assert.equal(runtime.lastCheckCode, outcome === 'refused' ? 'auth_rejected' : 'auth_expired');
+        assert.equal(runtime.loginFailedBy, 'refresh');
+        pool.syncAccounts(saved.getPoolAccounts());
+        assert.equal(await pool.ensureFreshAuth(), false);
+        assert.equal(client.runAutoMaintenance(() => assert.fail('must stay gated')), false);
+        assert.equal(renewalRequests, 1);
+      }
+    }
+  });
+}

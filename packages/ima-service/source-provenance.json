@@ -19,8 +19,8 @@
    "path": ".env.provider-a.example",
    "sourceSha256": "e048c432ec759f8fb688e5668590c9c629ee4e977101058078725693b74e602a",
    "changed": true,
-   "sha256": "d55b5e93a9f8890a20b1e374acd8beccd26e789fdf1267cbe102fada15b2c9ea",
-   "reason": "数据路径改为绝对路径，去掉内部项目名"
+   "sha256": "9515e03eb752a01d715a875c2c352047398e3a2e92fec0b405c209550b9c6826",
+   "reason": "数据路径改为绝对路径，去掉内部项目名；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": ".github/workflows/images.yml",
@@ -37,8 +37,8 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "d68b69227a7038c1bd6c846535f8d7918e78c4b6bb470a6d7f7f2ac8d9740c16",
-   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口；版本号改为 0.9.0-alpha.1"
+   "sha256": "42c035cea66289c9b819f3fb8f7861b89869cab49e2c10e502f81b140cf8428c",
+   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口；版本号改为 0.9.0-alpha.1；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "Dockerfile",
@@ -218,8 +218,8 @@
    "path": "docs/ELASTIC_ACCOUNT_SCHEDULING.md",
    "sourceSha256": "5744abbbc4a16d553c36d7295289b188aa822a8a3167da5261dc7f30a8d9b795",
    "changed": true,
-   "sha256": "0289321aca71238f4f47db8b64960b696be8bca9840479774fc2f85fbe4f903b",
-   "reason": "只修正链接或去掉品牌、内部项目名"
+   "sha256": "109cee36675bd65946f98b21ddb70442daa386c7eae5d98028b2346f9e47950d",
+   "reason": "只修正链接或去掉品牌、内部项目名；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "docs/HOST_MIGRATION.md",
@@ -378,8 +378,8 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "6187bf9d118678cc29af39ce376f872137d9f0bad58c0894a02d3ac3314b2a34",
-   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录"
+   "sha256": "127d833dcfd4ceba96bb41d16c9edf19250c64bbe09c144f7d00e450a8a4a03a",
+   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "public/admin-legacy.css",
@@ -691,7 +691,10 @@
   },
   {
    "path": "src/account-persistence-worker.js",
-   "sourceSha256": "15362efd3fd5cd59a1822d319c749f7dff0de98629778394a9a47eb53eefc739"
+   "sourceSha256": "15362efd3fd5cd59a1822d319c749f7dff0de98629778394a9a47eb53eefc739",
+   "changed": true,
+   "sha256": "22a5a739c6f7f3d9bb94dec603ed6e7c240890e8c7654bb20df92fbbd082d6e1",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/account-pool-exercise.js",
@@ -772,7 +775,10 @@
   },
   {
    "path": "src/air/policy-capacity.js",
-   "sourceSha256": "3267c036bfab5dfa598fab44c3d1fb2bd7dce6597a56fcdd487eff99c33d4a90"
+   "sourceSha256": "3267c036bfab5dfa598fab44c3d1fb2bd7dce6597a56fcdd487eff99c33d4a90",
+   "changed": true,
+   "sha256": "1a222af6dc24f395187f3680da798f4629d55744539406cca8937272c3d07de5",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/air/protocol-diagnostic-recorder.js",
@@ -790,8 +796,8 @@
    "path": "src/air/web-readiness.js",
    "sourceSha256": "2a876f424b2d5e9a0e0409d0873aeb17a8a24bf2544385803c364ce9d4b755e2",
    "changed": true,
-   "sha256": "3f719a27af66671ab85402a757a65f4e32efd8c7c0d81c77e2b9e67ca669029a",
-   "reason": "续期未确认的账号不可用"
+   "sha256": "b48896d8a22624eb974dc21df21c39428bad1b9d5f65ef50e4552bd06ef5c161",
+   "reason": "续期未确认的账号不可用；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/answer-text-stream.js",
@@ -820,8 +826,8 @@
    "path": "src/async-account-directory.js",
    "sourceSha256": "1f2282366728acaa2815bc45ca99321a228fae4f25b914438dae542322021e7b",
    "changed": true,
-   "sha256": "51f68dc0b8308283ded576e6102a4189cc12568a92b99045707747c7d643f220",
-   "reason": "账号列表显示续期未确认；知识库 ID 改正后、重启之前不再写入新账号"
+   "sha256": "927f10c43d2fb416b73cfccff2bf0f0e6547bf6c99013d770b1ce261dbfbe11f",
+   "reason": "账号列表显示续期未确认；知识库 ID 改正后、重启之前不再写入新账号；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/auth-maintenance.js",
@@ -851,8 +857,8 @@
    "path": "src/config.js",
    "sourceSha256": "8f821357be449629927cf98498dd31a7b053d690d675941b5710df1e00eebf5c",
    "changed": true,
-   "sha256": "2f3acc3fdb234298c97f43dc3075ee8398abb65f3485e11793bcc002e0414187",
-   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关；内部令牌可由启动环境给出；新增监听地址设置"
+   "sha256": "114be7db8755e2296dcc217854418e7cbfb7421ebbca0e080e5613abc108b63b",
+   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关；内部令牌可由启动环境给出；新增监听地址设置；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/conversation-store.js",
@@ -899,11 +905,17 @@
   },
   {
    "path": "src/elastic-account-scheduler.js",
-   "sourceSha256": "803883f9720223af2db503576ace4dc4d4990f3422a04e0f579003ed52679a0c"
+   "sourceSha256": "803883f9720223af2db503576ace4dc4d4990f3422a04e0f579003ed52679a0c",
+   "changed": true,
+   "sha256": "83b472d6adce32decc0f64a2ab9f22e54ae17d09070291d9ac4f09ba047b18f4",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/elastic-validation.js",
-   "sourceSha256": "9c5898c50439fa880c4035a8cc868c2e6f252bb322f7359ccb33bceec2b93341"
+   "sourceSha256": "9c5898c50439fa880c4035a8cc868c2e6f252bb322f7359ccb33bceec2b93341",
+   "changed": true,
+   "sha256": "99723c938e90efd6c69a052835846e289339e8a70554880ac15735ceac6f02e5",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/enrollment-browser-bridge.js",
@@ -943,22 +955,22 @@
    "path": "src/ima-web-agent-client.js",
    "sourceSha256": "989baeba9391d21a837cc70f6e04bcaf6f6dc4ba70c2a4cb8fd3758f84042630",
    "changed": true,
-   "sha256": "5f8fd8a2b6cfd32a0bac88fa0800c72ac51969309fc0db6547aa96ee7b5a52bd",
-   "reason": "续期先记录再发出；区分明确拒绝和结果不明"
+   "sha256": "6ea98c256823c2d49e5400949fcee23c44147c1869061ab0609bdbb6c2b254c9",
+   "reason": "续期先记录再发出；区分明确拒绝和结果不明；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/ima-web-agent-pool.js",
    "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703",
    "changed": true,
-   "sha256": "7ca3213382e95e7f4e6cfa35d303c9c3de73f2a7b4bf3417b099430580c0ef33",
-   "reason": "续期未确认的账号不再调度"
+   "sha256": "be4d3ad247ed313dfda437f6509097844eef868b30beae4aa9ef6be32e69dec4",
+   "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/imapy-kernel.js",
    "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
    "changed": true,
-   "sha256": "0cd361357a14da02202415f00217ad9e86d2de2a099101b7b114dd93aad0d403",
-   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取"
+   "sha256": "2c7a59d18ccaea36ad9e61e51c2fe6e10e8c0814a296c88352137517531112c9",
+   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/internal-ask-idempotency.js",
@@ -1012,7 +1024,10 @@
   },
   {
    "path": "src/provider-a-capacity.js",
-   "sourceSha256": "ebb659a026c9c01cab9fee5d4039208105fc72fac5021c1b6895a9584f89a26a"
+   "sourceSha256": "ebb659a026c9c01cab9fee5d4039208105fc72fac5021c1b6895a9584f89a26a",
+   "changed": true,
+   "sha256": "426bb7d73560c38d5522256503b1fa7bfea83e4ee75e16be8fc725f601a88956",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/provider-a-release.js",
@@ -1070,7 +1085,10 @@
   },
   {
    "path": "src/web-agent-account-directory.js",
-   "sourceSha256": "295bd0b4041cc45fbe8788bd1bdbd0ba3d39de1ebf4c56b8962fdb9e028158c4"
+   "sourceSha256": "295bd0b4041cc45fbe8788bd1bdbd0ba3d39de1ebf4c56b8962fdb9e028158c4",
+   "changed": true,
+   "sha256": "9453102d4102bc2f3c393e5439d93cd23962d5b861e4bab43b617f694168c363",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "src/web-agent-enrollment.js",
@@ -1083,8 +1101,8 @@
    "path": "src/web-readiness.js",
    "sourceSha256": "412607906da152143c38a5e56dadc297bfc3b9cf88bc0d746564b88e882852ff",
    "changed": true,
-   "sha256": "6d3e0cf1b85d8c83f48c8a6ffab1fa9690391657057056fb3096b3c69fea8702",
-   "reason": "续期未确认算需要重新登录；验证时可告知问题是否已发出、因何结束，供引导接口判断，返回不变"
+   "sha256": "60374bf15144c9a37c88a3ccae4e28c27a79c41baf46c431b9338dee2c2edcb6",
+   "reason": "续期未确认算需要重新登录；验证时可告知问题是否已发出、因何结束，供引导接口判断，返回不变；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "test-support/benchmark-source-preview-worker.cjs",
@@ -1260,8 +1278,8 @@
    "path": "test/app.test.js",
    "sourceSha256": "106b6b9bafd8abbe605d03f6e073c904ae2c8f51173248193eadc63b907c083e",
    "changed": true,
-   "sha256": "ab94850ff1b2683b002727558239580ff5a05fa69e98c42a5ae9567ca12a44d9",
-   "reason": "只改额度错误类的引用路径"
+   "sha256": "27ee4722a9c742dd3c7887996cedcfac1f501026a41f633a15561092d0d25d2e",
+   "reason": "只改额度错误类的引用路径；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "test/application-identity.test.js",
@@ -1386,7 +1404,10 @@
   },
   {
    "path": "test/elastic-account-scheduling.test.js",
-   "sourceSha256": "6062d71418b3672cba9777658b55f3d6061cda7939b6c844b972de6f50660004"
+   "sourceSha256": "6062d71418b3672cba9777658b55f3d6061cda7939b6c844b972de6f50660004",
+   "changed": true,
+   "sha256": "13ec762dfe19ce19482799a02a44ba1d75fbbc19f1178c2a2450fe64579f6b31",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "test/enrollment-activation.test.js",
@@ -1445,7 +1466,10 @@
   },
   {
    "path": "test/ima-web-agent-pool.test.js",
-   "sourceSha256": "5534f654b9f45d490229a9c8a89ef35ab21a5207d4ae7648766539814feb0994"
+   "sourceSha256": "5534f654b9f45d490229a9c8a89ef35ab21a5207d4ae7648766539814feb0994",
+   "changed": true,
+   "sha256": "a36122f15ceb3ff1e3053013fdef4f5c6ed31b3ac761be0472efa2f6d428fab0",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
    "path": "test/image-release.test.js",
@@ -1656,7 +1680,10 @@
   },
   {
    "path": "test/web-readiness.test.js",
-   "sourceSha256": "5f2f31af7b9628fb3e3dda3414afbb030d1f81482b73a93eaa3c12426aec8333"
+   "sourceSha256": "5f2f31af7b9628fb3e3dda3414afbb030d1f81482b73a93eaa3c12426aec8333",
+   "changed": true,
+   "sha256": "767005f95b9122dc06b23ed1e6e480550cca443527ea10e65f179d2260b2bc60",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   }
  ],
  "added": [
@@ -1871,6 +1898,14 @@
   {
    "path": "src/ops/setup-question.js",
    "reason": "装机引导接口里由人点一次才发的测试提问"
+  },
+  {
+   "path": "src/account-evidence.js",
+   "reason": "按账号最近答成或检查时间计算只读状态"
+  },
+  {
+   "path": "test/account-evidence.test.js",
+   "reason": "合成账号的证据、鉴权和空闲复查回归"
   }
  ],
  "leftBehind": [

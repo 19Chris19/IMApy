@@ -69,6 +69,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
       onAccountStateChange(snapshot) {
         return accountDirectory.recordRuntimeState(snapshot).finally(() => synchronizeQueueCapacity());
       },
+      onAccountHealth: (id, outcome) => accountDirectory.recordAccountHealth(id, outcome),
       onAccountCredentialsChange(accountId, snapshot) {
         return accountDirectory.updateCredentialsFromClient(accountId, snapshot);
       },
@@ -103,6 +104,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     console.warn(`IMA Web Agent startup auth check failed: ${error.message}`);
   }
   imaWebAgentClient.startAutoRefresh();
+  imaWebAgentClient.startIdleChecks(config.webAgent.idleCheckMinutes);
   synchronizeQueueCapacity = () =>
     synchronizeProviderAQueueCapacity({
       askQueue: app.locals.imaQaAskQueue,
@@ -178,6 +180,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     unsubscribeScheduling();
     imaWebAgentClient.stopAutoRefresh();
     lifecycle.begin();
+    await imaWebAgentClient.stopIdleChecks();
     // Nobody is left to finish this sign-in, and waiting for it could take minutes.
     await setupLogin?.stop().catch(() => {});
     const saved = await lifecycle.shutdown([

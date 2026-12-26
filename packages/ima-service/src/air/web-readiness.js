@@ -15,7 +15,7 @@ class AirWebReadiness extends WebReadiness {
   }
 
   nativeEligible(account) {
-    return this.directory.persistenceReady !== false && !this.pool.refreshJournal?.unconfirmed(account.id)
+    return !account.loginFailed && account.disabledReason !== 'auth_failed' && this.directory.persistenceReady !== false && !this.pool.refreshJournal?.unconfirmed(account.id)
       && !['auth_expired', 'auth_rejected'].includes(this.directory.getAccount(account.id)?.runtime?.lastCheckCode)
       && this.policies.eligible(this.currentAccount(account), 'knowledge_agent');
   }
@@ -42,9 +42,12 @@ class AirWebReadiness extends WebReadiness {
     const eligible = rows.filter(account => this.nativeEligible(account));
     const rawCapacity = eligible.reduce((sum, account) => sum + (this.pool.accountCapacity?.(account, { mode: 'knowledge_agent' }) ?? account.maxConcurrent), 0);
     const capacity = this.pool.capCapacity?.(rawCapacity) ?? rawCapacity;
+    const rawExecutionCapacity = eligible.reduce((sum, account) => sum + Math.max(
+      this.pool.accountCapacity?.(account, { mode: 'knowledge_agent' }) ?? account.maxConcurrent,
+      this.pool.kernelAccountCapacity?.(account) ?? 0), 0);
     return { ...base, knowledgeAgentCapacity: capacity, accounts,
       pending: accounts.filter(row => !row.qualified).length,
-      ...(this.mode === 'knowledge_agent' ? { capacity, eligibleAccounts: eligible.length,
+      ...(this.mode === 'knowledge_agent' ? { capacity: this.pool.capCapacity?.(rawExecutionCapacity) ?? rawExecutionCapacity, eligibleAccounts: eligible.length,
         schedulable: this.pool.availableCapacity?.(accounts.reduce((sum, row) => sum + row.availableSlots, 0)) ?? accounts.reduce((sum, row) => sum + row.availableSlots, 0),
         schedulableAccounts: accounts.filter(row => row.schedulable).length } : {}) };
   }

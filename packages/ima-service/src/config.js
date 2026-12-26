@@ -589,6 +589,8 @@ function getConfig(env = process.env) {
         DEFAULT_WEB_AGENT_ACCOUNT_STORE_KEY_PATH,
       browserPath: readEnv(env, 'IMA_WEB_AGENT_BROWSER_PATH') || DEFAULT_WEB_AGENT_BROWSER_PATH,
       enrollmentBrowserEndpoint: readEnv(env, 'IMA_ENROLLMENT_BROWSER_ENDPOINT'),
+      idleCheckMinutes: parseIntegerWithDefault(readEnv(env, 'IMA_WEB_AGENT_IDLE_CHECK_MINUTES'),
+        'IMA_WEB_AGENT_IDLE_CHECK_MINUTES', 30, { max: 1440 }),
       refreshRecordFirst: readEnv(env, 'IMA_WEB_AGENT_REFRESH_RECORD_FIRST') === '1',
       enrollmentDeviceCapture: parseEnrollmentDeviceCapture(env),
       enrollmentTimeoutMs: parseIntegerWithDefault(

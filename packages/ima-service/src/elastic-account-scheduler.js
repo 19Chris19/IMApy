@@ -1,5 +1,5 @@
 'use strict';
-const { normalizeAccountLimits, normalizeTrialLimits, matchingLimit } = require('./elastic-validation');
+const { KERNEL_MODE, normalizeAccountLimits, normalizeTrialLimits, matchingLimit } = require('./elastic-validation');
 
 // This controller retains counters only. It never holds questions, credentials,
 // streams, or a second work queue, and never issues a probe/retry of its own.
@@ -59,11 +59,19 @@ class ElasticAccountScheduler {
       nextStartAt: 0, epoch, successes: 0, failureStreak: 0, lastChangeAt: this.now(), demand: false, reason: 'credentials_changed' });
   }
   state(account) { return this.states.get(account.id); }
+  configuredScopes(account) {
+    return [...this.config.accountLimits, ...this.config.trialLimits].filter(row => row.accountId === account.id
+      && row.principalFingerprint === account.principalFingerprint);
+  }
   initial(account) {
-    return Math.max(1, ...[...this.config.accountLimits, ...this.config.trialLimits].filter(row => row.accountId === account.id
-      && row.principalFingerprint === account.principalFingerprint
-      && row.modelId === (account.client?.modelId ?? account.modelId)
-      && row.modelType === Number(account.client?.modelType ?? account.modelType)).map(row => row.initialConcurrent));
+    return Math.max(1, ...this.configuredScopes(account).filter(row => row.mode === KERNEL_MODE
+      || (row.modelId === (account.client?.modelId ?? account.modelId)
+        && row.modelType === Number(account.client?.modelType ?? account.modelType))).map(row => row.initialConcurrent));
+  }
+  kernelCapacity(account) {
+    const ceiling = Math.max(0, ...this.configuredScopes(account).filter(row => row.mode === KERNEL_MODE)
+      .map(row => row.validatedMaxConcurrent ?? row.maxConcurrent));
+    return Math.min(this.state(account).limit, ceiling);
   }
   ceiling(account, descriptor) {
     return matchingLimit(account, descriptor || {}, this.config.accountLimits)?.validatedMaxConcurrent
@@ -119,6 +127,14 @@ class ElasticAccountScheduler {
       configuredMaxConcurrent: this.ceiling(account, descriptor), limitBasis: validated ? 'validated' : trial ? 'operator_trial' : 'default', ceiling: this.config.maxPerAccount,
       startSpacingMs: state.spacingMs, nextStartInMs: Math.max(0, state.nextStartAt - this.now()),
       reason: state.reason };
+  }
+
+  scopeSnapshots(account) {
+    return this.configuredScopes(account).map(row => {
+      const { mode, modelId, modelType } = row;
+      const { effectiveMaxConcurrent, configuredMaxConcurrent, limitBasis } = this.snapshot(account, row);
+      return { mode, modelId, modelType, effectiveMaxConcurrent, configuredMaxConcurrent, limitBasis };
+    });
   }
 }
 
