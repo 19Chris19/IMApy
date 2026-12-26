@@ -49,6 +49,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     };
   }
 
+  let modelsAt = now() - 120_000;
   function fixture(scene) {
     if (!fixtures.has(scene)) {
       const accounts = scene === 'setup' ? [] : ['available', 'answering', 'resting', 'available', 'disabled'].map((state, i) =>
@@ -91,7 +92,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
         ? [] : ['scan', 'check', 'test', row.state === 'disabled' ? 'enable' : 'disable', 'delete'] })),
       models: { followOfficial: policy.followOfficial, defaultModelRef: policy.defaultModelRef,
         items: modelItems.map(({ modes, ...row }) => ({ ...row, enabled: policy.allowedModelRefs.includes(row.modelRef) })),
-        checkedAt: timestamp(now() - 120_000) },
+        checkedAt: timestamp(modelsAt) },
       library: { configured: scene !== 'setup', name: scene === 'setup' ? null : '模拟共享知识库', accessible: scene === 'setup' ? null : available.length > 0 },
       events,
     };
@@ -208,12 +209,12 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
   });
   const modelStatus = (req, res) => {
     const { policy } = fixture(req.scene);
-    res.json({ enabled: true, policyReady: true, policy,
+    res.json({ enabled: true, policyReady: true, policy, checkedAt: modelsAt,
       officialPolicy: { defaultModelRef: modelItems[2].modelRef, allowedModelRefs: modelItems.map(row => row.modelRef) },
       accounts: [{ models: modelItems }] });
   };
   app.get('/api/admin/model-policy', modelStatus);
-  app.post('/api/admin/model-policy/refresh', modelStatus);
+  app.post('/api/admin/model-policy/refresh', async (req, res) => { if (req.body?.fresh) { await wait(1200); modelsAt = now(); } modelStatus(req, res); });
   app.put('/api/admin/model-policy', (req, res) => {
     const { policy } = fixture(req.scene);
     for (const key of ['followOfficial', 'defaultModelRef', 'allowedModelRefs', 'hiddenModelRefs']) {
@@ -244,7 +245,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       latest: newer ? { version: NEXT, publishedAt: timestamp(now() - 7_200_000), url: 'https://github.com/19Chris19/IMApy/releases',
         notes: '模拟的发布说明\n- 官方增减模型后自动跟上\n- 账号登录失效时立刻停止派题\n- 提问和账号可以互相查到' } : null,
       updateAvailable: newer, checkedAt: timestamp(core.checkedAt), checkError: null,
-      previous: core.previous ? { version: core.previous } : null, canRollback: Boolean(core.previous), operation };
+      previous: core.previous ? { version: core.previous } : null, canRollback: Boolean(core.previous), operation, repository: 'https://github.com/19Chris19/IMApy/releases' };
   }
   app.get('/api/admin/core', (_req, res) => res.json(coreView()));
   app.post('/api/admin/core/check', async (_req, res) => { await wait(900); core.checkedAt = now(); res.json(coreView()); });

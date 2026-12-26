@@ -3,6 +3,7 @@
 const { createAdminAuthMiddleware } = require('./admin-routes');
 const { readControlFile, callControl } = require('./ops/control-channel');
 const { CONTROL_ENV } = require('./ops/manager/state');
+const { RELEASES } = require('./ops/manager/releases');
 
 const ROOT = '/api/admin/core';
 const postPaths = ['check', 'update', 'rollback'].map(action => ROOT + '/' + action);
@@ -18,7 +19,7 @@ function registerCoreRoutes(app, config) {
     schema: 'imapy_core_v1', managed: Boolean(file),
     current: { version: config.release.version.replace(/^v/u, ''), revision: config.release.revision, installedAt: null },
     latest: null, updateAvailable: null, checkedAt: null, checkError: file ? 'manager_unreachable' : null,
-    previous: null, canRollback: null, operation: null,
+    previous: null, canRollback: null, operation: null, repository: RELEASES,
   };
   const fromManager = async (method, route, options) => {
     const control = file && readControlFile(file);
@@ -29,7 +30,7 @@ function registerCoreRoutes(app, config) {
     const value = await fromManager('GET', '/status');
     if (!value?.ok) return res.json(fallback);
     const { ok, ...state } = value;
-    res.json(state);
+    res.json({ ...state, repository: RELEASES });
   });
 
   for (const action of ['check', 'update', 'rollback']) {
@@ -49,7 +50,7 @@ function registerCoreRoutes(app, config) {
         return res.status(errors[error]).json({ error });
       }
       const { ok, ...result } = value;
-      res.status(action === 'check' ? 200 : 202).json(result);
+      res.status(action === 'check' ? 200 : 202).json(action === 'check' ? { ...result, repository: RELEASES } : result);
     });
   }
 

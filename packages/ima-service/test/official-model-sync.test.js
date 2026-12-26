@@ -130,6 +130,17 @@ test('a hidden model disappears for users, stays hidden, and new official models
   assert.ok((await seen(reopened)).includes(hide));
 });
 
+test('an explicit sync reads the official list again, but not twice within half a minute', async t => {
+  const f = await fixture(t, () => {}), kernel = f.kernel(), reads = () => f.upstreams[0].calls.length;
+  assert.equal(kernel.adminStatus().checkedAt, null);
+  await kernel.capabilities();
+  const first = kernel.adminStatus().checkedAt;
+  f.advance(29999); await kernel.capabilities({ fresh: true }); assert.equal(reads(), 1);
+  f.advance(1); await kernel.capabilities(); assert.equal(reads(), 1);
+  await kernel.capabilities({ fresh: true }); assert.equal(reads(), 2);
+  assert.equal(kernel.adminStatus().checkedAt, first + 30000);
+});
+
 test('an official deep-only default is bypassed in favor of the first quick model', async t => {
   const f = await fixture(t, payload => {
     const [first, second] = payload.models;

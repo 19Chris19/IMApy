@@ -185,7 +185,8 @@
     ui.asksPart = el('section', { hidden: true }, el('div', { class: 'bar' }, el('h2', {}, '提问记录'), ui.filters), ui.asks, ui.asksNote);
     ui.settings = el('div'); ui.core = el('div', { class: 'core' }); ui.log = el('ul', { class: 'log' });
     ui.top = el('header', { class: 'top' }, el('div', { class: 'say' }, ui.lamp, el('div', {}, ui.title, ui.sub)), ui.nums);
-    page.replaceChildren(ui.top, ui.day, ui.axis,
+    ui.news = el('div', { class: 'news' }, el('div'));
+    page.replaceChildren(ui.top, ui.news, ui.day, ui.axis,
       el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '账号'), ui.add), ui.grid),
       ui.asksPart,
       el('div', { class: 'low' }, el('section', {}, el('h2', {}, '回答设置'), ui.settings, ui.core),
@@ -273,6 +274,7 @@
     busy.delete(row.id);
     await load();
   }
+  const icon = name => document.getElementById('icons').content.querySelector(`[data-icon=${name}]`).cloneNode(true);
   const button = (label, onclick, kind = '', off = false) => el('button', { class: `do ${kind}`, type: 'button', disabled: off, onclick }, label);
   function actionButton(row, action, kind) {
     const off = busy.has(row.id);
@@ -534,10 +536,22 @@
 
   // ---- answer settings ----
   let savingModel = '';
+  let modelNews = '';
   async function readModels() {
-    savingModel = 'read'; drawSettings();
-    try { await api('model-policy/refresh', { method: 'POST' }); ui.modelProblem = ''; } catch (error) { ui.modelProblem = say(error); }
-    savingModel = ''; await load();
+    const had = new Map(board.models.items.map(item => [item.modelRef, item.name]));
+    savingModel = 'read'; modelNews = ''; ui.modelProblem = ''; drawSettings();
+    try {
+      const { checkedAt } = await api('model-policy/refresh', { method: 'POST', body: { fresh: true } });
+      await load();
+      if (!checkedAt || serverNow() - checkedAt > 60000) ui.modelProblem = '这次没有连上 IMA，下面还是原来的列表。';
+      else if (had.size) {
+        const now = new Map(board.models.items.map(item => [item.modelRef, item.name]));
+        const names = (from, other) => [...from].filter(([ref]) => !other.has(ref)).map(([, name]) => name).join('、');
+        const added = names(now, had), gone = names(had, now);
+        modelNews = [added && `新增 ${added}`, gone && `下线 ${gone}`].filter(Boolean).join('；') || '和官方一致，没有变化';
+      }
+    } catch (error) { ui.modelProblem = say(error); }
+    savingModel = ''; drawSettings();
   }
   async function savePolicy(change, mark) {
     const { models } = board;
@@ -561,12 +575,15 @@
     return savePolicy({ allowedModelRefs: shown, hiddenModelRefs: [...hidden] }, ref);
   }
   function drawSettings() {
-    const { models, library } = board, key = JSON.stringify([models.followOfficial, models.defaultModelRef, models.items, !board.capacity.accountsAvailable, library, savingModel, ui.modelProblem]);
+    const { models, library } = board, key = JSON.stringify([models.followOfficial, models.defaultModelRef, models.items, !board.capacity.accountsAvailable, library, savingModel, ui.modelProblem, modelNews, models.checkedAt && ago(models.checkedAt)]);
     if (ui.setKey === key) return;
     ui.setKey = key;
     const hold = ui.settings.contains(document.activeElement) && document.activeElement.getAttribute('data-hold');
     const items = [...models.items].sort((a, b) => (b.modelRef === models.defaultModelRef) - (a.modelRef === models.defaultModelRef));
     ui.settings.replaceChildren(
+      el('div', { class: 'set' }, el('span', {}, '模型', el('small', { 'aria-live': 'polite' }, savingModel === 'read' ? '正在从 IMA 官方拉取…' : modelNews
+        || (items.length ? `共 ${items.length} 个，${items.filter(item => item.enabled !== false).length} 个给用户看${models.checkedAt ? ` · ${ago(models.checkedAt)}同步` : ''}` : board.capacity.accountsAvailable ? '还没有拉取过，点右边的按钮' : '有可用账号后才能拉取'))),
+        el('button', { class: `tool ${savingModel === 'read' ? 'turning' : ''}`, type: 'button', 'data-hold': 'read', 'aria-label': '从 IMA 官方同步模型', title: '从 IMA 官方同步模型', disabled: Boolean(savingModel) || !board.capacity.accountsAvailable, onclick: () => void readModels() }, icon('sync'))),
       el('div', { class: 'set' }, el('span', {}, '官方新模型自动开放', el('small', {}, '关掉后，新出的模型要你打开才给用户看')),
         el('button', { class: 'switch', type: 'button', role: 'switch', 'data-hold': 'follow', 'aria-checked': String(models.followOfficial), 'aria-label': '官方新模型自动开放', disabled: Boolean(savingModel) || !models.items.length,
           onclick: () => void savePolicy({ followOfficial: !models.followOfficial }, 'follow') })),
@@ -576,7 +593,7 @@
           def ? el('small', {}, '默认') : on && el('button', { class: 'link', type: 'button', disabled: Boolean(savingModel), onclick: () => void savePolicy({ defaultModelRef: item.modelRef }, item.modelRef) }, '设为默认'),
           el('button', { class: 'switch', type: 'button', role: 'switch', 'data-hold': item.modelRef, 'aria-checked': String(on), 'aria-label': `用户能看到 ${name}`, title: def ? '默认模型要让用户看到' : on ? '用户能看到' : '用户看不到', disabled: def || Boolean(savingModel),
             onclick: () => void showModel(item.modelRef, !on) }));
-      })) : el('div', { class: 'set' }, board.capacity.accountsAvailable ? button(savingModel ? '正在读取…' : '读取官方模型', () => void readModels(), '', Boolean(savingModel)) : el('span', { class: 'quiet' }, '有可用账号后，这里会列出官方模型。')),
+      })) : '',
       ui.modelProblem ? el('p', { class: 'err', role: 'alert' }, ui.modelProblem) : '',
       el('div', { class: 'set' }, el('span', {}, '提问的知识库'), el('span', {}, !library.configured ? '还没填' : `${library.name || '已设置'} · ${library.accessible === true ? '能访问' : library.accessible === false ? '账号看不了' : '还没核对'}`)));
     if (hold) ui.settings.querySelector(`[data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });
@@ -584,36 +601,75 @@
 
   // ---- core version ----
   const CORE_STEPS = [['downloading', '下载新版本'], ['verifying', '核对文件'], ['preparing', '确认能用现在的数据'], ['draining', '等手上的问题答完'], ['backing_up', '备份'], ['switching', '换成新版本'], ['starting', '启动'], ['confirming', '确认账号能用']];
-  let checking = false, coreProblem = '', showNotes = false;
+  const LATER = 'ima-qa-update-later', CHECK_MS = 600000;
+  let checking = false, coreProblem = '', showNotes = false, later = '', firstVersion = '';
+  try { later = sessionStorage.getItem(LATER) || ''; } catch { /* Ask again. */ }
   async function loadCore() {
     try { core = await api('core'); } catch (error) { if (error.status === 404) core = null; }
-    if (ui.ready && board) drawCore();
+    if (!core || !board) return;
+    firstVersion ||= core.current.version;
+    // This page is part of the core, so a new core brings a new page.
+    if (firstVersion !== core.current.version && !operationRunning() && !scan) { location.reload(); return; }
+    if (ui.ready) drawCore();
+    if (core.managed && !checking && !operationRunning() && !(serverNow() - time(core.checkedAt) < CHECK_MS)) void checkCore(true);
+  }
+  async function checkCore(quiet) {
+    checking = true; if (!quiet) drawCore();
+    try { core = await api('core/check', { method: 'POST' }); coreProblem = ''; if (!quiet) setLater(''); } catch (error) { if (!quiet) coreProblem = say(error); }
+    checking = false; drawCore();
   }
   async function changeCore(kind, version) {
     coreProblem = '';
     try { const { operation } = await api(`core/${kind}`, { method: 'POST', body: { version } }); core = { ...core, operation }; } catch (error) { coreProblem = say(error); }
-    drawCore(); wake(1000);
+    drawCore(); if (operationRunning()) page.scrollIntoView({ behavior: 'smooth', block: 'start' }); wake(1000);
   }
+  function setLater(value) {
+    later = value;
+    try { sessionStorage.setItem(LATER, value); } catch { /* Kept until the page closes. */ }
+    drawCore();
+  }
+  const repository = () => /^https:[/]{2}/u.test(core.repository || '') ? core.repository : '';
+  // A strip that unfolds under the status sentence: a new version asks, then shows its own progress and result.
+  function newsStrip() {
+    const { latest, operation } = core, running = operationRunning();
+    if (running) {
+      // While the service is gone its step cannot be read. It only goes away between the last question and the new start.
+      const away = Boolean(offlineSince), at = CORE_STEPS.findIndex(([name]) => name === (away ? 'backing_up' : operation.step)), now = away ? 3 : 1;
+      return [el('div', { class: 'ask-update' }, el('strong', {}, `${operation.kind === 'update' ? '正在更新到' : '正在退回'} ${operation.to}`), el('p', {}, '问答服务会自动重启，完成后这个页面也会换成对应的版本。')),
+        el('ol', { class: 'steps' }, ...CORE_STEPS.map(([, text], i) => el('li', { class: i < at ? 'past' : i < at + now ? 'now' : '' }, text)))];
+    }
+    if (operation?.result && serverNow() - time(operation.finishedAt) < 1800000 && later !== operation.finishedAt) {
+      const done = operation.result === 'done';
+      return [el('div', { class: 'ask-update', 'data-tone': done ? 'ok' : 'bad' }, el('strong', {}, done ? `${operation.kind === 'update' ? '已更新到' : '已退回'} ${operation.to}` : `没有换成 ${operation.to}`),
+        el('p', {}, done ? '服务已经重启，账号和对话都在。建议挑一个账号试答一题。' : ending(operation))),
+      el('div', { class: 'acts' }, button('知道了', () => setLater(operation.finishedAt)))];
+    }
+    if (!core.managed || !core.updateAvailable || !latest || later === latest.version) return null;
+    return [el('div', { class: 'ask-update' }, el('strong', {}, `IMApy 有新版本 ${latest.version}，要更新吗？`),
+      el('p', {}, `现在是 ${core.current.version}${latest.publishedAt ? `，新版 ${ago(latest.publishedAt)}发布` : ''}。更新时服务会自动重启，中间有一小会儿不能提问。`)),
+    el('div', { class: 'acts' }, button(showNotes ? '收起' : '看看改了什么', () => { showNotes = !showNotes; drawCore(); }), button('以后再说', () => { showNotes = false; setLater(latest.version); }),
+      button('更新', event => openPop(event.currentTarget, { title: `更新到 ${latest.version}？`, text: '会先等手上的问题答完并备份，再换上新版本并重启。新版本有问题会自动退回。', ok: '更新并重启', run: () => { void changeCore('update', latest.version); } }), 'main')),
+    showNotes ? el('div', { class: 'notes', tabindex: '0' }, latest.notes || '没有写说明。') : ''];
+  }
+  const ending = operation => `${reasonText(operation.reason)}。${operation.rolledBack ? `已自动退回 ${operation.from}，数据没有动。` : operation.rolledBack === false ? '也没能退回，请到服务器上看一下。' : '服务没有受影响。'}`;
   function drawCore() {
-    const away = Boolean(offlineSince), key = JSON.stringify([core, checking, coreProblem, showNotes, away]);
+    const key = core && JSON.stringify([core, checking, coreProblem, showNotes, later, Boolean(offlineSince), core.checkedAt && ago(core.checkedAt)]);
     ui.core.hidden = !core;
+    if (!core) ui.news.classList.remove('open');
     if (!core || ui.coreKey === key) return;
     ui.coreKey = key;
     const { current, latest, previous, operation } = core, running = operationRunning(), newer = core.updateAvailable && latest;
+    const strip = newsStrip();
+    if (strip) ui.news.firstChild.replaceChildren(...strip);
+    ui.news.classList.toggle('open', Boolean(strip)); ui.news.inert = !strip;
     const ended = operation?.result && serverNow() - time(operation.finishedAt) < 86400000 ? operation : null;
     const state = !core.managed ? '这种安装方式不能在这里更新' : running ? operation.kind === 'update' ? `正在换到 ${operation.to}` : `正在退回 ${operation.to}`
       : core.checkError ? reasonText(core.checkError) : newer ? `有新版本 ${latest.version}` : core.checkedAt ? `已是最新，${ago(core.checkedAt)}查过` : '还没有查过新版本';
-    // While the service is gone its step cannot be read. It only goes away between the last question and the new start.
-    const at = running ? CORE_STEPS.findIndex(([name]) => name === (away ? 'backing_up' : operation.step)) : -1, now = away ? 3 : 1;
     ui.core.replaceChildren(el('div', { class: 'set' }, el('span', {}, `核心版本 ${current.version}`, el('small', {}, state)),
-      core.managed && !running ? el('span', { class: 'acts' }, newer && button('看看改了什么', () => { showNotes = !showNotes; drawCore(); }),
-        newer ? button('更新', event => openPop(event.currentTarget, { title: `更新到 ${latest.version}？`, text: '会先等手上的问题答完并备份，再换上新版本。中间有一小会儿不能提问；新版本有问题会自动退回。', ok: '更新', run: () => { void changeCore('update', latest.version); } }), 'main')
-          : button(checking ? '正在查…' : '查新版本', async () => { checking = true; drawCore(); try { core = await api('core/check', { method: 'POST' }); coreProblem = ''; } catch (error) { coreProblem = say(error); } checking = false; drawCore(); }, '', checking)) : ''),
-      showNotes && newer && !running ? el('div', { class: 'notes', tabindex: '0' }, latest.notes || '没有写说明。') : '',
-      running ? el('ol', { class: 'steps' }, ...CORE_STEPS.map(([, text], i) => el('li', { class: i < at ? 'past' : i < at + now ? 'now' : '' }, text))) : '',
-      ended && !running ? el('p', { class: ended.result === 'done' ? 'quiet' : 'err' }, ended.result === 'done' ? `${day(ended.finishedAt)} 已${ended.kind === 'update' ? '更新到' : '退回'} ${ended.to}，账号还在，建议挑一个试答一题。`
-        : `${day(ended.finishedAt)} 没有换成 ${ended.to}：${reasonText(ended.reason)}。${ended.rolledBack ? `已自动退回 ${ended.from}，数据没有动。` : ended.rolledBack === false ? '也没能退回，请到服务器上看一下。' : '服务没有受影响。'}`) : '',
-      core.managed && core.canRollback && previous && !running ? el('p', { class: 'quiet' }, el('button', { class: 'link', type: 'button', onclick: event => openPop(event.currentTarget, { title: `退回 ${previous.version}？`, text: '继续用现在的数据，账号和对话都不会丢。中间有一小会儿不能提问。', ok: '退回', run: () => { void changeCore('rollback', previous.version); } }) }, `退回上一个版本 ${previous.version}`)) : '',
+      el('span', { class: 'acts' }, repository() && el('a', { class: 'tool', href: repository(), target: '_blank', rel: 'noopener noreferrer', 'aria-label': '在 GitHub 上看所有版本', title: '在 GitHub 上看所有版本' }, icon('github')),
+        core.managed && !running && (newer ? button('更新', () => { setLater(''); page.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 'main') : button(checking ? '正在查…' : '查新版本', () => void checkCore(false), '', checking)))),
+      ended ? el('p', { class: ended.result === 'done' ? 'quiet' : 'err' }, ended.result === 'done' ? `${day(ended.finishedAt)} ${ended.kind === 'update' ? '更新到' : '退回'} ${ended.to}` : `${day(ended.finishedAt)} 没有换成 ${ended.to}：${ending(ended)}`) : '',
+      core.managed && core.canRollback && previous && !running ? el('p', { class: 'quiet' }, el('button', { class: 'link', type: 'button', onclick: event => openPop(event.currentTarget, { title: `退回 ${previous.version}？`, text: '继续用现在的数据，账号和对话都不会丢。中间有一小会儿不能提问。', ok: '退回并重启', run: () => { void changeCore('rollback', previous.version); } }) }, `退回上一个版本 ${previous.version}`)) : '',
       coreProblem ? el('p', { class: 'err', role: 'alert' }, coreProblem) : '');
   }
 

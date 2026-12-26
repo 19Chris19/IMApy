@@ -206,6 +206,7 @@ test('managed service updates offline', { timeout: 600_000 }, async t => {
     assert.equal(status, 200);
     assert.equal(cache, 'no-store');
     assert.equal(value.managed, false);
+    assert.equal(value.repository, 'https://github.com/19Chris19/IMApy/releases');
     for (const field of ['latest', 'updateAvailable', 'checkedAt', 'checkError', 'previous', 'canRollback', 'operation']) assert.equal(value[field], null);
     assert.equal((await service.api(CORE + '/check', { body: {} })).value.error, 'manager_not_running');
     await unmanaged.kill('SIGTERM');

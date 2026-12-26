@@ -189,9 +189,10 @@ class ImapyKernel {
     return true;
   }
 
-  async catalog(a, signal) {
+  // `fresh` is somebody asking for the current list: only one read in the last half minute will do.
+  async catalog(a, signal, fresh = false) {
     const key = this.key(a), cached = this.catalogs.get(a.id);
-    if (cached?.key === key && cached.expiresAt > this.now()) return cached.catalog;
+    if (cached?.key === key && cached.expiresAt > this.now() + (fresh ? 270000 : 0)) return cached.catalog;
     // The bounded shared read owns its timeout; cancelling one browser does not cancel another caller.
     if (!this.inflight.has(key)) {
       const pending = (async () => {
@@ -238,12 +239,12 @@ class ImapyKernel {
     return Boolean(info && (!web || info.enable_enhancement) &&
       this.effectivePolicy([a], allowExpired).allowedModelRefs.includes(value.modelRef));
   }
-  async capabilities({ upstream = {}, signal } = {}) {
+  async capabilities({ upstream = {}, signal, fresh = false } = {}) {
     if (!this.enabled) return { version: VERSION, enabled: false, models: [], reason: 'kernel_disabled' };
     if (upstream.sessionId && upstream.kernelVersion !== VERSION) return { version: VERSION, enabled: true, legacy: true, models: [], reason: 'legacy_session' };
     for (const id of this.catalogs.keys()) if (!this.pool.accounts.some(a => a.id === id)) this.catalogs.delete(id);
     const accounts = this.pool.accounts.filter(a => this.baseEligible(a) && (!upstream.accountId || a.id === upstream.accountId));
-    for (const a of accounts) { if (!a.activeRequests) { try { await this.catalog(a, signal); } catch {} } }
+    for (const a of accounts) { if (!a.activeRequests) { try { await this.catalog(a, signal, fresh); } catch {} } }
     const { defaultModelRef, allowedModelRefs } = this.effectivePolicy(accounts);
     const found = new Map(); const reasons = new Set();
     for (const a of accounts) {
@@ -273,6 +274,7 @@ class ImapyKernel {
   }
   adminStatus() {
     return { version: VERSION, enabled: this.enabled, policyReady: this.policyReady, policy: clone(this.policy), officialPolicy: this.officialPolicy(undefined, true),
+      checkedAt: this.catalogs.size ? Math.max(...[...this.catalogs.values()].map(c => c.expiresAt)) - 300000 : null,
       accounts: this.pool.accounts.map(a => { const c = this.catalogs.get(a.id); return { accountId: a.id,
         contextReady: Boolean(this.device(a)), catalogCurrent: Boolean(c && c.key === this.key(a) && c.expiresAt > this.now()),
         models: c?.catalog.models.map(m => ({ modelRef: m.modelRef, name: m.name, isNew: m.isNew === true, modes: Object.keys(m.modes) })) || [] }; }) };

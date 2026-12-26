@@ -143,9 +143,9 @@ function createApp({
       } catch (error) { res.status(error.statusCode || 503).json({ error: 'chat_capabilities_unavailable' }); }
     });
   }
-  app.post('/api/admin/model-policy/refresh', createAdminAuthMiddleware(config.security?.adminToken), async (_req, res) => {
+  app.post('/api/admin/model-policy/refresh', createAdminAuthMiddleware(config.security?.adminToken), async (req, res) => {
     try { if (!imapyKernel?.enabled) throw taskFault('model_kernel_unavailable', 409);
-      await imapyKernel.capabilities(); res.json(imapyKernel.adminStatus());
+      await imapyKernel.capabilities({ fresh: req.body?.fresh === true }); res.json(imapyKernel.adminStatus());
     } catch { res.status(503).json({ error: 'model_catalog_unavailable' }); }
   });
   app.get('/api/admin/ask-traces/:requestId', createAdminAuthMiddleware(config.security?.adminToken), (req, res) => {

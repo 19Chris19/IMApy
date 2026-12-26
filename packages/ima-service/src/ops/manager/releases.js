@@ -114,4 +114,4 @@ async function download(value, file, { request = https.request, signal, maxBytes
   }
 }
 
-module.exports = { checkReleases, pickRelease, download, fault, DIGEST, MAX_BYTES };
+module.exports = { RELEASES, checkReleases, pickRelease, download, fault, DIGEST, MAX_BYTES };
