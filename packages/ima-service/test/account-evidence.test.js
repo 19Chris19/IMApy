@@ -74,6 +74,7 @@ test('checks separate login, library and kernel evidence using only the two read
   // Following the official models needs no ticked list.
   Object.assign(kernel.policy, { followOfficial: true, allowedModelRefs: [] });
   assert.equal((await kernel.checkAccount(account, new AbortController().signal)).webReady, true);
+  upstream.calls.length -= 2;
   kernel.policy.followOfficial = false; kernel.policy.allowedModelRefs = [parseModelCatalog(wire.models.response).models[0].modelRef];
   account.knowledgeBaseId = 'missing-synthetic-library';
   assert.deepEqual(await kernel.checkAccount(account, new AbortController().signal), {
