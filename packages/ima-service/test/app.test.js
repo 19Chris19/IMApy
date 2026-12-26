@@ -1300,8 +1300,11 @@ test('admin account operations use a first-party session context and return one 
     });
     const checked = await check.json();
     assert.equal(check.status, 200);
-    assert.equal(checked.account.availabilityStatus, 'ready');
-    assert.equal(checked.summary.availableAccounts, 1);
+    assert.equal(checked.account.availabilityStatus, 'needs_check');
+    assert.equal(checked.summary.availableAccounts, 0);
+    assert.equal(checked.account.health.session_valid, true);
+    assert.equal(checked.account.health.knowledge_ready, null);
+    assert.equal(checked.account.health.web_ready, null);
     assert.equal(checked.consistency.consistent, true);
     assert.equal(initCalls.length, 1);
     assert.equal(initCalls[0].clientContext.owner, 'server');

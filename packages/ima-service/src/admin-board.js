@@ -239,7 +239,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
     let needsAttention = false;
     const accounts = rows.map(row => {
       const pooled = byId.get(row.id);
-      const observed = accountEvidence?.(raw.get(row.id) || row, pooled, time);
+      const observed = accountEvidence?.({ ...(raw.get(row.id) || row), health: row.health }, pooled, time);
       const state = ACCOUNT_STATES.has(observed?.state) ? observed.state : null;
       const disabledReason = raw.get(row.id)?.runtime?.disabledReason ?? row.disabledReason ?? pooled?.disabledReason;
       needsAttention ||= state === 'needs_login' || state === 'unconfirmed' ||

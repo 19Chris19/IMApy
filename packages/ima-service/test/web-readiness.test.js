@@ -39,8 +39,9 @@ test('session health and classic scheduling do not prove QA or generic web searc
   const check = await pool.checkAccount('synthetic');
   directory.recordAccountHealth('synthetic', check.healthCheck);
   const account = directory.listAccounts()[0];
-  assert.equal(account.health.web_ready, true);
-  assert.equal(account.health.knowledge_ready, true);
+  assert.equal(account.health.session_valid, true);
+  assert.equal(account.health.web_ready, null);
+  assert.equal(account.health.knowledge_ready, null);
   const before = readiness.snapshot();
   assert.equal(before.capacity, 1);
   assert.equal(before.accounts[0].state, 'ready');

@@ -65,7 +65,8 @@ class AsyncAccountDirectory extends WebAgentAccountDirectory {
     return super.listAccounts(options).map(row => {
       const stats = this.statistics.get(row.id), activeRequests = this.runtime.get(row.id)?.activeRequests || 0;
       // Known only from the marker file; the account store itself keeps its format and content.
-      const health = this.refreshJournal?.unconfirmed(row.id) ? { ...row.health, status: 'unavailable', session_valid: null,
+      const health = this.refreshJournal?.unconfirmed(row.id) ? { ...row.health, status: 'unavailable',
+        session_valid: row.health.session_valid === false ? false : null,
         last_check_code: 'refresh_unconfirmed', last_check_message: healthMessage('refresh_unconfirmed') } : row.health;
       return { ...row, health, ...(stats ? { totalRequests: stats.totalRequests,
         lastUsedAt: stats.lastUsedAt ? new Date(stats.lastUsedAt).toISOString() : null } : {}), activeRequests,
@@ -94,13 +95,20 @@ class AsyncAccountDirectory extends WebAgentAccountDirectory {
   recordRuntimeState(snapshot = {}) {
     const account = this.getAccount(snapshot.id || snapshot.name);
     if (!account) return Promise.resolve(false);
+    const lastObservedAnswer = this.answerEvidence?.get(account.id)?.lastAnswerAt || 0;
+    if (snapshot.lastAnswerAt > Math.max(lastObservedAnswer, account.runtime.lastAnswerAt || 0)) {
+      this.answerEvidence ||= new Map();
+      this.answerEvidence.set(account.id, { id: account.id, principalFingerprint: account.principalFingerprint,
+        lastAnswerAt: snapshot.lastAnswerAt });
+    }
     this.runtime.set(account.id, { activeRequests: Number(snapshot.activeRequests || 0) });
     const previous = this.statistics.get(account.id);
     const stats = { id: account.id, principalFingerprint: account.principalFingerprint || '',
       totalRequests: Number(snapshot.totalRequests || 0), lastUsedAt: Number(snapshot.lastUsedAt || 0) };
     if (!previous || previous.totalRequests !== stats.totalRequests || previous.lastUsedAt !== stats.lastUsedAt) {
-      this.statistics.set(account.id, stats); this.dirtyStats = true; this._scheduleStats();
+      this.statistics.set(account.id, stats); this.dirtyStats = true;
     }
+    if (this.dirtyStats || this.answerEvidence?.size) this._scheduleStats();
     const critical = { id: account.id };
     const previousCritical = this.observedCritical.get(account.id) || account.runtime;
     for (const key of ['cooldownUntil', 'consecutiveErrors', 'lastError', 'disabled', 'disabledReason']) {
@@ -122,15 +130,19 @@ class AsyncAccountDirectory extends WebAgentAccountDirectory {
     this.statsTimer.unref();
   }
   async flushStatistics() {
-    if (this.statsPromise) { await this.statsPromise; if (!this.dirtyStats) return; }
-    if (!this.dirtyStats) return;
+    if (this.statsPromise) { await this.statsPromise; if (!this.dirtyStats && !this.answerEvidence?.size) return; }
+    if (!this.dirtyStats && !this.answerEvidence?.size) return;
     clearTimeout(this.statsTimer); this.statsTimer = null; this.dirtyStats = false;
-    this.statsPromise = this._call('saveStats', [[...this.statistics.values()]]).then(() => {
+    const evidence = [...(this.answerEvidence?.values() || [])];
+    this.statsPromise = this._call('saveStats', [[...this.statistics.values()]]).then(async () => {
+      if (evidence.length) await this._call('recordAnswerEvidence', [evidence]);
+      for (const row of evidence) if (this.answerEvidence.get(row.id) === row) this.answerEvidence.delete(row.id);
       this._setStatisticsReady(true);
-    }, error => { this.dirtyStats = true; this._setStatisticsReady(false); throw error; });
+    }).catch(error => { this.dirtyStats = true; this._setStatisticsReady(false); throw error; });
     const overdue = setTimeout(() => this._setStatisticsReady(false), 1000); overdue.unref();
     try { await this.statsPromise; } finally {
-      clearTimeout(overdue); this.statsPromise = null; if (this.dirtyStats) this._scheduleStats();
+      clearTimeout(overdue); this.statsPromise = null;
+      if (this.dirtyStats || this.answerEvidence?.size) this._scheduleStats();
     }
   }
   _publish(snapshot) {

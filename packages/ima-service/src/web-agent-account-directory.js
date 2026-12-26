@@ -133,6 +133,10 @@ class WebAgentAccountDirectory {
         refreshTokenExpiresAt: account.runtime.refreshTokenExpiresAt,
         refreshSkewMs: account.runtime.refreshSkewMs,
         refreshIntervalMs: account.runtime.refreshIntervalMs,
+        loginFailed: loginFailed(account.runtime),
+        loginFailedBy: account.runtime.loginFailedBy,
+        lastCheckAt: account.runtime.lastCheckAt,
+        lastAnswerAt: account.runtime.lastAnswerAt,
         disabled: account.runtime.disabled,
         disabledReason: account.runtime.disabledReason,
         activeRequests: account.runtime.activeRequests,
@@ -411,21 +415,39 @@ class WebAgentAccountDirectory {
 
   recordAccountHealth(accountId, outcome = {}) {
     const account = this._requireAccount(accountId);
-    const operation = outcome.operation === 'refresh' ? 'refresh' : 'check';
+    const operation = ['refresh', 'question'].includes(outcome.operation) ? outcome.operation : 'check';
     const code = cleanText(outcome.code) || 'upstream_temporary';
+    // The pool already persisted the precise outcome before reporting the error.
+    if (!outcome.checkedAt && ['check', 'refresh'].includes(operation) && code !== 'ok'
+        && account.runtime.lastHealthObservation?.code === code
+        && account.runtime.lastHealthObservation?.operation === operation) {
+      return sanitizeAccount(account, { includeEvents: true });
+    }
     const now = this.now();
     const checkedAt = cleanText(outcome.checkedAt) || now;
-    account.runtime.lastCheckAt = checkedAt;
-    account.runtime.lastCheckCode = code;
-    account.runtime.lastCheckMessage = healthMessage(code);
-    if (typeof outcome.sessionValid === 'boolean') {
+    if (operation === 'check' || outcome.checkedAt) account.runtime.lastCheckAt = checkedAt;
+    account.runtime.lastHealthObservation = outcome.checkedAt ? { operation, code } : null;
+    if (outcome.sessionValid === true || outcome.sessionValid === false || !loginFailed(account.runtime)) {
+      account.runtime.lastCheckCode = code;
+      account.runtime.lastCheckMessage = healthMessage(code);
+    }
+    if (outcome.sessionValid === false && ['auth_expired', 'auth_rejected'].includes(code)) {
+      account.runtime.loginFailedAt = now;
+      account.runtime.loginFailedBy = operation;
+    }
+    if (typeof outcome.sessionValid === 'boolean' || (outcome.sessionValid === null && !loginFailed(account.runtime))) {
       account.runtime.sessionValid = outcome.sessionValid;
     }
-    if (typeof outcome.knowledgeReady === 'boolean') {
+    if (outcome.checkedAt && outcome.code === 'ok') account.runtime.lastSuccessfulCheckAt = checkedAt;
+    if (outcome.knowledgeReady === null || typeof outcome.knowledgeReady === 'boolean') {
       account.runtime.knowledgeReady = outcome.knowledgeReady;
     }
-    if (typeof outcome.webReady === 'boolean') {
+    if (outcome.webReady === null || typeof outcome.webReady === 'boolean') {
       account.runtime.webReady = outcome.webReady;
+    }
+    if (outcome.sessionValid === true && account.runtime.disabledReason === 'auth_failed') {
+      account.runtime.disabled = false;
+      account.runtime.disabledReason = '';
     }
     if (operation === 'refresh') {
       account.runtime.lastRefreshAt = now;
@@ -481,6 +503,16 @@ class WebAgentAccountDirectory {
     account.principalFingerprint = nextIdentityFingerprint || account.principalFingerprint || '';
     account.runtime.lastRefreshAt = this.now();
     account.runtime.lastRefreshError = '';
+    if (clientSnapshot.refreshed === true) {
+      account.runtime.sessionValid = true;
+      account.runtime.lastCheckCode = 'ok';
+      account.runtime.lastCheckMessage = healthMessage('ok');
+      account.runtime.lastRefreshCode = 'ok';
+      if (account.runtime.disabledReason === 'auth_failed') {
+        account.runtime.disabled = false;
+        account.runtime.disabledReason = '';
+      }
+    }
     account.secret = this._encryptText(runtimeEnvText);
     addEvent(account, { type: 'auth_refreshed', message: 'Account auth refreshed' }, this.now);
     this._writeStore();
@@ -587,6 +619,10 @@ class WebAgentAccountDirectory {
         ? existing.runtime.disabledReason : PENDING_QUALIFICATION;
       nextAccount.runtime.enrollmentQualificationRequired = true;
       nextAccount.runtime.webQualification = null;
+    }
+    if (existing?.runtime.disabledReason === 'disabled_by_admin' && !options.prepareExplicitReactivation) {
+      nextAccount.runtime.disabled = true;
+      nextAccount.runtime.disabledReason = existing.runtime.disabledReason;
     }
     const account = existing || {
       id: nextAccount.id,
@@ -868,9 +904,15 @@ function getImaPrincipalId(headers) {
   return match ? String(match[1] || '').trim() : '';
 }
 
+function loginFailed(runtime) {
+  return runtime.sessionValid === false && ['auth_expired', 'auth_rejected'].includes(runtime.lastCheckCode);
+}
+
 function sanitizeAccount(account, options = {}) {
-  const status = account.runtime?.disabled
-    ? 'disabled'
+  const runtime = account.runtime || {};
+  const status = runtime.disabledReason === 'auth_failed' || (!runtime.disabled && loginFailed(runtime))
+    ? 'needs_login' : runtime.disabled
+      ? 'disabled'
     : Number(account.runtime?.activeRequests || 0) > 0
       ? 'busy'
       : Number(account.runtime?.cooldownUntil || 0) > Date.now()
@@ -895,6 +937,10 @@ function sanitizeAccount(account, options = {}) {
     totalRequests: Number(account.runtime?.totalRequests || 0),
     lastUsedAt: account.runtime?.lastUsedAt ? new Date(account.runtime.lastUsedAt).toISOString() : null,
     lastError: account.runtime?.lastError || null,
+    lastAnswerAt: runtime.lastAnswerAt || null,
+    lastSuccessfulCheckAt: runtime.lastSuccessfulCheckAt || null,
+    loginFailedAt: runtime.loginFailedAt || null,
+    loginFailedBy: runtime.loginFailedBy || null,
     tokenExpiresAt: account.runtime?.tokenExpiresAt
       ? new Date(Number(account.runtime.tokenExpiresAt)).toISOString()
       : null,
@@ -941,12 +987,13 @@ function defaultRuntimeState() {
 function buildSanitizedHealth(account) {
   const runtime = account.runtime || {};
   const now = Date.now();
-  const localSchedulable = !runtime.disabled &&
+  const localSchedulable = !runtime.disabled && !loginFailed(runtime) &&
     Number(runtime.activeRequests || 0) === 0 &&
     Number(runtime.cooldownUntil || 0) <= now;
   const refreshable = Boolean(runtime.hasRefreshCredentials) &&
     (!runtime.refreshTokenExpiresAt || Number(runtime.refreshTokenExpiresAt) > now);
-  const sessionValid = typeof runtime.sessionValid === 'boolean' ? runtime.sessionValid : null;
+  const sessionValid = runtime.disabledReason === 'auth_failed' ? false
+    : typeof runtime.sessionValid === 'boolean' ? runtime.sessionValid : null;
   const knowledgeReady = typeof runtime.knowledgeReady === 'boolean' ? runtime.knowledgeReady : null;
   const webReady = typeof runtime.webReady === 'boolean' ? runtime.webReady : null;
   const ready = localSchedulable && runtime.lastCheckCode === 'ok' && sessionValid === true && knowledgeReady === true && webReady === true;
