@@ -176,7 +176,7 @@ function parseApplicationScheduling(env) {
 }
 
 function parseElasticScheduling(env) {
-  const input = { enabled: parseBoolean(readEnv(env, 'IMA_QA_ELASTIC_ENABLED')) };
+  const input = { enabled: !['0', 'false'].includes(String(readEnv(env, 'IMA_QA_ELASTIC_ENABLED') || '').trim().toLowerCase()) };
   for (const key of Object.keys(ELASTIC_DEFAULTS).filter(key => key !== 'enabled')) {
     const name = 'IMA_QA_ELASTIC_' + key.replace(/[A-Z]/g, char => '_' + char).toUpperCase();
     const raw = readEnv(env, name);

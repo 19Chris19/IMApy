@@ -21,7 +21,7 @@ function disconnect(partial = '') {
   } });
 }
 
-export async function startFakeIMA({ accounts }) {
+export async function startFakeIMA({ accounts, beforeAnswer }) {
   const stats = new Map();
   const upstreams = new Map(Object.entries(accounts).map(([account, scenario], index) => {
     const counts = { questions: [], sessionCreations: 0, historyReads: 0 };
@@ -76,6 +76,8 @@ export async function startFakeIMA({ accounts }) {
       if (url.pathname.endsWith('/qa')) {
         const question = JSON.parse(body);
         counts.questions.push({ clientId: question.client_id, question: question.question });
+        const response = await beforeAnswer?.(account, question);
+        if (response) return response;
       }
       return upstream.fetch(url, { body, headers });
     } }];

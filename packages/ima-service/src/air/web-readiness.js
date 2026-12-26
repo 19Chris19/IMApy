@@ -27,16 +27,20 @@ class AirWebReadiness extends WebReadiness {
     const accounts = base.accounts.map(row => {
       const account = rows.find(a => a.id === row.id);
       const qualified = Boolean(account && this.policies.nativeQualified(this.currentAccount(account)));
-      const schedulable = this.mode === 'knowledge_agent'
-        ? Boolean(account && this.nativeEligible(account) && (!this.pool.elastic || this.pool._slotAvailable(account, false, { mode: 'knowledge_agent' })) && account.activeRequests < (this.pool.accountCapacity?.(account, { mode: 'knowledge_agent' }) ?? account.maxConcurrent)) : row.schedulable;
+      const native = this.mode === 'knowledge_agent';
+      const eligible = Boolean(account && this.nativeEligible(account) && !account.client?.pendingCredentialPersistence &&
+        !account.client?.credentialWritesSuspended);
+      const maxConcurrent = account && (this.pool.accountCapacity?.(account, { mode: 'knowledge_agent' }) ?? account.maxConcurrent);
+      const schedulable = native ? eligible && account.activeRequests < maxConcurrent &&
+        (!this.pool.elastic || this.pool._slotAvailable(account, false, { mode: 'knowledge_agent' })) : row.schedulable;
       const job = this.jobs.get(row.id);
       const needsLogin = row.state === 'needs_login';
       return { ...row, qualified, schedulable,
-        availableSlots: schedulable ? Math.max(0, (this.pool.accountCapacity?.(account, { mode: 'knowledge_agent' }) ?? account.maxConcurrent) - account.activeRequests) : 0,
+        availableSlots: !native ? row.availableSlots : schedulable ? Math.max(0, (this.pool.accountCapacity?.(account, { mode: 'knowledge_agent' }) ?? account.maxConcurrent) - account.activeRequests) : 0,
         verifiedAt: account?.webQualification?.verifiedAt || this.currentAccount(account || { id: row.id }).knowledgeAgentQualification?.verifiedAt || null,
-        state: job?.running ? 'verifying' : needsLogin ? 'needs_login' : account?.disabled
-          ? account.disabledReason === 'pending_enrollment_qualification' ? 'pending' : 'disabled' : account?.activeRequests ? 'busy' :
-          account?.cooldownUntil > this.pool.now() ? 'cooling' : schedulable ? 'ready' : 'pending',
+        state: !native ? row.state : job?.running ? 'verifying' : needsLogin ? 'needs_login' : account?.disabled
+          ? account.disabledReason === 'pending_enrollment_qualification' ? 'pending' : 'disabled'
+          : this.accountState(account, eligible, schedulable),
         reason: needsLogin ? row.reason : job?.code || (qualified ? 'ok' : 'qualification_required') };
     });
     const eligible = rows.filter(account => this.nativeEligible(account));

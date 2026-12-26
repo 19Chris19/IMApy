@@ -226,6 +226,7 @@ function createApp({
       if (scope === 'ordinary' && app.locals.accountPoolExerciseManager?.isMaintenanceActive?.()) throw taskFault('maintenance_exercise', 503);
       const limit = rateLimiter.consume(getClientIp(req));
       if (!limit.ok) { res.setHeader('Retry-After', String(limit.retryAfterSeconds)); throw taskFault('rate_limited', 429); }
+      if (scope === 'ordinary') app.locals.capacityTest?.interrupt();
     },
   });
 
@@ -449,6 +450,7 @@ function createApp({
           throw Object.assign(new Error('原会话使用其他问答模式，请新建会话'), { statusCode: 409 });
         }
         conversations.beginRequest(conversationId, ownerKey);
+        if (!req.isInternalProviderADeepAsk && !validation.botContract) app.locals.capacityTest?.interrupt();
       } catch (error) {
         if (req.isInternalProviderADeepAsk && error instanceof ConversationNotFoundError) {
           conversations.create(ownerKey, { id: conversationId, mode: validation.botContract ? botMode(validation.botContract) : validation.retrievalPolicy || webReadiness?.mode });

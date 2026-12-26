@@ -67,10 +67,12 @@ const STATES = {
   'one question sent, one still queued, one cancelled': {
     async enter({ service, fixture, kill }) {
       fixture.hold();
-      const sent = await service.submit(await service.conversation(), 'sent question'), queued = await service.submit(await service.conversation(), 'queued question');
+      const sent = await service.submit(await service.conversation(), 'sent question');
+      await until(async () => (await service.task(sent.value.task.id)).value.task.status === 'running', 'sent');
+      const queued = await service.submit(await service.conversation(), 'queued question');
+      assert.equal(queued.value.task.status, 'queued');
       const cancelled = await service.submit(await service.conversation(), 'cancelled question');
       assert.equal((await service.api(`/api/tasks/${cancelled.value.task.id}`, { method: 'DELETE', token: TOKENS.api })).status, 200);
-      await until(async () => (await service.task(sent.value.task.id)).value.task.status === 'running', 'sent');
       await kill();
       return [[sent, 'indeterminate'], [queued, 'succeeded'], [cancelled, 'cancelled']];
     },

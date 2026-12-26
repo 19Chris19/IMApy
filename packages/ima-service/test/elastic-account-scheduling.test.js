@@ -51,7 +51,7 @@ function harness(overrides = {}, count = 1) {
   return { clock, calls, hold, pool, accounts };
 }
 
-test('opt-in validates hard ceilings, integer bounds, and default legacy behavior', () => {
+test('default elastic configuration validates bounds and can explicitly preserve static behavior', () => {
   assert.equal(normalizeElasticScheduling().enabled, false);
   assert.equal(normalizeElasticScheduling().maxPerAccount, 20);
   assert.equal(normalizeElasticScheduling().maxGlobal, 100);
@@ -61,7 +61,8 @@ test('opt-in validates hard ceilings, integer bounds, and default legacy behavio
     assert.throws(() => normalizeElasticScheduling(config));
   }
   const env = { IMA_QA_PROVIDER: 'ima-web-agent', IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID: '123' };
-  assert.equal(getConfig(env).webAgent.elasticScheduling.enabled, false);
+  assert.equal(getConfig(env).webAgent.elasticScheduling.enabled, true);
+  for (const value of ['false', '0']) assert.equal(getConfig({ ...env, IMA_QA_ELASTIC_ENABLED: value }).webAgent.elasticScheduling.enabled, false);
   assert.equal(getConfig({ ...env, IMA_QA_ELASTIC_ENABLED: 'true', IMA_QA_ELASTIC_MAX_GLOBAL: '70' }).webAgent.elasticScheduling.maxGlobal, 70);
   assert.throws(() => getConfig({ ...env, IMA_QA_ELASTIC_MAX_GLOBAL: '101' }));
   const pool = new IMAWebAgentPool({ accounts: [{ id: 'legacy', maxConcurrent: 7 }] }, { clientFactory: () => ({}) });
@@ -101,13 +102,15 @@ test('explicit trial runs five paced sessions without claiming acceptance or lea
   assert.equal(state.limitBasis, 'operator_trial'); assert.equal(state.configuredMaxConcurrent, 5);
   assert.equal(state.validatedMaxConcurrent, 1); assert.equal(pool.elastic.config.accountLimits.length, 0);
   assert.equal(pool.accountCapacity(pool.accounts[0], { mode: 'classic_knowledge' }), 1);
-  pool.elastic.congestion(pool.accounts[0]); assert.equal(pool.accountCapacity(pool.accounts[0], { mode: 'knowledge_agent' }), 2);
+  pool.elastic.congestion(pool.accounts[0]); assert.equal(pool.accountCapacity(pool.accounts[0], { mode: 'knowledge_agent' }), 4);
   assert.equal(pool.elastic.canStart(pool.accounts[0]), false);
   hold.resolve(); await Promise.all(work); pool.closeScheduling(); assert.equal(clock.timers.size, 0);
   const scheduler = new ElasticAccountScheduler({ enabled: true, trialLimits: [row] }); scheduler.sync([account]);
   assert.equal(scheduler.ceiling(account, { ...row, modelId: 'changed-model' }), 1);
   assert.equal(scheduler.ceiling(account, { ...row, principalFingerprint: 'b'.repeat(64) }), 1);
-  assert.equal(scheduler.ceiling({ ...account, id: 'other' }, row), 1);
+  const other = { ...account, id: 'other' };
+  scheduler.sync([account, other]);
+  assert.equal(scheduler.capacity(other, row), 1);
   assert.throws(() => normalizeElasticScheduling({ trialLimits: [{ ...row, maxConcurrent: 6 }] }));
   assert.throws(() => normalizeElasticScheduling({ trialLimits: [{ ...row, validatedMaxConcurrent: 5 }] }));
   assert.throws(() => normalizeElasticScheduling({ trialLimits: [row], accountLimits: [{ ...descriptor, accountId: 'trial', mode: 'knowledge_agent', validatedMaxConcurrent: 5 }] }));
@@ -178,32 +181,32 @@ test('capacity grows only after healthy saturated demand, by one, to at most 20'
   }
 });
 
-test('congestion halves only its own window, increases pacing/backoff, and stale success cannot undo it', async () => {
+test('congestion reduces only its own concurrency by one, preserves pacing, and stale success cannot undo it', async () => {
   const h = harness({ initialConcurrent: 8 }, 2); const account = h.pool.accounts[0];
   const lease = h.pool.tryAcquireSlot({ accountId: account.id });
   const ticket = h.pool.taskLeases.get(lease.value).elasticTicket;
   const error = Object.assign(new Error('upstream_quota'), { code: 'upstream_quota' });
   h.pool._markFailure(account, error);
-  assert.equal(h.pool.accountCapacity(account), 4); assert.equal(account.disabled, false);
-  assert.equal(h.pool.elastic.snapshot(account).startSpacingMs, 6000);
+  assert.equal(h.pool.accountCapacity(account), 7); assert.equal(account.disabled, false);
+  assert.equal(h.pool.elastic.snapshot(account).startSpacingMs, 3000);
   const blockedUntil = h.pool.elastic.state(account).nextStartAt;
   h.pool._markSuccess(account, ticket);
   assert.equal(h.pool.elastic.state(account).nextStartAt, blockedUntil);
   assert.equal(account.consecutiveErrors, 1);
   assert.equal(h.pool.accountCapacity(h.pool.accounts[1]), 8);
   assert.equal(h.pool.canAcquireSlot({ accountId: account.id }), false);
-  await h.clock.advance(15000); assert.equal(h.pool.canAcquireSlot({ accountId: account.id }), true);
+  await h.clock.advance(10000); assert.equal(h.pool.canAcquireSlot({ accountId: account.id }), true);
   for (let i = 0; i < 20; i++) h.pool._markFailure(account, error);
   assert.equal(h.pool.accountCapacity(account), 1);
-  assert.equal(h.pool.elastic.snapshot(account).startSpacingMs, 30000);
-  assert.equal(h.pool.elastic.snapshot(account).nextStartInMs, 120000);
+  assert.equal(h.pool.elastic.snapshot(account).startSpacingMs, 3000);
+  assert.equal(h.pool.elastic.snapshot(account).nextStartInMs, 60000);
   assert.equal(account.disabled, false); lease.release(); h.pool.closeScheduling();
 });
 
 test('temporary upstream errors back off; explicit auth failure still isolates the account', () => {
   const h = harness(); const account = h.pool.accounts[0];
   h.pool._markFailure(account, Object.assign(new Error('upstream_temporary'), { code: 'upstream_temporary', completionCode: 3 }));
-  assert.equal(h.pool.accountCapacity(account), 2); assert.equal(account.disabled, false);
+  assert.equal(h.pool.accountCapacity(account), 4); assert.equal(account.disabled, false);
   h.pool._markFailure(account, Object.assign(new Error('upstream_auth'), { code: 'upstream_auth' }));
   assert.equal(account.disabled, true); h.pool.closeScheduling();
 });
@@ -213,10 +216,10 @@ test('shrinking below active count preserves in-flight streams and does not repl
   for (let i = 0; i < 5; i++) { jobs.push(collect(h.pool.streamAsk({ sessionId: `s${i}` }))); await h.clock.advance(1); }
   assert.equal(h.calls.length, 5);
   h.pool._markFailure(h.pool.accounts[0], new Error('HTTP 429'));
-  assert.equal(h.pool.accountCapacity(h.pool.accounts[0]), 2); assert.equal(h.pool.stats().activeRequests, 5);
+  assert.equal(h.pool.accountCapacity(h.pool.accounts[0]), 4); assert.equal(h.pool.stats().activeRequests, 5);
   h.hold.resolve(); const result = await Promise.all(jobs);
   assert.equal(result.length, 5); assert.equal(h.calls.length, 5);
-  assert.equal(h.pool.accountCapacity(h.pool.accounts[0]), 2); h.pool.closeScheduling();
+  assert.equal(h.pool.accountCapacity(h.pool.accounts[0]), 4); h.pool.closeScheduling();
 });
 
 test('bounded direct waiting handles cancellation, timeout, and shutdown without dispatch or leaks', async () => {
@@ -237,7 +240,7 @@ test('bounded direct waiting handles cancellation, timeout, and shutdown without
 test('sync preserves learned limits, removes departed state; credential replacement resets learning', () => {
   const h = harness(); const account = h.pool.accounts[0];
   h.pool._markFailure(account, new Error('HTTP 429'));
-  h.pool.syncAccounts(h.accounts); assert.equal(h.pool.accountCapacity(account), 2);
+  h.pool.syncAccounts(h.accounts); assert.equal(h.pool.accountCapacity(account), 4);
   const stale = h.pool.elastic.reserve(account);
   h.pool.withCredentialReplacement(account.id, () => {});
   assert.equal(h.pool.accountCapacity(account), 5);
@@ -263,7 +266,7 @@ test('fair durable queue wakes after pacing, serializes session lanes, and rejec
   assert.equal(askQueue.stats().maxConcurrent, 5);
   h.pool._markFailure(h.pool.accounts[0], new Error('HTTP 429'));
   synchronizeProviderAQueueCapacity({ askQueue, pool: h.pool, config: { concurrency: { autoScaleWithAccounts: true } } });
-  assert.equal(askQueue.stats().maxConcurrent, 2); unsubscribe(); h.pool.closeScheduling();
+  assert.equal(askQueue.stats().maxConcurrent, 4); unsubscribe(); h.pool.closeScheduling();
 });
 
 test('reservation pacing is atomic even when a synchronous observer attempts reentry', () => {
@@ -310,7 +313,7 @@ test('Air/readiness capacity follows effective limits, global free slots, and pr
   assert.equal(readiness.snapshot().schedulable, 5);
   h.pool._markFailure(h.pool.accounts[0], new Error('HTTP 429'));
   assert.equal(h.pool.elastic.state(h.pool.accounts[0]).demand, false, 'reading health must not create demand');
-  assert.equal(readiness.snapshot().accounts[0].maxConcurrent, 2);
+  assert.equal(readiness.snapshot().accounts[0].maxConcurrent, 4);
   assert.equal(policies.policyCapacitySnapshot().web, 0);
   assert.equal(providerAExecutionCapacity({ pool: h.pool, webReadiness: readiness, airPolicyCapacity: policies }), 7);
   for (const lease of leases) lease.release(); h.pool.closeScheduling();
@@ -606,8 +609,8 @@ for (const [label, completionCode, httpStatus, code, reason] of congestedRespons
       const state = h.pool.elastic?.state(h.account);
       if (elastic) {
         assert.deepEqual([state.limit, state.spacingMs, state.failureStreak, state.epoch, state.reason, state.nextStartAt],
-          [1, 6000, 1, 1, reason, h.clock.now() + 15000]);
-        assert.equal(h.pool.stats({ includeDetails: true }).accounts[0].elastic.scopes[0].effectiveMaxConcurrent, 1);
+          [2, 3000, 1, 1, reason, h.clock.now() + 10000]);
+        assert.equal(h.pool.stats({ includeDetails: true }).accounts[0].elastic.scopes[0].effectiveMaxConcurrent, 2);
       } else {
         assert.equal(state, undefined);
         assert.equal(h.pool.stats().capacity, 3);
@@ -620,7 +623,7 @@ for (const [label, completionCode, httpStatus, code, reason] of congestedRespons
       if (elastic) {
         assert.equal(state.reason, reason);
         assert.equal(state.failureStreak, 1);
-        await h.clock.advance(14999);
+        await h.clock.advance(9999);
         assert.equal(h.starts.length, 2);
         await h.clock.advance(1);
       }

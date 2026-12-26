@@ -377,7 +377,7 @@ test('five Air basic proofs mount through app and execute five native durable HT
       assert.equal(row.headers.extension_version, '5.11.2');
     }
     assert.equal(pool.accounts.reduce((sum, row) => sum + row.activeRequests, 0), 0);
-    assert.equal(readiness.snapshot().schedulable, 5);
+    await until(() => readiness.snapshot().schedulable === 5, 'all five leases are schedulable after the start gap');
     assert.deepEqual(accounts.getPoolAccounts().map(row => row.knowledgeAgentQualification), proofsBefore);
     assert.ok(accounts.getPoolAccounts().every(row => row.webQualification === null));
   } finally {

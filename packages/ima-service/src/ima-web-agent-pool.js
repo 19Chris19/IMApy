@@ -40,7 +40,9 @@ class IMAWebAgentPool {
     this.defaultElasticMode = config.webMode || 'classic_knowledge';
     this.validatedLimits = elasticConfig.accountLimits;
     this.activeBackupSlots = new WeakMap();
-    this.elastic = elasticConfig.enabled ? new ElasticAccountScheduler(elasticConfig, this.now) : null;
+    this.capacityEvidence = options.capacityEvidence;
+    this.elastic = elasticConfig.enabled ? new ElasticAccountScheduler(elasticConfig, this.now, account => this.capacityEvidence?.get(account),
+      () => this.accounts?.map(account => this.capacityEvidence?.get(account)).filter(Boolean).sort((a, b) => a.perMinute - b.perMinute)[0]) : null;
     this.setTimer = options.setTimeout || setTimeout;
     this.clearTimer = options.clearTimeout || clearTimeout;
     this.availabilityTimer = null;
@@ -849,9 +851,49 @@ class IMAWebAgentPool {
     return this.imapyKernel?.policy?.backups?.map(row => row.accountId) ?? [];
   }
 
+  async sendAtMeasuredPace(account, signal, send) {
+    if (!this.elastic?.parameters(account)) return send();
+    for (;;) {
+      signal?.throwIfAborted();
+      if (this.schedulingClosed || !this.accounts.includes(account) || this._outOfService(account)) throw new NoAvailableWebAgentAccountError();
+      const state = this.elastic.state(account);
+      const delay = Math.max(state.nextSendAt ?? 0, state.restUntil ?? 0, account.cooldownUntil ?? 0) - this.now();
+      if (delay <= 0) {
+        // send runs the durable dispatch fence synchronously before opening HTTP.
+        // Count the next interval from after that fence, even if disk work took time.
+        try { return send(); }
+        finally { state.nextSendAt = this.now() + state.spacingMs; }
+      }
+      await new Promise((resolve, reject) => {
+        const ready = () => { signal?.removeEventListener('abort', cancel); resolve(); };
+        const cancel = () => { this.clearTimer(timer); reject(signal.reason); };
+        const timer = this.setTimer(ready, delay);
+        signal?.addEventListener('abort', cancel, { once: true });
+      });
+    }
+  }
+
+  reserveCapacityProbe(account) {
+    const config = this.elastic.config;
+    const reason = this.imapyKernel.accountRouteReason(account);
+    if (reason || !this.accounts.includes(account) ||
+      this.accounts.reduce((sum, row) => sum + row.activeRequests, 0) >= config.maxGlobal) throw new NoAvailableWebAgentAccountError();
+    this._reserveAccount(account, () => this.elastic.reserve(account));
+    return () => this._releaseAccount(account);
+  }
+
+  applyCapacityEvidence(rows) {
+    if (!this.elastic) return;
+    for (const account of this.accounts) {
+      const proof = this.capacityEvidence.get(account);
+      if (!proof || rows.includes(proof)) this.elastic.applyMeasurement(account);
+    }
+    this._notifyAvailability();
+  }
+
   testedAccountLimit(account) {
     const limits = this.elastic?.config.accountLimits ?? this.validatedLimits;
-    return Math.max(0, ...limits.filter(row => row.accountId === account.id && row.principalFingerprint === account.principalFingerprint)
+    return Math.max(this.elastic ? this.capacityEvidence?.get(account)?.concurrent ?? 0 : 0, ...limits.filter(row => row.accountId === account.id && row.principalFingerprint === account.principalFingerprint)
       .map(row => row.validatedMaxConcurrent));
   }
 

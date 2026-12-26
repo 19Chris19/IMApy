@@ -154,10 +154,10 @@ export async function managed(t, archive, github, { stateOptions, timings, start
   }
 
   const base = 'http://127.0.0.1:' + fixture.values.PORT;
-  async function api(route, { body, method = body === undefined ? 'GET' : 'POST', token = TOKENS.admin, key } = {}) {
+  async function api(route, { body, method = body === undefined ? 'GET' : 'POST', token = TOKENS.admin, key, timeoutMs = 1500 } = {}) {
     const response = await fetch(base + route, { method, headers: { ...(token ? { authorization: 'Bearer ' + token } : {}),
       'content-type': 'application/json', 'x-ima-client-id': 'synthetic-visitor', ...(key ? { 'idempotency-key': key } : {}) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(1500) });
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(timeoutMs) });
     return { status: response.status, value: await response.json(), cache: response.headers.get('cache-control') };
   }
 

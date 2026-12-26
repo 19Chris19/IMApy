@@ -4,6 +4,7 @@ const { getConfig } = require('./src/config');
 const { IMAWebAgentPool } = require('./src/ima-web-agent-pool');
 const { WebAgentEnrollmentManager } = require('./src/web-agent-enrollment');
 const { AsyncAccountDirectory } = require('./src/async-account-directory');
+const { CapacityEvidence } = require('./src/capacity-evidence');
 const { AccountPoolExerciseManager, AccountPoolExerciseReportStore } = require('./src/account-pool-exercise');
 const { ConversationStore } = require('./src/conversation-store');
 const { synchronizeProviderAQueueCapacity } = require('./src/provider-a-capacity');
@@ -64,6 +65,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     const context = taskContext.getStore();
     return context?.accountId === id && context.taskId ? { taskId: context.taskId } : {};
   };
+  const capacityEvidence = new CapacityEvidence(accountDirectory.storePath + '.capacity.json');
   const imaWebAgentClient = new IMAWebAgentPool(
     {
       ...config.webAgent,
@@ -71,6 +73,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     },
     {
       ...airRuntime?.poolOptions,
+      capacityEvidence,
       managedPersistence: true,
       refreshJournal,
       persistenceReady: () => accountDirectory.persistenceReady,

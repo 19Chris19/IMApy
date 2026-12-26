@@ -1,13 +1,14 @@
 'use strict';
-const { KERNEL_MODE, normalizeAccountLimits, normalizeTrialLimits, matchingLimit } = require('./elastic-validation');
+const { CAPACITY, spacing } = require('./capacity-measurement');
+const { KERNEL_MODE, normalizeAccountLimits, normalizeTrialLimits, matchingLimit, accountDescriptor } = require('./elastic-validation');
 
 // This controller retains counters only. It never holds questions, credentials,
 // streams, or a second work queue, and never issues a probe/retry of its own.
 const DEFAULTS = Object.freeze({
   enabled: false, initialConcurrent: 1, maxPerAccount: 20, maxGlobal: 100,
-  minStartSpacingMs: 3000, maxStartSpacingMs: 30000,
-  backoffMs: 15000, maxBackoffMs: 120000,
-  growthIntervalMs: 60000, successesToGrow: 10, maxWaiters: 64, maxWaitMs: 180000,
+  minStartSpacingMs: CAPACITY.defaultGap, maxStartSpacingMs: 30000,
+  backoffMs: CAPACITY.recoveryFloor, maxBackoffMs: CAPACITY.recoveryCap,
+  growthIntervalMs: CAPACITY.growthInterval, successesToGrow: CAPACITY.successesToGrow, maxWaiters: 64, maxWaitMs: 180000,
 });
 
 function normalizeElasticScheduling(input = {}) {
@@ -33,9 +34,11 @@ function normalizeElasticScheduling(input = {}) {
 }
 
 class ElasticAccountScheduler {
-  constructor(config, now = Date.now) {
+  constructor(config, now = Date.now, measured = () => undefined, fallback = () => undefined) {
     this.config = normalizeElasticScheduling(config);
     this.now = now;
+    this.measured = measured;
+    this.fallback = fallback;
     this.states = new Map();
   }
 
@@ -44,7 +47,7 @@ class ElasticAccountScheduler {
     for (const id of this.states.keys()) if (!ids.has(id)) this.states.delete(id);
     for (const account of accounts) {
       if (!this.states.has(account.id)) this.states.set(account.id, {
-        limit: this.initial(account), spacingMs: this.config.minStartSpacingMs,
+        limit: this.initial(account), spacingMs: this.initialSpacing(account),
         nextStartAt: 0, epoch: 0, successes: 0, failureStreak: 0,
         lastChangeAt: this.now(), demand: false, reason: 'initial',
       });
@@ -55,7 +58,7 @@ class ElasticAccountScheduler {
   markDemand(account) { this.state(account).demand = true; }
   reset(account) {
     const epoch = this.state(account).epoch + 1;
-    this.states.set(account.id, { limit: this.initial(account), spacingMs: this.config.minStartSpacingMs,
+    this.states.set(account.id, { limit: this.initial(account), spacingMs: this.initialSpacing(account),
       nextStartAt: 0, epoch, successes: 0, failureStreak: 0, lastChangeAt: this.now(), demand: false, reason: 'credentials_changed' });
   }
   state(account) { return this.states.get(account.id); }
@@ -63,19 +66,41 @@ class ElasticAccountScheduler {
     return [...this.config.accountLimits, ...this.config.trialLimits].filter(row => row.accountId === account.id
       && row.principalFingerprint === account.principalFingerprint);
   }
+  parameters(account) { return this.measured(account) ?? this.fallback(); }
+  initialSpacing(account) {
+    const proof = this.parameters(account);
+    return proof ? spacing(proof) : this.config.minStartSpacingMs;
+  }
   initial(account) {
+    const measured = this.parameters(account)?.concurrent;
+    if (measured) {
+      const legacy = accountDescriptor(account);
+      const relevant = this.configuredScopes(account).filter(row => row.mode === KERNEL_MODE ||
+        (row.mode === legacy.mode && row.modelId === legacy.modelId && row.modelType === legacy.modelType));
+      return relevant.length ? Math.max(...relevant.map(row => this.ceiling(account, row))) : this.ceiling(account, legacy);
+    }
     return Math.max(1, ...this.configuredScopes(account).filter(row => row.mode === KERNEL_MODE
       || (row.modelId === (account.client?.modelId ?? account.modelId)
         && row.modelType === Number(account.client?.modelType ?? account.modelType))).map(row => row.initialConcurrent));
   }
   kernelCapacity(account) {
-    const ceiling = Math.max(0, ...this.configuredScopes(account).filter(row => row.mode === KERNEL_MODE)
-      .map(row => row.validatedMaxConcurrent ?? row.maxConcurrent));
+    const scopes = this.configuredScopes(account).filter(row => row.mode === KERNEL_MODE);
+    const ceiling = scopes.length ? Math.max(...scopes.map(row => this.ceiling(account, row)))
+      : this.ceiling(account);
     return Math.min(this.state(account).limit, ceiling);
   }
   ceiling(account, descriptor) {
-    return matchingLimit(account, descriptor || {}, this.config.accountLimits)?.validatedMaxConcurrent
-      || matchingLimit(account, descriptor || {}, this.config.trialLimits)?.maxConcurrent || 1;
+    const configured = matchingLimit(account, descriptor || {}, this.config.accountLimits)?.validatedMaxConcurrent
+      ?? matchingLimit(account, descriptor || {}, this.config.trialLimits)?.maxConcurrent;
+    const measured = this.parameters(account)?.concurrent;
+    if (measured) return Math.min(measured, configured ?? this.config.maxPerAccount, this.config.maxPerAccount);
+    return Math.min(configured ?? (this.configuredScopes(account).length ? 1 : CAPACITY.untestedCeiling), this.config.maxPerAccount);
+  }
+  applyMeasurement(account) {
+    const state = this.state(account);
+    state.limit = this.initial(account);
+    state.spacingMs = this.initialSpacing(account);
+    this.invalidate(account, 'measured_capacity');
   }
   capacity(account, descriptor) { return Math.min(this.state(account).limit, this.ceiling(account, descriptor)); }
   overallCapacity(account) { return this.state(account).limit; }
@@ -91,10 +116,11 @@ class ElasticAccountScheduler {
     // A response started before a congestion signal cannot undo that signal.
     if (!ticket || ticket.epoch !== state.epoch) return false;
     if (ticket.saturated) state.successes++;
-    if (state.demand && state.successes >= this.config.successesToGrow
-        && this.now() - state.lastChangeAt >= this.config.growthIntervalMs) {
+    const measured = this.parameters(account);
+    if (state.demand && state.successes >= (measured ? CAPACITY.successesToGrow : this.config.successesToGrow)
+        && this.now() - state.lastChangeAt >= (measured ? CAPACITY.growthInterval : this.config.growthIntervalMs)) {
       state.limit = Math.min(this.config.maxPerAccount, Math.max(state.limit, Math.min(ticket.validatedCeiling, state.limit + 1)));
-      state.spacingMs = Math.max(this.config.minStartSpacingMs, Math.floor(state.spacingMs / 2));
+      state.spacingMs = this.initialSpacing(account);
       state.failureStreak = 0;
       state.successes = 0;
       state.lastChangeAt = this.now();
@@ -107,10 +133,13 @@ class ElasticAccountScheduler {
 
   congestion(account, kind = 'rate_limited') {
     const state = this.state(account);
-    state.limit = Math.max(1, Math.floor(state.limit / 2));
+    state.limit = Math.max(1, state.limit - 1);
     state.failureStreak = Math.min(16, state.failureStreak + 1);
-    state.spacingMs = Math.min(this.config.maxStartSpacingMs, state.spacingMs * 2);
-    const delay = Math.min(this.config.maxBackoffMs, this.config.backoffMs * 2 ** (state.failureStreak - 1));
+    const proof = this.parameters(account);
+    const base = kind === 'rate_limited' && proof?.recoverMs != null ? proof.recoverMs
+      : proof ? CAPACITY.recoveryFloor : this.config.backoffMs;
+    const cap = proof ? Math.max(base, CAPACITY.recoveryCap) : this.config.maxBackoffMs;
+    const delay = Math.min(cap, base * 2 ** (state.failureStreak - 1));
     state.nextStartAt = Math.max(state.nextStartAt, this.now() + delay);
     // Told to back off, unlike the ordinary gap between two starts.
     state.restUntil = state.nextStartAt;
@@ -124,9 +153,10 @@ class ElasticAccountScheduler {
   snapshot(account, descriptor) {
     const state = this.state(account);
     const validated = matchingLimit(account, descriptor || {}, this.config.accountLimits);
+    const measured = this.measured(account);
     const trial = matchingLimit(account, descriptor || {}, this.config.trialLimits);
-    return { effectiveMaxConcurrent: this.capacity(account, descriptor), validatedMaxConcurrent: validated?.validatedMaxConcurrent || 1,
-      configuredMaxConcurrent: this.ceiling(account, descriptor), limitBasis: validated ? 'validated' : trial ? 'operator_trial' : 'default', ceiling: this.config.maxPerAccount,
+    return { effectiveMaxConcurrent: this.capacity(account, descriptor), validatedMaxConcurrent: measured ? this.ceiling(account, descriptor) : validated?.validatedMaxConcurrent || 1,
+      configuredMaxConcurrent: this.ceiling(account, descriptor), limitBasis: validated || measured ? 'validated' : trial ? 'operator_trial' : 'default', ceiling: this.config.maxPerAccount,
       startSpacingMs: state.spacingMs, nextStartInMs: Math.max(0, state.nextStartAt - this.now()),
       reason: state.reason };
   }

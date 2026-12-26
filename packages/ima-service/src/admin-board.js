@@ -1,5 +1,6 @@
 'use strict';
 
+const { median } = require('./capacity-measurement');
 const { STEPS, TROUBLES, LIMITS } = require('../../ima-dispatch');
 const { backupOf, answerOutcome } = require('./trail');
 const { operationsReadiness } = require('./operations/runtime-view');
@@ -243,6 +244,46 @@ function dispatchFacts(store, time, utcOffset) {
   return { rules: { steps: STEPS, troubles: TROUBLES, limits: LIMITS }, held, rescue: { days } };
 }
 
+function loadFacts(store, pool, usable, time, utcOffset) {
+  const minute = 60000, day = 24 * HOUR;
+  const shift = utcOffset * minute;
+  const midnight = Math.floor((time + shift) / day) * day - shift;
+  const durations = [], waits = [], arrivals = new Map();
+  for (const task of store?.tasks.values() ?? []) {
+    if (task.scope !== 'ordinary' || task.input?.botContract) continue;
+    const received = count(task.trace?.receivedAt), sent = count(task.trace?.dispatchedAt), ended = count(task.trace?.terminalAt);
+    if (task.status === 'succeeded' && sent !== null && ended !== null && ended >= time - 7 * day && ended <= time && ended > sent) {
+      durations.push((ended - sent) / 1000);
+    }
+    if (received !== null && received >= midnight && received <= time) {
+      const at = Math.floor(received / minute) * minute;
+      arrivals.set(at, (arrivals.get(at) ?? 0) + 1);
+      if (sent !== null && sent >= received) waits.push((sent - received) / 1000);
+    }
+  }
+  const evidence = usable.map(account => pool.capacityEvidence?.get(account));
+  const tested = evidence.filter(Boolean);
+  const secondsPerAnswer = durations.length >= 20 ? median(durations) : median(tested.map(row => row.secondsPerAnswer));
+  const samples = durations.length >= 20 || !tested.length ? durations.length : tested.reduce((sum, row) => sum + row.samples, 0);
+  const capacity = account => pool.elastic?.initial(account) ?? pool.accountCapacity?.(account) ?? account.maxConcurrent ?? 1;
+  const slots = usable.reduce((sum, account) => sum + capacity(account), 0);
+  const untested = usable.length - tested.length;
+  const perMinute = secondsPerAnswer > 0 ? usable.reduce((sum, account, index) => {
+    if (pool.elastic && evidence[index]) return sum + evidence[index].perMinute;
+    const gap = pool.elastic?.initialSpacing(account);
+    return sum + Math.min(capacity(account) * 60 / secondsPerAnswer,
+      gap ? minute / gap : Infinity);
+  }, 0) : null;
+  const peakRow = [...arrivals].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+  const peak = peakRow ? { at: instant(peakRow[0]), perMinute: peakRow[1] } : null;
+  const waitSeconds = waits.length ? waits.sort((a, b) => a - b)[Math.ceil(0.95 * waits.length) - 1] : null;
+  const advice = perMinute === null || (!peak && waitSeconds === null) ? null
+    : waitSeconds > 10 || (peak && peak.perMinute >= perMinute * 0.7) ? untested ? 'test' : 'add' : 'enough';
+  const addAccounts = advice === 'add' && perMinute > 0 && peak
+    ? Math.max(1, Math.floor((peak.perMinute / 0.7 - perMinute) / (perMinute / usable.length)) + 1) : null;
+  return { perMinute, secondsPerAnswer, samples, slots, untested, peak, waitSeconds, advice, addAccounts };
+}
+
 function serviceState({ hasEvidence, configured, total, maintenance, ready, limit, needsAttention, accountsAvailable, onBackup }) {
   if (!hasEvidence) return { state: 'unknown', reasons: ['account_evidence_unavailable'] };
   if (maintenance) return { state: 'maintenance', reasons: ['maintenance_active'] };
@@ -261,6 +302,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
   const stats = taskIndex(durableTasks?.store, now);
   return function snapshot(utcOffset = 0) {
     const time = now();
+    const poolTime = pool?.now?.() ?? time;
     const configured = Boolean(sharedKnowledgeBaseId);
     const rows = accountDirectory.listAccounts();
     const raw = new Map((accountDirectory.load?.().accounts || []).map(row => [row.id, row]));
@@ -345,6 +387,13 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       accounts,
       models,
       dispatch: dispatchFacts(durableTasks?.store, time, utcOffset),
+      load: loadFacts(durableTasks?.store, pool, (pool?.accounts ?? []).filter(account => {
+        const row = policyReady.get(account.id);
+        const available = ['ready', 'busy'].includes(row?.state) || (row?.state === 'cooling' &&
+          row.imapy?.ready !== false && pool.elastic?.state(account)?.restUntil > poolTime);
+        return available && !account.disabled && !account.loginFailed && !account.maintenanceOperation &&
+          !(account.cooldownUntil > poolTime);
+      }), time, utcOffset),
       library: { configured, name: null, accessible: access.includes(true) ? true :
         access.length > 0 && access.every(value => value === false) ? false : null },
       events,

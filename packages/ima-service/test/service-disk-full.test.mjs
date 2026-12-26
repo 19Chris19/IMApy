@@ -12,9 +12,11 @@ test('a full disk stops new questions, keeps old answers and never repeats one a
   const done = await service.submit(await service.conversation(), 'Q0');
   await service.finished(done.value.task.id);
   fixture.hold();
-  const running = await service.submit(await service.conversation(), 'Q1'), queued = await service.submit(await service.conversation(), 'Q2');
-  const conversation = await service.conversation();
+  const running = await service.submit(await service.conversation(), 'Q1');
   await until(async () => (await service.task(running.value.task.id)).value.task.status === 'running', 'running');
+  const queued = await service.submit(await service.conversation(), 'Q2');
+  assert.equal(queued.value.task.status, 'queued');
+  const conversation = await service.conversation();
   fs.writeFileSync(flag, '');
   fixture.release();
   await until(async () => (await service.api('/readyz')).value.reason === 'storage_unavailable', 'storage reported');

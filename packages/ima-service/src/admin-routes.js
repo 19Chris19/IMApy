@@ -3,6 +3,7 @@ const { buildOperationsOverview } = require('./operations-overview');
 const { operationsReadiness } = require('./operations/runtime-view');
 const { normalizeAccountId, resolveAccountWriteTarget } = require('./web-agent-account-directory');
 const { accountManagementView } = require('./account-management-view');
+const { CapacityTest } = require('./capacity-test');
 const { createTrail } = require('./trail');
 const { createAdminBoard, parseUtcOffset } = require('./admin-board');
 const {
@@ -41,6 +42,29 @@ function registerAdminRoutes(app, options = {}) {
   });
   const kernel = app.locals?.imapyKernel;
   kernel?.attachAccountHistory(options.accountHistory);
+  const pool = options.imaWebAgentClient;
+  if (pool?.capacityEvidence) {
+    const capacity = new CapacityTest({ pool, timeoutMs: options.config?.concurrency?.requestTimeoutMs ?? 60000,
+      available: () => {
+        const lifecycle = app.locals.lifecycle, left = lifecycle.remaining();
+        const queue = options.askQueue?.stats();
+        return !lifecycle.draining && !left.active && !left.queued && !left.maintenance &&
+          !queue?.activeRequests && !queue?.queuedRequests &&
+          ![...(app.locals.durableQATasks?.store.tasks.values() ?? [])].some(task => task.held?.active && task.status === 'queued');
+      } });
+    app.locals.capacityTest = capacity;
+    const route = '/api/admin/capacity-tests';
+    app.get(route, noStore, auth, (_req, res) => res.json(capacity.latest()));
+    app.delete(route, noStore, auth, (_req, res) => res.json(capacity.cancel()));
+    app.post(route + '/plan', noStore, auth, (req, res) => {
+      try { res.json(capacity.plan(req.body)); }
+      catch (error) { res.status(error.statusCode || 503).json({ error: error.code || 'capacity_test_failed' }); }
+    });
+    app.post(route, noStore, auth, async (req, res) => {
+      try { res.status(202).json(await capacity.start(req.body)); }
+      catch (error) { res.status(error.statusCode || 503).json({ error: error.code || 'capacity_test_failed' }); }
+    });
+  }
   const backupPath = '/api/admin/model-policy/backups';
   const backupAction = action => async (req, res) => {
     try {

@@ -48,7 +48,8 @@ test('managed service updates offline', { timeout: 600_000 }, async t => {
     const first = await question(service, 'synthetic first question');
     const taskSnapshot = await first.finished();
     const deepRoute = '/internal/provider-a/deep-ask', key = 'a'.repeat(64);
-    const deepOptions = { token: TOKENS.internal, key, body: { question: 'synthetic direct question' } };
+    // This real request follows a task and can wait out the normal 3 s account gap.
+    const deepOptions = { token: TOKENS.internal, key, timeoutMs: 5000, body: { question: 'synthetic direct question' } };
     assert.equal((await service.api(deepRoute, deepOptions)).status, 200);
     const sent = service.fixture.questions().length;
     const response = await check(service);

@@ -83,6 +83,17 @@ class WebReadiness {
     return this.snapshot();
   }
 
+  accountState(account, eligible, schedulable) {
+    const now = this.pool.now();
+    if (account?.cooldownUntil > now) return 'cooling';
+    if (!eligible) return 'pending';
+    if (this.pool.elastic?.state(account)?.restUntil > now) return 'cooling';
+    const waitingForGap = !schedulable && this.pool.elastic?.state(account)?.nextStartAt > now &&
+      (this.pool.availableCapacity?.(1) ?? 1) > 0;
+    if (account.activeRequests || waitingForGap) return 'busy';
+    return schedulable ? 'ready' : 'pending';
+  }
+
   snapshot() {
     const rows = this.directory.listAccounts();
     const poolById = new Map(this.pool.accounts.map(account => [account.id, account]));
@@ -102,18 +113,20 @@ class WebReadiness {
         expiredAccounts++;
       }
       const maxConcurrent = account ? (this.pool.accountCapacity?.(account, { mode: this.mode }) ?? account.maxConcurrent ?? 1) : 1;
-      const schedulable = Boolean(this.directory.persistenceReady !== false && account && !account.disabled && account.knowledgeReady !== false && !account.maintenanceOperation &&
-        !needsLogin &&
-        account.activeRequests < maxConcurrent && (!this.pool.elastic || this.pool._slotAvailable(account, false, { mode: this.mode })) && account.cooldownUntil <= this.pool.now() &&
+      const eligible = Boolean(this.directory.persistenceReady !== false && account && !account.disabled && account.knowledgeReady !== false &&
+        !account.maintenanceOperation && !needsLogin && !this.pool.refreshJournal?.unconfirmed(account.id) &&
+        !account.client?.pendingCredentialPersistence && !account.client?.credentialWritesSuspended &&
         (this.mode === 'classic_knowledge' || qualified));
+      const schedulable = eligible && account.activeRequests < maxConcurrent && account.cooldownUntil <= this.pool.now() &&
+        (!this.pool.elastic || this.pool._slotAvailable(account, false, { mode: this.mode }));
       return { id: row.id, qualified: Boolean(qualified), schedulable, maxConcurrent,
         availableSlots: schedulable ? Math.max(0, maxConcurrent - account.activeRequests) : 0,
         commitApplied: job?.commitApplied === true,
         warning: warningFor(job),
         verifiedAt: account?.webQualification?.verifiedAt || null,
         state: job?.running ? 'verifying' : needsLogin ? 'needs_login' : account?.disabled
-          ? account.disabledReason === 'pending_enrollment_qualification' ? 'pending' : 'disabled' : account?.activeRequests ? 'busy' :
-          account?.cooldownUntil > this.pool.now() ? 'cooling' : schedulable ? 'ready' : 'pending',
+          ? account.disabledReason === 'pending_enrollment_qualification' ? 'pending' : 'disabled'
+          : this.accountState(account, eligible, schedulable),
         reason: needsLogin ? row.health.last_check_code : job?.code || (qualified ? 'ok' : 'qualification_required') };
     });
     const eligible = this.pool.accounts.filter(account => this.directory.persistenceReady !== false && !account.disabled && account.knowledgeReady !== false && !account.maintenanceOperation &&

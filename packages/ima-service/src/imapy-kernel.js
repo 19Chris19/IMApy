@@ -657,8 +657,13 @@ class ImapyKernel {
         return new Response(JSON.stringify({ code: 0, models, version: modelCatalog.version }));
       }
       const ask = new URL(url).pathname === '/cgi-bin/assistant/qa';
-      if (ask) options.onDispatch?.(route.backup);
-      const response = await a.client._fetch(url, { ...request, ...(options.transportTimeouts ? { transportTimeouts: options.transportTimeouts } : {}), onActivity: options.onActivity });
+      const send = () => {
+        if (this.key(a) !== key || !this.baseEligible(a)) throw fault('credential_generation_stale');
+        if (ask) options.onDispatch?.(route.backup);
+        return a.client._fetch(url, { ...request, ...(options.transportTimeouts ? { transportTimeouts: options.transportTimeouts } : {}), onActivity: options.onActivity });
+      };
+      const response = await (ask && !options.backupProbe && this.pool.sendAtMeasuredPace
+        ? this.pool.sendAtMeasuredPace(a, request?.signal ?? signal, send) : send());
       if (!ask || !scopedBot || !response.ok || !response.body) return response;
       const replay = { chunks: [], bytes: 0, overflow: false };
       sourceReplay = replay;
