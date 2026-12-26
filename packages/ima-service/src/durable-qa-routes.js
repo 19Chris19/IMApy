@@ -7,8 +7,9 @@ const { identifier, requestKey } = require('./account-history');
 const { fault, hash } = require('./durable-qa-store');
 const { NoAvailableWebAgentAccountError } = require('./ima-web-agent-pool');
 const { selection, VERSION } = require('./imapy-kernel');
+const { isOwnRef, isOwnConversation } = require('./own-model/service');
 
-function registerDurableQARoutes(app, { tasks, config, conversations, webReadiness,
+function registerDurableQARoutes(app, { tasks, config, conversations, webReadiness, ownModels,
   ordinaryAuth, internalAuth, requireApiToken, requireInternalServiceToken, getConversationOwnerKey, validateAskRequest, admit,
   botCompatibility, assertBotPolicy, assertBotMode, observeAskRequest, checkMaintenance = () => {}, lifecycle = null }) {
   for (const [base, scope, auth] of [
@@ -68,34 +69,55 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
           typeof req.body.conversationId !== 'string' || !req.body.conversationId ||
           ['retrieval_policy', 'knowledge_scope_ref', 'source_intent'].some(field =>
             Object.hasOwn(req.body, field) && typeof req.body[field] !== 'string')) throw fault('invalid_task_request', 400);
-      const validation = validateAskRequest(req.body, config.limits, { internal: scope === 'internal', config, botCompatibility, applicationKey: req.applicationKey });
+      const own = isOwnRef(req.body.modelSelection?.modelRef);
+      const validation = validateAskRequest(req.body, config.limits, { internal: scope === 'internal', config,
+        botCompatibility, applicationKey: req.applicationKey, ownModel: own });
       if (validation.botContract && !/^[a-f0-9]{64}$/u.test(key)) throw fault('idempotency_key_required', 400);
-      if (!validation.ok || req.body.question.length > config.limits.maxQuestionLength) throw fault('invalid_task_request', validation.statusCode || 400);
-      if (!validation.botContract && validation.retrievalPolicy === 'knowledge_agent' && webReadiness && webReadiness.mode !== 'knowledge_agent') throw fault('knowledge_agent_unavailable', 409);
+      if (!validation.ok || req.body.question.length > config.limits.maxQuestionLength) throw fault(
+        own && validation.error === 'model_knowledge_scope_mismatch' ? validation.error : 'invalid_task_request', validation.statusCode || 400);
+      if (!own && !validation.botContract && validation.retrievalPolicy === 'knowledge_agent' && webReadiness && webReadiness.mode !== 'knowledge_agent') throw fault('knowledge_agent_unavailable', 409);
       const input = { question: req.body.question, conversationId: validation.conversationId,
         retrieval_policy: validation.retrievalPolicy, knowledge_scope_ref: validation.knowledgeScopeRef, source_intent: validation.sourceIntent,
         ...(validation.botContract ? { botContract: validation.botContract } : {}),
         ...(req.body.modelSelection !== undefined ? { modelSelection: selection(req.body.modelSelection) } : {}) };
+      if (own && validation.botContract) throw fault('model_selection_unavailable', 409);
       if (input.modelSelection) {
         if (validation.botContract || (req.body.webSearch !== undefined && typeof req.body.webSearch !== 'boolean')) throw fault('model_selection_invalid', 400);
-        if (scope === 'internal' && req.body.webSearch !== undefined && req.body.webSearch !== (input.source_intent === 'web_requested')) throw fault('model_selection_invalid',400);
+        if (!own && scope === 'internal' && req.body.webSearch !== undefined && req.body.webSearch !== (input.source_intent === 'web_requested')) throw fault('model_selection_invalid',400);
         if (req.body.webSearch === true) input.source_intent = 'web_requested';
       } else if (req.body.webSearch !== undefined) throw fault('model_selection_invalid', 400);
       const applicationKey = req.applicationKey || scope;
       const owner = req.taskOwner;
       // A known key still returns its task while draining; only new work is refused, before any upstream call.
       if (lifecycle?.draining && !tasks.store.find(owner, scope, key, input, applicationKey)) throw fault('service_draining');
+      const previous = own && tasks.store.find(owner, scope, key, input, applicationKey);
+      if (previous) return sendTask(res, tasks.store.publicTask(previous), false);
+      const ensureKind = (isOwn, conversation, upstream) => {
+        const pending = tasks.conversationTaskKind(input.conversationId, owner);
+        if (isOwnConversation(conversation, upstream) || pending === 'own') {
+          if (!isOwn) throw fault('model_selection_unavailable', 409);
+        } else if (isOwn && (pending === 'official' || upstream.sessionId || upstream.accountId ||
+          upstream.kernelVersion || conversation.turns.length)) throw fault('model_selection_unavailable', 409);
+      };
       let effectiveInput = input;
       let defaultUpstream;
       const extended = input.botContract?.retrievalPolicy === 'knowledge_agent' &&
         Boolean(input.botContract.sourceDecisionDigest) && !input.botContract.parallelPairRef;
       const contractFree = !input.botContract && !input.retrieval_policy && !input.source_intent && !input.knowledge_scope_ref;
       const web = input.source_intent === 'web_requested';
+      if (own) {
+        const conversation = conversations.require(input.conversationId, owner);
+        ensureKind(true, conversation, conversations.getUpstream(input.conversationId, owner));
+        if (input.retrieval_policy === 'knowledge_agent' && conversation.mode !== 'knowledge_agent') throw fault('conversation_mode_conflict', 409);
+        const model = ownModels.pick(input.modelSelection, web);
+        effectiveInput = { ...input, ownModel: model.name };
+      }
       if (scope === 'internal' && defaultApps.has(applicationKey) && !input.modelSelection && (extended || contractFree)) {
         const replay = tasks.store.find(owner, scope, key, input, applicationKey);
         if (replay) return sendTask(res, tasks.store.publicTask(replay), false);
         const conversation = conversations.require(input.conversationId, owner);
         const upstream = conversations.getUpstream(input.conversationId, owner);
+        ensureKind(false, conversation, upstream);
         const bound = upstream.kernelVersion === VERSION;
         const empty = !upstream.sessionId && !upstream.accountId && !upstream.kernelVersion && !conversation.turns.length;
         if (bound || (config.imapy.defaultTasksEnabled && empty &&
@@ -131,8 +153,10 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         }
       }
       const existing = input.modelSelection && tasks.store.find(req.taskOwner, scope, key, input, req.applicationKey || scope);
-      if (!existing && input.modelSelection) {
+      if (!existing && input.modelSelection && !own) {
         const kernel = app.locals.imapyKernel;
+        const conversation = conversations.require(input.conversationId, owner);
+        ensureKind(false, conversation, conversations.getUpstream(input.conversationId, owner));
         if (!kernel) throw fault('model_kernel_unavailable', 409);
         await kernel.prepare(conversations.getUpstream(input.conversationId, req.taskOwner));
       }
@@ -148,7 +172,10 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         admit(req, res, scope);
         const conversation = conversations.require(input.conversationId, req.taskOwner);
         const upstream = conversations.getUpstream(input.conversationId, req.taskOwner);
-        if (defaultUpstream) {
+        ensureKind(own, conversation, upstream);
+        if (own) {
+          ownModels.pick(input.modelSelection, web);
+        } else if (defaultUpstream) {
           if (conversation.activeRequest || tasks.hasUnfinishedConversation(input.conversationId, owner) ||
               JSON.stringify(defaultUpstream) !== JSON.stringify(upstream) ||
               (!upstream.kernelVersion && conversation.turns.length)) throw fault('conversation_busy', 409);

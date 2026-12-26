@@ -810,8 +810,8 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "237a5b1617ae8fe7d3e600926631084ffb85d5e0bcb2ed003e5ab140c296fa22",
-   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权"
+   "sha256": "557236655ca81916f0cef7a33fc891c3b342e0d468168e6747a2d2000f8e98fe",
+   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；接入自有模型和离线验收；自有模型审查修订"
   },
   {
    "path": "src/application-identity.js",
@@ -823,7 +823,10 @@
   },
   {
    "path": "src/ask-queue.js",
-   "sourceSha256": "4b42df42dd96fa683d745255ac41a6ac3c5d711edb7e553a695faeac91bba4fb"
+   "sourceSha256": "4b42df42dd96fa683d745255ac41a6ac3c5d711edb7e553a695faeac91bba4fb",
+   "changed": true,
+   "sha256": "0768d9125c026c0fcd34c5dd9358e693499da6aeb2a1b0dcfa783c137ae3130b",
+   "reason": "接入自有模型和离线验收；自有模型审查修订"
   },
   {
    "path": "src/async-account-directory.js",
@@ -872,7 +875,10 @@
   },
   {
    "path": "src/durable-qa-failure.js",
-   "sourceSha256": "df9d83630d18c33ee1aef1e197edff84147f7861ffc2a3c27aa3c1b8c5a184e7"
+   "sourceSha256": "df9d83630d18c33ee1aef1e197edff84147f7861ffc2a3c27aa3c1b8c5a184e7",
+   "changed": true,
+   "sha256": "f10ea701d99f3d32bb52fdb36642a684b9cfdc15d5472c30bacf760cb42fdaad",
+   "reason": "接入自有模型和离线验收；自有模型审查修订"
   },
   {
    "path": "src/durable-qa-jsonl.js",
@@ -885,15 +891,15 @@
    "path": "src/durable-qa-routes.js",
    "sourceSha256": "0ac6ac69079c7ea423ee7d8896936e69ebd86fb7be35c615ed8b2388d974eb5c",
    "changed": true,
-   "sha256": "0904b7973c09c026acc97e025c9ebc88fb175e0f5543c9762ab2c8b74895eaf5",
-   "reason": "补运维命令；任务列表不列正在进行的直接提问；在准备目录后再解析默认模型，保留会话检查点选择；账号和任务双向查询及收据清理"
+   "sha256": "276f1aa89461824a7d714cedc721ef1ca5023ec92388f1b2863ec2b49b02c2b7",
+   "reason": "补运维命令；任务列表不列正在进行的直接提问；在准备目录后再解析默认模型，保留会话检查点选择；账号和任务双向查询及收据清理；接入自有模型和离线验收"
   },
   {
    "path": "src/durable-qa-store.js",
    "sourceSha256": "c36a052df0edc6bd8319ee75aa0b1378316f66be02d5f6cd41a2d2f4b675f123",
    "changed": true,
-   "sha256": "c4907a73aec42a6d8083a59486475bdd79ab2db03f3ca4cea64b32776f69cd4b",
-   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者；可一次写成已发出的记录，做完即删；持锁时记下持有者；结束任务的写法供恢复共用；增加持久提交后的只读看板通知；账号和任务双向查询及收据清理"
+   "sha256": "4be9bb3f1995191cdc0dd55b8140b7882a242e722125528bd948b93bc254a119",
+   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者；可一次写成已发出的记录，做完即删；持锁时记下持有者；结束任务的写法供恢复共用；增加持久提交后的只读看板通知；账号和任务双向查询及收据清理；接入自有模型和离线验收"
   },
   {
    "path": "src/durable-qa-stream-buffer.js",
@@ -903,8 +909,8 @@
    "path": "src/durable-qa-tasks.js",
    "sourceSha256": "d4d781e7c40d210504c4b0f6558cfc06c7b25cf132f1767109113f1c131d5f9b",
    "changed": true,
-   "sha256": "9170b6aaf0c05b878effc29afffef16af6be4c76fc28c922eeadbc4a3ca68a90",
-   "reason": "改用 packages/ima-core；补运维命令；直接提问也能作为任务记录：发出前落盘，答案先存再写历史；账号和任务双向查询及收据清理"
+   "sha256": "a34caee1a00b21747773b65e94f6b90fde7ba09e297dca2c5a77d10b15dafaa0",
+   "reason": "改用 packages/ima-core；补运维命令；直接提问也能作为任务记录：发出前落盘，答案先存再写历史；账号和任务双向查询及收据清理；接入自有模型和离线验收；自有模型审查修订"
   },
   {
    "path": "src/elastic-account-scheduler.js",
@@ -1090,8 +1096,8 @@
    "path": "src/web-agent-account-directory.js",
    "sourceSha256": "295bd0b4041cc45fbe8788bd1bdbd0ba3d39de1ebf4c56b8962fdb9e028158c4",
    "changed": true,
-   "sha256": "232bfffbed98e27c1b71ef363bcb9f96c98ad70204b456885745612d040dd21e",
-   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
+   "sha256": "4403f0172e30555946be68d2b12d00b0f6b2ed2eeb1dc3f16911a91b492ae3cd",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据；接入自有模型和离线验收"
   },
   {
    "path": "src/web-agent-enrollment.js",
@@ -1718,7 +1724,8 @@
   },
   {
    "path": "source-provenance.json",
-   "reason": "本清单"
+   "reason": "本清单",
+   "sha256": "9461c8725b9541dff3645b2507b53c782cf1979bc72e652cb411879725de7165"
   },
   {
    "path": "Dockerfile.dockerignore",
@@ -1746,7 +1753,8 @@
   },
   {
    "path": "module.json",
-   "reason": "机器可读的模块说明；登记核心更新器"
+   "reason": "机器可读的模块说明；登记核心更新器",
+   "sha256": "6b5978c928eb9a4edf7d66c59d68fd5d31ff0e4de5c816d7dbef4562ec58da01"
   },
   {
    "path": "docs/MANAGEMENT.md",
@@ -1766,7 +1774,8 @@
   },
   {
    "path": "src/ops/state-files.js",
-   "reason": "数据清单与只读核对"
+   "reason": "数据清单与只读核对",
+   "sha256": "b55629c58d4fad647491579abd068a624e95564423b84dff1f312a76ce53c6f4"
   },
   {
    "path": "src/ops/service-config.js",
@@ -1774,7 +1783,8 @@
   },
   {
    "path": "src/ops/backup.js",
-   "reason": "备份与恢复"
+   "reason": "备份与恢复",
+   "sha256": "da63bcb46dd504dfd7893556920b4b3001a96ed10f60756163d7c59cf0d5a552"
   },
   {
    "path": "src/ops/fence.js",
@@ -1914,7 +1924,8 @@
   },
   {
    "path": "src/admin-board.js",
-   "reason": "只读管理看板与持久任务索引"
+   "reason": "只读管理看板与持久任务索引；自有模型审查修订",
+   "sha256": "ac7b6972d6489d7f56ef70a5397428852fb9371f6234ca40abb87b7d88c27b14"
   },
   {
    "path": "test/admin-board.test.js",
@@ -2022,7 +2033,8 @@
   },
   {
    "path": "src/trail.js",
-   "reason": "账号和任务双向查询及收据清理"
+   "reason": "账号和任务双向查询及收据清理",
+   "sha256": "9291b8679bc8b83f85aa478dfd9a2989f6f320b0dd5981c90add020c3d6b079d"
   },
   {
    "path": "test/durable-qa-capacity.test.js",
@@ -2035,6 +2047,61 @@
   {
    "path": "docs/TRAIL.md",
    "reason": "账号和任务双向查询及收据清理"
+  },
+  {
+   "path": "src/account-secret.js",
+   "reason": "抽出账号库既有信封加密，供自有模型配置复用",
+   "sha256": "2da3703e07122b2a02d974f8d6ef238d27ac1c04518ecf1e5533fc48c950c13c"
+  },
+  {
+   "path": "src/own-model/address.js",
+   "reason": "使用已核对地址连接模型，禁止重定向；自有模型审查修订",
+   "sha256": "5fb1212ee5d319388893c376d79c8c700965323dc8d3300fe1ca634c27afa813"
+  },
+  {
+   "path": "src/own-model/completion.js",
+   "reason": "实现 OpenAI 兼容流式响应的校验和取消；自有模型审查修订",
+   "sha256": "da3328bbe1e0aac5de05fd086a3bd599e760119246e7d2ca3650a999d60794ea"
+  },
+  {
+   "path": "src/own-model/library.js",
+   "reason": "参考旧实现开放接口路径、认证头和资料字段，重新实现固定预算的检索流程；自有模型审查修订",
+   "reference": {
+    "repository": "https://github.com/19Chris19/ima-qa-web-agent",
+    "commit": "3b1d308b9a143baa02911f90dceab532769dbb87",
+    "license": "MIT",
+    "files": [
+     {
+      "path": "src/ima-client.js",
+      "sha256": "3237c946a15443ad975968ead538150021817c73976e8e45de6f3b7b81b09b4b"
+     },
+     {
+      "path": "src/evidence-pack.js",
+      "sha256": "1e8ce5a5c4f432250827edf5b6e963977bf73514875ac2a453630a8c62ea40a9"
+     }
+    ]
+   },
+   "sha256": "c2adb4f8ed67b91fb7d410a3b76c53a313d2b215180bfbd72817c4644a96bad9"
+  },
+  {
+   "path": "src/own-model/store.js",
+   "reason": "持久化自有模型配置和配额",
+   "sha256": "aadc6d031dc29ff8d5e755ef2ff2168e8ee879896d7727473be3bbefe4a4e600"
+  },
+  {
+   "path": "src/own-model/service.js",
+   "reason": "自有模型的管理接口、事件和历史；自有模型审查修订",
+   "sha256": "f851c2b0a3d2efbff0731e21979aec9b5bfc8dad8af114eec0666c9fbaed2976"
+  },
+  {
+   "path": "test/own-model.test.js",
+   "reason": "使用本机假服务器验证自有模型及回退；自有模型审查修订",
+   "sha256": "d48b9929d6737eac34cca2c97f24a21a90f339770d88c3ddcb31266e9a6463e2"
+  },
+  {
+   "path": "docs/OWN_MODELS.md",
+   "reason": "说明自有模型配置、资料去向和模拟范围；自有模型审查修订",
+   "sha256": "89e4675853aa73f1e31e3b5bbeeaff11472a0a44621672ef6644dfaacb2a1e13"
   }
  ],
  "leftBehind": [

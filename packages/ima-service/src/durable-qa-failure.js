@@ -2,6 +2,12 @@
 
 // Public diagnostics are a fixed vocabulary, never upstream messages or arbitrary codes.
 const SAFE_FAILURES = new Set([
+  'own_model_invalid', 'own_model_not_found', 'own_model_limit_reached', 'own_model_is_default',
+  'own_model_key_required', 'own_model_storage_unavailable', 'own_model_address_denied', 'own_model_key_rejected',
+  'own_model_balance', 'own_model_rate_limited', 'own_model_not_available', 'own_model_timeout', 'own_model_unreachable',
+  'own_model_response_invalid', 'own_model_daily_limit', 'own_library_not_configured', 'own_library_key_rejected',
+  'own_library_not_found', 'own_library_response_invalid', 'own_library_unreachable',
+  'own_model_rejected', 'own_model_service_error', 'own_model_filtered', 'own_library_rejected',
   'model_account_unavailable', 'model_knowledge_scope_mismatch', 'model_catalog_unavailable', 'model_library_catalog_unavailable', 'model_principal_unproved', 'model_device_context_missing', 'kernel_task_route_required', 'model_selection_unavailable', 'model_kernel_unavailable', 'kernel_session_conflict', 'credential_generation_stale',
   'ima_web_auth_denied', 'ima_web_dispatch_uncertain', 'ima_web_restore_history_unproved', 'ima_web_model_unavailable',
   'upstream_headers_timeout', 'upstream_idle_timeout', 'upstream_buffer_limit',
