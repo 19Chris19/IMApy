@@ -70,6 +70,18 @@
     manager_unreachable: '更新程序没有回应', release_unverifiable: '新版本缺少校验信息，不能更新',
     drain_timeout: '还有问题没答完，这次没有更新', interrupted: '更新被中断', core_version_changed: '版本刚刚变了，请再看一眼',
     operation_in_progress: '已经有一次更新在进行', backup_failed: '备份没有成功',
+    manager_not_running: '更新程序没有在运行', release_check_failed: '连不上 GitHub，没查到新版本',
+    download_failed: '下载中断', download_idle: '下载太慢，已停止', download_timeout: '下载太慢，已停止',
+    download_too_large: '安装包过大，已拒绝', download_url_forbidden: '下载地址不可信，已拒绝',
+    archive_digest_mismatch: '安装包和 GitHub 的校验值对不上', archive_invalid: '安装包损坏',
+    archive_files_invalid: '安装包里的文件和清单对不上', archive_version_mismatch: '安装包的版本不对',
+    archive_dependencies_missing: '安装包不完整', version_exists: '这个版本的程序文件和之前的不一致',
+    version_unverified: '新版本没有验证过现在的数据', compatibility_failed: '新版本和现在的数据不兼容',
+    manager_config_location_invalid: '服务数据放在了更新目录里，不能更新', account_store_missing: '找不到账号数据',
+    config_missing: '找不到服务配置', service_unreachable: '服务没有回应', storage_unavailable: '数据存不进去，请检查磁盘',
+    disk_full: '磁盘满了', permission_denied: '没有写入权限', backup_write_failed: '备份没有写成功',
+    switch_failed: '切换版本没有成功', update_failed: '更新没有成功', start_failed: '新程序没能启动',
+    healthcheck_failed: '新程序启动后没有正常回应',
   };
   const reasonText = code => code ? REASONS[code] || `原因代码 ${code}` : '';
 

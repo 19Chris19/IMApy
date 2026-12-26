@@ -302,6 +302,7 @@ function createApp({
   // Maintenance that would send a question or start a login. Cancelling and finishing stay possible.
   // Without a configured knowledge base an added account could belong to any other one.
   app.use('/api/admin', (req, res, next) => {
+    if (req.method === 'POST' && ['/core/check', '/core/update', '/core/rollback'].includes(req.path)) return next();
     if (!(lifecycle.draining || lifecycle.setupRequired) || !['POST', 'PUT'].includes(req.method)
         || /\/(?:cancel|continue|identity|focus-window|reconcile)$/u.test(req.path)) return next();
     if (!lifecycle.draining) return res.status(503).json({ success: false, code: 'setup_required', error: SETUP_REQUIRED });
