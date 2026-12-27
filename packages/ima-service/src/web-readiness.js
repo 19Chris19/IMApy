@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const { IMAWebAgentClient } = require('./ima-web-agent-client');
 const { knowledgeAgentContractDigest } = require('./ima-knowledge-agent-contract');
 const { classifyAccountHealthError } = require('./account-health');
-const { conflict } = require('./generation-store');
+const { assertQualificationBinding, saveQualification } = require('./web-agent-account-directory');
 
 const DEFAULT_QUESTION = '请根据当前知识库概括主要主题，并引用相关资料';
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -166,7 +166,7 @@ class WebReadiness {
       if (controller.signal.aborted) throw new Error('probe_cancelled');
       try { this.sync(); } catch { throw new Error('pool_sync_failed'); }
       const config = this.directory.getPoolAccounts().find(a => a.id === id);
-      if (!config) throw conflict();
+      if (!config) throw Object.assign(new Error('qualification_binding_changed'), { code: 'qualification_binding_changed' });
       // sync can persist pool observations; bind only after those synchronous writes.
       const expected = this.directory.webQualificationBinding(id);
       const client = this.clientFactory(config);
@@ -183,17 +183,18 @@ class WebReadiness {
       const proof = { contract: knowledgeAgentContractDigest(), principalFingerprint: config.principalFingerprint,
         scope: hash(config.knowledgeBaseId), verifiedAt: new Date().toISOString(), requests, terminals };
       if (controller.signal.aborted) throw new Error('probe_cancelled');
-      await this.directory.commitWebQualification(id, proof, expected);
+      await saveQualification(() => this.directory.commitWebQualification(id, proof, expected),
+        () => assertQualificationBinding(this.directory.getAccount(id), id, expected));
       job.commitApplied = true;
       try { this.sync(); } catch { job.code = 'pool_sync_failed'; throw new Error('pool_sync_failed'); }
       job.code = 'ok';
     } catch (error) {
       observer.failed?.(error);
-      job.code = ['account_store_generation_conflict', 'account_store_locked'].includes(error.code) ? error.code :
+      job.code = ['qualification_binding_changed', 'answered_not_saved', 'account_store_generation_conflict',
+        'account_store_locked'].includes(error.code) ? error.code :
         /^probe_|^pool_sync_failed$/.test(error.message) ? error.message : classifyAccountHealthError(error);
-      if (job.code === 'account_store_generation_conflict') {
-        try { await this.directory.reload(); this.sync(); }
-        catch { job.code = 'pool_sync_failed'; }
+      if (job.code === 'qualification_binding_changed' && this.directory.persistenceReady !== false) {
+        try { this.sync(); } catch { job.code = 'pool_sync_failed'; }
       }
     } finally {
       controller.abort();
@@ -204,7 +205,11 @@ class WebReadiness {
           target.maintenanceOperation = 'qualification';
           if (!job.commitApplied) target.webQualification = null;
         }
-      } else account.maintenanceOperation = '';
+      } else {
+        for (const target of new Set([account, ...this.pool.accounts.filter(row => row.id === id)])) {
+          if (target.maintenanceOperation === 'qualification') target.maintenanceOperation = '';
+        }
+      }
       try { this.pool._notifyAvailability(); }
       catch (error) {
         if (!job.commitApplied) throw error;

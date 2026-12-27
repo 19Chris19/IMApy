@@ -3,7 +3,7 @@ const { parentPort, workerData } = require('node:worker_threads');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { WebAgentAccountDirectory } = require('./web-agent-account-directory');
+const { WebAgentAccountDirectory, lastAdminToggle } = require('./web-agent-account-directory');
 const { AirAccountDirectory } = require('./air/account-directory');
 const { commitStoreAsync, conflict, atomicPrivateWriteAsync, reconfirmStoreAsync } = require('./generation-store');
 const { persistenceDiagnostic } = require('./account-persistence-diagnostic');
@@ -79,11 +79,13 @@ function loadStats() {
     if (stats.get(row.id)?.principalFingerprint === row.principalFingerprint) stats.set(row.id, row);
   }
 }
-function snapshot() {
+function snapshot(expectedDigest) {
+  const diskDigest = digest(validateStore());
+  if (expectedDigest && diskDigest !== expectedDigest) throw conflict();
   mergeStats();
   return { store: directory.load(), pool: directory.getPoolAccounts().map(row => ({ ...row, activeRequests: 0 })),
     stats: [...stats.values()], metrics: { ...metrics }, digest: digest(directory.load()),
-    diskDigest: digest(JSON.parse(fs.readFileSync(options.storePath, 'utf8'))) };
+    diskDigest };
 }
 
 async function applyEffects(target, effects) {
@@ -135,17 +137,17 @@ async function transact(id, method, args, expectedGeneration, expectedDigest) {
       next._writeStore();
     }
   } else if (method === 'recordRuntimeStateCritical') {
-    const observation = args[0], account = next.getAccount(observation.id);
-    result = false;
-    if (account) {
-      for (const key of ['cooldownUntil', 'consecutiveErrors', 'lastError', 'disabled', 'disabledReason']) {
-        if (!(key in observation) || (['disabled', 'disabledReason'].includes(key)
-            && account.runtime.enrollmentQualificationRequired === true)) continue;
-        if (['disabled', 'disabledReason'].includes(key) && account.runtime.disabled === true) continue;
-        if (account.runtime[key] !== observation[key]) { account.runtime[key] = observation[key]; dirty = true; }
+    const { id: accountId, principalFingerprint, createdAt, adminToggle, changes } = args[0];
+    const account = next.getAccount(accountId);
+    result = Boolean(account && account.principalFingerprint === principalFingerprint && account.createdAt === createdAt);
+    if (result) {
+      const preserveDisabled = account.runtime.disabled || account.runtime.enrollmentQualificationRequired
+        || lastAdminToggle(account) !== adminToggle;
+      for (const [key, value] of Object.entries(changes)) {
+        if (['disabled', 'disabledReason'].includes(key) && preserveDisabled) continue;
+        if (account.runtime[key] !== value) { account.runtime[key] = value; dirty = true; }
       }
       if (dirty) { account.runtime.updatedAt = next.now(); next._writeStore(); }
-      result = true;
     }
   } else if (method === 'recordAnswerEvidence') {
     for (const row of args[0]) {
@@ -170,11 +172,6 @@ async function transact(id, method, args, expectedGeneration, expectedDigest) {
     if (dirty) next._writeStore();
   } else {
     if (!mutations.has(method) || typeof next[method] !== 'function') throw Error('invalid_store_operation');
-    if (method === 'applyKnowledgeAgentQualification') {
-      const expected = args[2], account = next.getAccount(args[0]);
-      if (!account || !expected || expected.digest !== digest(account)) throw conflict();
-      args[2] = { ...expected, account, events: account.events };
-    }
     result = next[method](...args);
   }
   if (dirty) {
@@ -185,7 +182,7 @@ async function transact(id, method, args, expectedGeneration, expectedDigest) {
     prepared = { id, receipt };
     const start = performance.now();
     phase = 'store_commit';
-    next.store = await commitStoreAsync(options.storePath, next.store);
+    next.store = await commitStoreAsync(options.storePath, next.store, expectedDigest);
     metrics.commits++; metrics.bytes += Buffer.byteLength(JSON.stringify(next.store));
     metrics.commitMs += performance.now() - start;
   }
@@ -201,6 +198,7 @@ async function command(message) {
   phase = 'dispatch';
   try {
     let result;
+    let snapshotDigest = expectedDigest;
     if (method === 'init') {
       phase = 'store_read';
       fs.mkdirSync(path.dirname(options.storePath), { recursive: true, mode: 0o700 });
@@ -211,12 +209,16 @@ async function command(message) {
     } else if (method === 'reload' || method === 'reconcile') {
       phase = 'reconcile';
       validateStore();
-      const disk = JSON.parse(fs.readFileSync(options.storePath, 'utf8'));
       if (method === 'reconcile') {
         const checked = await reconfirmStoreAsync(options.storePath, args[0]);
         result = { outcome: checked.outcome };
+        snapshotDigest = digest(checked.value);
       }
-      directory = new Directory(options); directory.load();
+      if (digest(validateStore()) !== snapshotDigest) throw conflict();
+      const checkedDirectory = new Directory(options);
+      checkedDirectory._writeStore = () => { throw Error('commit_outcome_unknown'); };
+      checkedDirectory.load();
+      directory = checkedDirectory;
       if (method === 'reconcile' && result.outcome === 'committed') await applyEffects(directory, args[0].effects || []);
     } else if (method === 'classifyCapturedIdentity' || method === 'matchCapturedIdentity') {
       phase = 'identity_lookup'; result = directory[method](...args);
@@ -234,8 +236,11 @@ async function command(message) {
     } else if (method === 'close') {
       parentPort.postMessage({ id, ok: true, result: null }); parentPort.close(); return;
     } else result = await transact(id, method, args, expectedGeneration, expectedDigest);
+    if (method === 'init' && args[0]?.readOnly) {
+      parentPort.postMessage({ id, ok: true }); return;
+    }
     phase = 'snapshot';
-    parentPort.postMessage({ id, ok: true, result, snapshot: snapshot(), revision });
+    parentPort.postMessage({ id, ok: true, result, snapshot: snapshot(prepared?.id === id ? prepared.receipt.after : method === 'init' ? null : snapshotDigest), revision });
   } catch (error) {
     if (prepared?.id === id && !['account_store_generation_conflict', 'account_store_locked'].includes(error.code)) error.code = 'account_store_commit_failed';
     parentPort.postMessage({ id, ok: false, error: persistenceDiagnostic(error, { operation: method, phase }) });

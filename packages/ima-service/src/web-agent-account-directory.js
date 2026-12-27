@@ -10,7 +10,48 @@ const { knowledgeAgentContractDigest } = require('./ima-knowledge-agent-contract
 const STORE_VERSION = 1;
 const DEFAULT_EVENT_LIMIT = 80;
 const PENDING_QUALIFICATION = 'pending_enrollment_qualification';
-const bindingDigest = account => crypto.createHash('sha256').update(JSON.stringify(account, (_key,value) => value && typeof value==='object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0)) : value)).digest('hex');
+const qualificationBindingChanged = () => Object.assign(new Error('qualification_binding_changed'),
+  { code: 'qualification_binding_changed', statusCode: 409 });
+
+function qualificationBinding(account) {
+  if (!account?.principalFingerprint || !account.knowledgeBaseId) throw qualificationBindingChanged();
+  return { accountId: account.id, principalFingerprint: account.principalFingerprint,
+    knowledgeBaseId: account.knowledgeBaseId, createdAt: account.createdAt, contract: knowledgeAgentContractDigest() };
+}
+
+function assertQualificationBinding(account, id, expected) {
+  const current = qualificationBinding(account);
+  if (current.accountId !== id || !expected || Object.keys(current).some(key => current[key] !== expected[key])) {
+    throw qualificationBindingChanged();
+  }
+}
+
+async function saveQualification(commit, assertBinding) {
+  let waitedForRecovery = false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assertBinding();
+    try {
+      await commit();
+      return;
+    } catch (error) {
+      if (error.code === 'qualification_binding_changed') throw error;
+      if (error.recovery) {
+        if (waitedForRecovery) break;
+        waitedForRecovery = true;
+        const result = await error.recovery;
+        if (result?.outcome === 'committed') return;
+        if (!result) break;
+      }
+    }
+  }
+  assertBinding();
+  throw Object.assign(new Error('answered_not_saved'), { code: 'answered_not_saved' });
+}
+
+function lastAdminToggle(account) {
+  const event = account.events?.findLast(event => ['account_enabled', 'account_disabled'].includes(event.type));
+  return event ? `${event.type}:${event.at}` : '';
+}
 
 function defaultAccountStorePath() {
   return path.resolve(__dirname, '..', '..', '..', 'runtime', 'ima-web-agent-accounts.json');
@@ -79,18 +120,16 @@ class WebAgentAccountDirectory {
   }
 
   webQualificationBinding(accountId) {
-    return { generation: this.load().generation, digest: bindingDigest(this._requireAccount(accountId)) };
+    return qualificationBinding(this.getAccount(accountId));
   }
 
   commitWebQualification(accountId, proof, expected) {
     this.reload();
-    if (!expected || this.store.generation !== expected.generation) throw conflict();
-    const account = this._requireAccount(accountId);
-    if (bindingDigest(account) !== expected.digest || account.id !== accountId
-        || account.runtime.disabled !== true || account.runtime.enrollmentQualificationRequired !== true
-        || !account.principalFingerprint || account.principalFingerprint !== proof.principalFingerprint
+    const account = this.getAccount(accountId);
+    assertQualificationBinding(account, accountId, expected);
+    if (account.principalFingerprint !== proof.principalFingerprint
         || proof.scope !== crypto.createHash('sha256').update(account.knowledgeBaseId).digest('hex')
-        || proof.contract !== knowledgeAgentContractDigest() || proof.requests !== 1 || proof.terminals !== 1) throw conflict();
+        || proof.contract !== expected.contract || proof.requests !== 1 || proof.terminals !== 1) throw qualificationBindingChanged();
     account.runtime.webQualification = proof;
     account.runtime.enrollmentQualificationRequired = false;
     // A bound answer proves current health; commit it atomically with admission.
@@ -1087,6 +1126,10 @@ function nullableNumber(value) {
 module.exports = {
   WebAgentAccountDirectory,
   defaultAccountStoreKeyPath,
+  lastAdminToggle,
+  qualificationBinding,
+  assertQualificationBinding,
+  saveQualification,
   defaultAccountStorePath,
   getImaPrincipalId,
   parseRuntimeEnvText,

@@ -74,12 +74,17 @@ async function atomicPrivateWriteAsync(file, text) {
   }
 }
 
-async function commitStoreAsync(file, value) {
+async function commitStoreAsync(file, value, expectedDigest) {
   // Keep the worker's lock heartbeat runnable even while filesystem I/O waits.
-  let release;
+  const release = await lockfile.lock(file, { stale: 10000, update: 2000, retries: { retries: 20, minTimeout: 25, maxTimeout: 100 } })
+    .catch(error => {
+      if (error.code === 'ELOCKED') throw conflict('account_store_locked');
+      throw Object.assign(new Error('账号库写入未完成'), { code: 'account_store_commit_failed', statusCode: 503 });
+    });
   try {
-    release = await lockfile.lock(file, { stale: 10000, update: 2000, retries: { retries: 20, minTimeout: 25, maxTimeout: 100 } });
     const disk = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+    const actual = crypto.createHash('sha256').update(JSON.stringify(disk)).digest('hex');
+    if (actual !== expectedDigest) throw conflict();
     const generation = Number(disk.generation || 0);
     if (generation !== Number(value.generation || 0)) throw conflict();
     if (disk.generation === undefined) {
@@ -89,10 +94,9 @@ async function commitStoreAsync(file, value) {
     const next = { ...value, generation: generation + 1 };
     await atomicPrivateWriteAsync(file, JSON.stringify(next, null, 2)); return next;
   } catch (error) {
-    if (error.code === 'ELOCKED') throw conflict('account_store_locked');
     if (error.code === 'account_store_generation_conflict') throw error;
     throw Object.assign(new Error('账号库写入未完成'), { code: 'account_store_commit_failed', statusCode: 503 });
-  } finally { await release?.(); }
+  } finally { await release(); }
 }
 
 async function reconfirmStoreAsync(file, receipt) {
@@ -108,7 +112,7 @@ async function reconfirmStoreAsync(file, receipt) {
     } finally { await handle.close(); }
     const parent = await fs.promises.open(path.dirname(file), 'r');
     try { await parent.sync(); } finally { await parent.close(); }
-    return { value, outcome: actual === receipt.after ? 'committed' : 'not_committed' };
+    return { value, outcome: receipt.before !== receipt.after && actual === receipt.after ? 'committed' : 'not_committed' };
   } finally { await release(); }
 }
 

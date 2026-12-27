@@ -378,7 +378,7 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "f2013e45a8a20d1d101251a24760439e2288651db474d783c77c450b8c9c78f2",
+   "sha256": "f6c23cab4d131dc7a0a99083599feb9592e121cd86f86f7f213e6472f7bbe945",
    "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录；模型范围调度、登录拒绝停派及账号健康证据；接入核心更新管理接口；账号和任务双向查询及收据清理；服务启动读取容量实测旁文件"
   },
   {
@@ -652,7 +652,10 @@
   },
   {
    "path": "scripts/test-fixtures/account-persistence-fault-worker.cjs",
-   "sourceSha256": "943a884b0f288af7904ccba64a998f01f5115b9d34965258b2eb54be67eab7a2"
+   "sourceSha256": "943a884b0f288af7904ccba64a998f01f5115b9d34965258b2eb54be67eab7a2",
+   "changed": true,
+   "sha256": "88e24f607163da6a6d5f25d2e142dc983c6dd617258f79c6d2e5e2c17eb1a4f0",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
   },
   {
    "path": "scripts/test-fixtures/persistence-bench-server.cjs",
@@ -696,7 +699,7 @@
    "path": "src/account-persistence-worker.js",
    "sourceSha256": "15362efd3fd5cd59a1822d319c749f7dff0de98629778394a9a47eb53eefc739",
    "changed": true,
-   "sha256": "22a5a739c6f7f3d9bb94dec603ed6e7c240890e8c7654bb20df92fbbd082d6e1",
+   "sha256": "39cf4e62bf09ff03ad7664264802d1ed45e4a5138e44bab8a2478c3a3ffedc62",
    "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
@@ -726,7 +729,10 @@
   },
   {
    "path": "src/air/account-directory.js",
-   "sourceSha256": "6f92e498f9011687a038cf4d7544c1b4a04c1c818e1b58fb8a4aa063db97babd"
+   "sourceSha256": "6f92e498f9011687a038cf4d7544c1b4a04c1c818e1b58fb8a4aa063db97babd",
+   "changed": true,
+   "sha256": "91f764fb6b24fed99f18f2dca384dd84a970ab9a3fc561d3624f8dd5ed0097ba",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
   },
   {
    "path": "src/air/admin-eligibility.js",
@@ -762,7 +768,10 @@
   },
   {
    "path": "src/air/knowledge-agent-qualification-job.js",
-   "sourceSha256": "da1ee00ddd146182e52a53978c1e21993442d1756bc3fbcf609f4e78f571820d"
+   "sourceSha256": "da1ee00ddd146182e52a53978c1e21993442d1756bc3fbcf609f4e78f571820d",
+   "changed": true,
+   "sha256": "794ba9ccc8e70cc1d76a3df4569d43b5b559810a4aafadc89164d57545f10136",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
   },
   {
    "path": "src/air/knowledge-agent-qualification.js",
@@ -813,7 +822,7 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "bfc94413350659eafb2c3e74d9d4a9e6c4333e7208d4d8d100653a1285f7b970",
+   "sha256": "bfdf2a27b298e8b47efc9b97c083cdfef94ba709962df949aa5c99fa2ec4d152",
    "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态；普通提问到达即暂停容量实测探针；支持网站任务调度和原 Session 续接的合成验收"
   },
   {
@@ -832,7 +841,7 @@
    "path": "src/async-account-directory.js",
    "sourceSha256": "1f2282366728acaa2815bc45ca99321a228fae4f25b914438dae542322021e7b",
    "changed": true,
-   "sha256": "927f10c43d2fb416b73cfccff2bf0f0e6547bf6c99013d770b1ce261dbfbe11f",
+   "sha256": "88af62f35f6367ad042f7c6826a9410e14e324f39f8245ad3b32de1bf6c8e0b5",
    "reason": "账号列表显示续期未确认；知识库 ID 改正后、重启之前不再写入新账号；模型范围调度、登录拒绝停派及账号健康证据"
   },
   {
@@ -929,7 +938,10 @@
   },
   {
    "path": "src/generation-store.js",
-   "sourceSha256": "bd59644ad54cdd39f88102b18421ea3b203a541d2cb2c1aba44c8cc4e6548b11"
+   "sourceSha256": "bd59644ad54cdd39f88102b18421ea3b203a541d2cb2c1aba44c8cc4e6548b11",
+   "changed": true,
+   "sha256": "5cb3b5e54b02a45d10aefa3e53a335c83a8b51955623603a569e4132ff75844c",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
   },
   {
    "path": "src/guided-deployment.js",
@@ -993,7 +1005,7 @@
    "path": "src/operations-metrics.js",
    "sourceSha256": "bb04d396a7ee58bfc190a3a2e45a52f1c616dbdd611f7af87a4bf6722430ab48",
    "changed": true,
-   "sha256": "dfc9827f8bcd0ca60de11d53777d187638dee4dcab6d3e59a8134c2f8d7888c2",
+   "sha256": "5fa689581eb2f980ba4ce63fbacef6352e78f9f3433a6fdace0cbeb4d0547e07",
    "reason": "补运维命令；新增未填知识库 ID 的拒绝原因；支持网站任务调度和原 Session 续接的合成验收"
   },
   {
@@ -1093,7 +1105,7 @@
    "path": "src/web-agent-account-directory.js",
    "sourceSha256": "295bd0b4041cc45fbe8788bd1bdbd0ba3d39de1ebf4c56b8962fdb9e028158c4",
    "changed": true,
-   "sha256": "67bd9c0626a9a8fb09cd6a089cca795218eb0d862a4f06daa3ecaabb9e402788",
+   "sha256": "3c82bae41af75180ae774035a75d58c8bf3aecf1e7d16630fecc780102884a0c",
    "reason": "模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据"
   },
   {
@@ -1107,7 +1119,7 @@
    "path": "src/web-readiness.js",
    "sourceSha256": "412607906da152143c38a5e56dadc297bfc3b9cf88bc0d746564b88e882852ff",
    "changed": true,
-   "sha256": "566dbe299b074467927c05bdd9fa3dea29ab6d25e399e8955fa043b53174fc98",
+   "sha256": "ad57390df5e65c910bafb24953726934b3731fc9ca09579e58f29759611f7844",
    "reason": "续期未确认算需要重新登录；验证时可告知问题是否已发出、因何结束，供引导接口判断，返回不变；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；正常启动间隔报告忙碌，休息与未验收仍不可用"
   },
   {
@@ -1229,7 +1241,10 @@
   },
   {
    "path": "test/air-admin-consent.test.js",
-   "sourceSha256": "4797e448931261bd0ff7c8f71f5f280b61a42f4adfad5606d694c76733e25991"
+   "sourceSha256": "4797e448931261bd0ff7c8f71f5f280b61a42f4adfad5606d694c76733e25991",
+   "changed": true,
+   "sha256": "a8ea0e3dc38f3045853d5e4f9b2bf941f2d8ee15913a9be82d3e49b340b2c8a2",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
   },
   {
    "path": "test/air-classic-knowledge-contract-proof.test.js",
@@ -1265,7 +1280,10 @@
   },
   {
    "path": "test/air-runtime.test.js",
-   "sourceSha256": "cefae1daa14fdcab1661d97d74a8c8458536f3ac206a898ee69e2a1e439e99f0"
+   "sourceSha256": "cefae1daa14fdcab1661d97d74a8c8458536f3ac206a898ee69e2a1e439e99f0",
+   "changed": true,
+   "sha256": "e43b5604656f93fe70f0ba0841395a345c0ad04e6ea8bbe09525795ed76d6fe8",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
   },
   {
    "path": "test/air-startup-acceptance.test.js",
@@ -1307,7 +1325,10 @@
   },
   {
    "path": "test/async-account-directory.test.js",
-   "sourceSha256": "21ef1db00c6a2c70be1b1730fbd796a57041d25595a42da673b4b37fb231f88b"
+   "sourceSha256": "21ef1db00c6a2c70be1b1730fbd796a57041d25595a42da673b4b37fb231f88b",
+   "changed": true,
+   "sha256": "cce3116a8a35c30a65b8cfae6c42a4aeb7f748dfe20103c818fe50b05dfa8d98",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
   },
   {
    "path": "test/auth-maintenance.test.js",
@@ -1339,7 +1360,7 @@
    "path": "test/bot-mount.test.js",
    "sourceSha256": "522a07ede7070a2e4f6c673c92eb7013da06bc3f20be4e3ff459a8ed4bdd778d",
    "changed": true,
-   "sha256": "24c1e98eb35c330ea1a748c082f65affbdceb52d96314ebdfceef118177ebbc2",
+   "sha256": "95430c1ceab4ef314892384efdd5e50af25a93aa593def3849cafb1533596f6c",
    "reason": "可在打开开关后整份重跑"
   },
   {
@@ -1429,7 +1450,10 @@
   },
   {
    "path": "test/enrollment-activation.test.js",
-   "sourceSha256": "dc12bc1bfbbe18e65437df01b0d53360b2269d6159f3a0995edd51f9a97ef242"
+   "sourceSha256": "dc12bc1bfbbe18e65437df01b0d53360b2269d6159f3a0995edd51f9a97ef242",
+   "changed": true,
+   "sha256": "34e036dc0a0aed90400830c08c80de1c2f15727552674f1d89317cc47a4e6e8b",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
   },
   {
    "path": "test/enrollment-browser-bridge.test.js",
@@ -1572,7 +1596,10 @@
   },
   {
    "path": "test/paired-runtime.test.js",
-   "sourceSha256": "73849fef4ace881c240b4530c8c7c105ad4ba9b7aa2fe6b0eb26287b9a3ff9b9"
+   "sourceSha256": "73849fef4ace881c240b4530c8c7c105ad4ba9b7aa2fe6b0eb26287b9a3ff9b9",
+   "changed": true,
+   "sha256": "6d3613a697e91149b27436f33fda80525b2e00bf3ba2c79611173ed09fa8ff32",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
   },
   {
    "path": "test/parallel-pairs.test.js",
@@ -1703,7 +1730,7 @@
    "path": "test/web-readiness.test.js",
    "sourceSha256": "5f2f31af7b9628fb3e3dda3414afbb030d1f81482b73a93eaa3c12426aec8333",
    "changed": true,
-   "sha256": "767005f95b9122dc06b23ed1e6e480550cca443527ea10e65f179d2260b2bc60",
+   "sha256": "a12b7974d80535349a2ec04644309089920b7096f01e6a7005370dbef4dfea3d",
    "reason": "模型范围调度、登录拒绝停派及账号健康证据"
   }
  ],

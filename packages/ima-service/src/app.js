@@ -120,9 +120,21 @@ function createApp({
     applicationScheduling: config.concurrency?.applicationScheduling,
   });
   app.locals.imaQaAskQueue = askQueue;
+  if (accountDirectory?.persistenceReady !== undefined && webReadiness?.sync) {
+    const onPersistenceStateChange = accountDirectory.onPersistenceStateChange;
+    accountDirectory.onPersistenceStateChange = () => {
+      // Pool sync publishes availability, which already updates queue capacity.
+      if (accountDirectory.persistenceReady) webReadiness.sync();
+      else onPersistenceStateChange?.();
+    };
+  }
+
   app.locals.askLimits = config.limits;
   app.locals.accountPoolExerciseManager = accountPoolExerciseManager || null;
-  const qualificationMaintenanceActive = () => Boolean(app.locals.knowledgeAgentQualificationManager?.isMaintenanceActive?.());
+  const qualificationMaintenanceActive = () => {
+    const manager = app.locals.knowledgeAgentQualificationManager;
+    return Boolean(manager?.isBatchMaintenanceActive ? manager.isBatchMaintenanceActive() : manager?.isMaintenanceActive?.());
+  };
   const rateLimiter = createRateLimiter(config.rateLimit);
   const internalIdempotency = config.conversations?.storePath
     ? new InternalAskIdempotency({ storePath: `${config.conversations.storePath}.internal-idempotency.json` }) : null;
@@ -203,7 +215,7 @@ function createApp({
   const deepAskAsTask = config.durableTasks?.deepAsk === true;
   lifecycle.tasks = durableTasks;
   lifecycle.tasksConfigured = durableTasksConfigured;
-  lifecycle.maintenance = () => Number(qualificationMaintenanceActive())
+  lifecycle.maintenance = () => Number(Boolean(app.locals.knowledgeAgentQualificationManager?.isMaintenanceActive?.()))
     + Number(Boolean(app.locals.accountPoolExerciseManager?.isMaintenanceActive?.()))
     + Number(Boolean(app.locals.enrollmentManager?.getActive?.()))
     // A renewed login that is not saved yet would be lost with the process.

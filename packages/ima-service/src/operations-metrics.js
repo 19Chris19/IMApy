@@ -52,12 +52,14 @@ class OperationsMetrics {
     return trace ? { ...trace } : null;
   }
   observe(context, stage, outcome) {
-    if (stage === 'admitted') { this.pending.set(context, { at: this.now(), first: null }); return; }
-    const sample = this.pending.get(context);
+    const trace = context?.askTrace || context;
+    if (!trace) return;
+    if (stage === 'admitted') { this.pending.set(trace, { at: this.now(), first: null }); return; }
+    const sample = this.pending.get(trace);
     if (!sample) return;
     if (stage === 'first_delta') { sample.first ??= this.now() - sample.at; return; }
     if (outcome !== 'failure' && !['complete', 'answer_generated'].includes(stage)) return;
-    this.pending.delete(context);
+    this.pending.delete(trace);
     const success = outcome === 'success';
     this.recordSample(success, this.now() - sample.at, sample.first);
   }

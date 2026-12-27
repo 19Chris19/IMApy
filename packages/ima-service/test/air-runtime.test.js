@@ -138,14 +138,13 @@ test('Air directory persists validated basic evidence with CAS and no fabricated
   directory.upsertCapturedAccount({ ...account('a'), requireQualification: true });
   const stored = directory.getAccount('a');
   const evidence = { ...proof('a'), principalFingerprint: stored.principalFingerprint };
-  const expected = { accountId: 'a', account: stored, events: stored.events, disabled: true,
-    activateEnrollment: true, digest: hash(JSON.stringify(stored)) };
+  const expected = { ...directory.webQualificationBinding('a'), activateEnrollment: true };
   directory.applyKnowledgeAgentQualification('a', evidence, expected);
   assert.equal(directory.getAccount('a').runtime.disabled, false);
   assert.equal(directory.getAccount('a').runtime.webQualification, null);
   directory.reload();
   assert.deepEqual(directory.getPoolAccounts()[0].knowledgeAgentQualification, evidence);
-  assert.throws(() => directory.applyKnowledgeAgentQualification('a', evidence, expected), /binding_changed/);
+  assert.throws(() => directory.applyKnowledgeAgentQualification('a', evidence, { ...expected, principalFingerprint: '0'.repeat(64) }), /binding_changed/);
 });
 
 test('Air enrollment follows runId, preserves commit receipt and cancels the exact pending run', async () => {

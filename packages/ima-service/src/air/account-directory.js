@@ -1,12 +1,10 @@
 'use strict';
 
-const crypto = require('node:crypto');
 const fs = require('node:fs');
-const { WebAgentAccountDirectory: BaseDirectory } = require('../web-agent-account-directory');
+const { WebAgentAccountDirectory: BaseDirectory, assertQualificationBinding } = require('../web-agent-account-directory');
 const { normalizeKnowledgeAgentQualification, qualificationState } = require('./knowledge-agent-qualification');
 const { knowledgeAgentContractDigest } = require('../ima-knowledge-agent-contract');
 
-const digest = account => crypto.createHash('sha256').update(JSON.stringify(account)).digest('hex');
 const conflict = () => Object.assign(new Error('qualification_binding_changed'), { code: 'qualification_binding_changed', statusCode: 409 });
 
 class AirAccountDirectory extends BaseDirectory {
@@ -50,13 +48,12 @@ class AirAccountDirectory extends BaseDirectory {
   }
 
   applyKnowledgeAgentQualification(accountId, proof, expected) {
-    const account = this._requireAccount(accountId);
-    if (!expected || account.id !== accountId || expected.accountId !== accountId
-        || expected.account !== account || expected.events !== account.events
-        || expected.disabled !== (account.runtime.disabled === true) || expected.digest !== digest(account)) throw conflict();
-    const activate = expected.activateEnrollment === true;
-    if (activate && (!expected.disabled || !['pending_enrollment_qualification',
-      ...(proof.level === 'basic' ? ['migration_verification_required'] : [])].includes(account.runtime.disabledReason))) throw conflict();
+    this.reload();
+    const account = this.getAccount(accountId);
+    assertQualificationBinding(account, accountId, expected);
+    const activate = expected.activateEnrollment === true && account.runtime.disabled === true
+      && ['pending_enrollment_qualification', ...(proof.level === 'basic' ? ['migration_verification_required'] : [])]
+        .includes(account.runtime.disabledReason);
     this.commitQualifications([{ account, proof, activate }]);
     return { policy: 'knowledge_agent', qualified: true };
   }

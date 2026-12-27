@@ -4,6 +4,17 @@ const fs = require('node:fs');
 let method, fired = false, syncCount = 0;
 parentPort.on('message', message => { method = message.method; });
 const trigger = () => !fired && method === (workerData.faultMethod || 'setDisabled');
+const readFile = fs.promises.readFile.bind(fs.promises);
+fs.promises.readFile = (...args) => {
+  if (trigger() && workerData.fault === 'external_same_generation' && args[0] === workerData.options.storePath) {
+    fired = true;
+    const store = JSON.parse(fs.readFileSync(args[0], 'utf8'));
+    store.accounts[0].runtime.disabled = true;
+    store.accounts[0].runtime.disabledReason = 'synthetic-external';
+    fs.writeFileSync(args[0], JSON.stringify(store));
+  }
+  return readFile(...args);
+};
 const open = fs.promises.open.bind(fs.promises);
 fs.promises.open = async (...args) => {
   const handle = await open(...args), sync = handle.sync.bind(handle);

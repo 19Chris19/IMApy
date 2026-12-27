@@ -18,7 +18,7 @@ async function fixture(t, { air = true, disabled = false } = {}) {
       disabledReason: account.runtime.disabledReason, knowledgeAgentQualification: account.runtime.knowledgeAgentQualification }],
     listAccounts: () => [{ ...account, health: { status: 'ready' } }],
     applyKnowledgeAgentQualification(id, proof, binding) {
-      assert.equal(id, account.id); assert.equal(binding.account, account);
+      assert.equal(id, account.id); assert.equal(binding.principalFingerprint, account.principalFingerprint);
       applied.push({ proof, activateEnrollment: binding.activateEnrollment });
       account.runtime.knowledgeAgentQualification = proof;
     },
