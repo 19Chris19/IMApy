@@ -285,7 +285,7 @@ function projectKnowledgeHistory(payload, expectedSessionId, expectedKnowledgeBa
 // Both observed knowledge paths store ordered fragments, including repeated
 // block IDs. Scope/identity validation belongs to the distinct outer contracts;
 // share only decoding, never manufacture a bound-session wrapper for an Agent.
-function projectKnowledgeHistoryTurns(session, kb, { allowScopedExtensions = false } = {}) {
+function projectKnowledgeHistoryTurns(session, kb, { allowScopedExtensions = false, scopedHistory = false } = {}) {
   if (typeof session.is_msgs_end !== 'boolean' || !Array.isArray(session.msgs) || session.msgs.length > 5) fail('ima_web_history_invalid');
   const clients = new Set(), messages = new Set(), scopeRef = knowledge.hash(kb);
   const turns = session.msgs.map(msg => {
@@ -335,14 +335,22 @@ function projectKnowledgeHistoryTurns(session, kb, { allowScopedExtensions = fal
         for (const key of ['Message','Tips']) if (Object.hasOwn(value,key)) historyText(value[key], key === 'Tips' ? 2048 : 512 * 1024);
         continue;
       }
-      if (!['fileList','referenceIndexes'].includes(block.Type)) {
+      const fileContent = scopedHistory && block.Type === 'fileContent';
+      if (!fileContent && !['fileList','referenceIndexes'].includes(block.Type)) {
         unsupported ||= !allowScopedExtensions || !isOpaqueScopedExtension(block);
         unknownTypes.push(block.Type);
         for (const key of Object.keys(block)) if (!['Id', 'Type', 'Data'].includes(key)) unknownFields.push(key);
         continue;
       }
+      // History also stores completed cards without the live update marker.
+      const data = fileContent && !Object.hasOwn(block, 'UpdateType') ? { ...block, UpdateType: 'update' } : block;
       let event;
-      try { event = normalizeIMAWebAgentEvent({eventName:'STRUCTURED_BLOCK',data:block}, seenSources, {
+      try { event = normalizeIMAWebAgentEvent({eventName:'STRUCTURED_BLOCK',data}, seenSources, {
+        allowScopedExtensions,
+        onStructureDiagnostic() {
+          unknownTypes.push(block.Type);
+          unknownFields.push(...Object.keys(block));
+        },
         knowledgeScopeRef: scopeRef, thinkingBlocks:'phase_only_v1', sourceClassifier:(item, context = {}) => classifyIMAKnowledgeAgentSource(item, {
           expectedKnowledgeScopeRef:scopeRef,sourceEventName:typeof context === 'string' ? context : context.sourceEventName || context.eventName || '',
         }).kind,
@@ -397,7 +405,7 @@ function projectScopedAgentHistory(payload, expectedSessionId, expectedKnowledge
     }
     modelType(question.model_type);
   }
-  const turns = projectKnowledgeHistoryTurns(session, kb, options).map(turn => ({ ...turn,
+  const turns = projectKnowledgeHistoryTurns(session, kb, { ...options, scopedHistory: true }).map(turn => ({ ...turn,
     scopeEvidence:'per_turn_command14_and_knowledge_id',modelSelectionEvidence:'reported_mode_type_only' }));
   return freeze({sessionId:session.id,kind:'scoped_agent',knowledgeBaseId:kb,turns,isEnd:session.is_msgs_end,requestLimit:5,
     paginationSupported:false,continuationAuthorized:false,identityVerified:false,ordering:'upstream',

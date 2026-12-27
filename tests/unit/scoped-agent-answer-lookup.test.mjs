@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import core from '../../packages/ima-core/index.js';
+import protocol from '../../packages/ima-core/src/ima-upstream-protocol.js';
 import { kb, makeUpstream, sse, wire } from '../helpers/sdk-fixture.mjs';
 
 const { IMAWebProtocolClient, isScopedAgentCheckpointTransition } = core;
@@ -188,6 +190,85 @@ test('stored source blocks and normal streaming yield the same citations, source
   assert.deepEqual(found.sources, sources);
   assert.equal(askCount(upstream), 1);
 });
+
+test('proved history fileContent cards with and without an update marker preserve the complete answer', async () => {
+  const list = JSON.parse(readFileSync(new URL('../fixtures/web/scoped-web-file-list-type3.json', import.meta.url))).event.data;
+  const content = (id, withUpdate) => ({ Id: id, Type: 'fileContent', ...(withUpdate ? { UpdateType: 'update' } : {}),
+    Data: { file_content: { description: '', status: 2, tool_id: 'synthetic-tool',
+      media: { title: id, logo: '', type: 2, jumpUrl: 'https://example.test/' + id } } } });
+  const answer = 'Synthetic [7](@index-ref?id=91).';
+  const refs = { Id: 'synthetic-refs', Type: 'referenceIndexes', Data: { reference_indexes: { indexes: {
+    91: { type: 1, title: 'Synthetic cited page', jump_url: 'https://example.test/cited', content: 'Synthetic excerpt' },
+  } } } };
+  const { client, library, checkpoint, upstream } = await pendingTurn({ answer, blocks: [
+    list, content('synthetic-content-with-update', true), content('synthetic-content-without-update', false), refs,
+  ] });
+  assert.throws(() => protocol.normalizeIMAWebAgentEvent({
+    eventName: 'STRUCTURED_BLOCK', data: content('synthetic-live', false),
+  }), { code: 'protocol_variant_unrecognized' });
+  for (const reconcileTerminal of [false, true]) {
+    const found = await client.lookUpScopedAgentAnswer({ checkpoint, library, reconcileTerminal });
+    assert.equal(found.status, 'answered');
+    assert.equal(found.answer, answer);
+    assert.equal(found.structureDiagnostic, undefined);
+    assert.deepEqual(found.citationMap['index:91'].displayNumbers, ['7']);
+    assert.equal(found.citationMap['index:91'].sources[0].url, 'https://example.test/cited');
+    for (const title of ['synthetic-content-with-update', 'synthetic-content-without-update']) {
+      assert.ok(found.sources.some(source => source.title === title));
+    }
+    const fresh = await connect(upstream.fetch);
+    const history = await fresh.client.getScopedAgentSessionHistory({ sessionId: checkpoint.sessionId, library: fresh.library });
+    assert.equal(history.turns[0].completionStatus, 'succeeded');
+    assert.equal(fresh.client.restoreScopedAgentSession({ history, library: fresh.library,
+      checkpoint: found.checkpoint }).sessionId, checkpoint.sessionId);
+  }
+  assert.equal(askCount(upstream), 1);
+});
+
+for (const [type, key] of [['fileContent', 'file_content'], ['fileList', 'file_list']]) {
+  test('scoped stream and recovery skip a changed ' + type + ' without admitting it as a source', async () => {
+    const card = { Id: 'synthetic-card', Type: type, UpdateType: 'update',
+      Data: { [key]: { description: 'Synthetic private value', status: 2, NewShape: { Title: 'Private value' } } } };
+    const upstream = makeUpstream({ reply: () => new Response(sse([
+      ['STRUCTURED_BLOCK', card], ['MESSAGE', { Text: 'Synthetic answer' }], ['COMPLETED', { Code: 0 }],
+    ])) });
+    const { client, create } = await connect(upstream.fetch);
+    const notes = [];
+    const events = await ask(client, await create(), { onStructureDiagnostic: note => notes.push(note) });
+    assert.equal(events.filter(row => row.type === 'delta').map(row => row.text).join(''), 'Synthetic answer');
+    assert.equal(events.filter(row => row.type === 'done').length, 1);
+    assert.ok(events.every(row => row.type !== 'sources'));
+    assert.deepEqual(notes, [{
+      events: { names: ['STRUCTURED_BLOCK'], omitted: 0 }, blocks: { names: [type], omitted: 0 },
+      fields: { names: ['Id', 'Type', 'UpdateType', 'Data'], omitted: 0 },
+    }]);
+    assert.equal(askCount(upstream), 1);
+
+    const pending = await pendingTurn({ blocks: [card] });
+    assert.equal((await pending.client.lookUpScopedAgentAnswer(pending)).status, 'missing');
+    const found = await pending.client.lookUpScopedAgentAnswer({ ...pending, reconcileTerminal: true });
+    assert.equal(found.status, 'answered');
+    assert.deepEqual(found.sources, []);
+    assert.deepEqual(found.structureDiagnostic.blocks.names, [type]);
+    assert.equal(askCount(pending.upstream), 1);
+  });
+
+  for (const extra of ['Text', 'Error']) {
+    test(type + ' with an extra ' + extra + ' in Data still fails', async () => {
+      const block = { Id: 'synthetic-card', Type: type, UpdateType: 'update',
+        Data: { [key]: { status: 2 }, [extra]: 'synthetic value' } };
+      const upstream = makeUpstream({ reply: () => new Response(sse([
+        ['STRUCTURED_BLOCK', block], ['MESSAGE', { Text: 'Synthetic answer' }], ['COMPLETED', { Code: 0 }],
+      ])) });
+      const { client, create } = await connect(upstream.fetch);
+      await assert.rejects(ask(client, await create()), { code: 'protocol_variant_unrecognized' });
+      const pending = await pendingTurn({ blocks: [block] });
+      const checked = await pending.client.lookUpScopedAgentAnswer({ ...pending, reconcileTerminal: true });
+      assert.equal(checked.status, 'terminal');
+      assert.equal(checked.answer, undefined);
+    });
+  }
+}
 
 test('scoped stream skips opaque extension frames and preserves one successful answer', async () => {
   const upstream = makeUpstream({ reply: () => new Response(sse([

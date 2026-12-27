@@ -15,8 +15,8 @@
     {
       "file": "packages/ima-core/src/ima-web-protocol-client.js",
       "originalSha256": "420b09e44583ae4dd60b56eb1ec765a9baa88ec745e22361f5db25c27b1eac8a",
-      "currentSha256": "f1d500e21b809530824106c3c168265791eb5e2bd1121543455cb0bac10cfa07",
-      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration. Filter the official built-in model catalog per row while preserving model references and the catalog digest format; synthetic only. Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only. Reconcile a scoped pending attempt from exact read-only Session history. Synthetic only. Add scoped Session continuation and bounded redacted structure diagnostics. Synthetic only."
+      "currentSha256": "8b49f655b443237c84143dfc913a0bd6db2d41a6e235d0ea1f7386f79d0e56c8",
+      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration. Filter the official built-in model catalog per row while preserving model references and the catalog digest format; synthetic only. Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only. Reconcile a scoped pending attempt from exact read-only Session history. Synthetic only. Add scoped Session continuation and bounded redacted structure diagnostics. Synthetic only. Recognize proved scoped history fileContent and diagnose incompatible display card interiors without granting source evidence."
     },
     {
       "file": "packages/ima-core/src/scoped-agent-checkpoint.js",
@@ -45,8 +45,8 @@
     {
       "file": "packages/ima-core/src/ima-upstream-protocol.js",
       "originalSha256": "accd2179ae58ab058337796803b32ecbc911ec6290c80945f63017df1780dded",
-      "currentSha256": "3a27dfb60ee6264ce902a65fe86d0af78296584091134c0eccabe3509d170143",
-      "reason": "Share context-envelope selection across citation, knowledge and source projections; deduplicate independently of citation keys; join a same-kind reference without ID/URL to an identified source only when its exact name has one candidate; require exact source-type values and keep unproved references out of source counts. Preserve bounded opaque cards and explicit reference associations. Add scoped Session continuation and bounded redacted structure diagnostics. Synthetic only."
+      "currentSha256": "e141ab3d22bf7f651696055ff1bf6c665f4d989ed593825b4bbc22821cdd80cb",
+      "reason": "Share context-envelope selection across citation, knowledge and source projections; deduplicate independently of citation keys; join a same-kind reference without ID/URL to an identified source only when its exact name has one candidate; require exact source-type values and keep unproved references out of source counts. Preserve bounded opaque cards and explicit reference associations. Add scoped Session continuation and bounded redacted structure diagnostics. Synthetic only. Recognize proved scoped history fileContent and diagnose incompatible display card interiors without granting source evidence."
     },
     {
       "file": "packages/ima-core/src/ima-knowledge-agent-contract.js",

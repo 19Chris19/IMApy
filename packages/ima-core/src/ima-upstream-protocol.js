@@ -222,13 +222,24 @@ function streamStructure(event) {
   };
 }
 
+function isScopedFileCardEnvelope(block) {
+  if (!block || typeof block !== 'object' || Array.isArray(block) ||
+      !Object.keys(block).every(key => ['Id', 'Type', 'Data', 'UpdateType'].includes(key)) ||
+      !boundedControlString(block.Id, 512)) return false;
+  const key = block.Type === 'fileContent' ? 'file_content' : block.Type === 'fileList' ? 'file_list' : null;
+  if (!key || !block.Data || !exactKeys(block.Data, [key])) return false;
+  const card = block.Data[key];
+  return Boolean(card && typeof card === 'object' && !Array.isArray(card));
+}
+
 function normalizeStreamEvent(event, seenSources, options) {
   try { return normalizeIMAWebAgentEvent(event, seenSources, options); }
   catch (error) {
     if (error instanceof IMAUpstreamProtocolError) {
       if (error.code === 'protocol_variant_unrecognized') {
         const diagnostic = streamStructure(event);
-        if (options.allowScopedExtensions && eventFamilyFromName(canonicalEventName(event), event.data, options) === 'unknown' &&
+        if (options.allowScopedExtensions && !['fileContent', 'fileList'].includes(event.data?.Type) &&
+            eventFamilyFromName(canonicalEventName(event), event.data, options) === 'unknown' &&
             !SCOPED_EXTENSIONS.semanticEvent.test(String(event.eventName).replace(/[_\s-]/gu, '')) &&
             isOpaqueScopedExtension(event.data)) {
           try { options.onStructureDiagnostic?.(diagnostic); } catch {}
@@ -302,6 +313,12 @@ function normalizeIMAWebAgentEvent(event, seenSources = new Set(), options = {})
   }
   if (eventFamily === 'unknown') {
     observeEventDescriptor(options.onUnknownEventDescriptor, event, options);
+    if (options.allowScopedExtensions &&
+        String(canonicalEventName(event)).replace(/[_\s-]/gu, '').toLowerCase() === 'structuredblock' &&
+        isScopedFileCardEnvelope(event.data)) {
+      try { options.onStructureDiagnostic?.(streamStructure(event)); } catch {}
+      return { type: 'control' };
+    }
     throw new IMAUpstreamProtocolError('protocol_variant_unrecognized');
   }
   if (eventFamily === 'control') {

@@ -313,13 +313,46 @@ for (const [scenario, partial, hidden, broken, status, sends] of [
   });
 }
 
+function addHistoryFileContent({ session }) {
+  for (const { qa_msg: turn } of session.msgs) {
+    turn.format_answer.block_list.push(JSON.stringify({
+      Id: 'synthetic-content', Type: 'fileContent',
+      Data: { file_content: { description: '', status: 2, tool_id: 'synthetic-tool',
+        media: { title: 'Synthetic file', logo: '', type: 2, jumpUrl: 'https://example.test/file' } } },
+    }));
+  }
+}
+
+test('website: a broken upstream stream recovers the remaining answer from history with fileContent', {
+  skip: !websiteRepo, timeout: 20000,
+}, async t => {
+  const site = await setup(t, { settings: fast, editHistory: addHistoryFileContent,
+    beforeAnswer(_account, body, upstream) {
+      answered(body, upstream);
+      const frames = sse([['MESSAGE', { Text: 'Synthetic answer:' }]]);
+      return new Response(frames, { headers: { 'content-type': 'text/event-stream',
+        'content-length': String(Buffer.byteLength(frames) + 1), connection: 'close' } });
+    },
+  });
+  const done = await useWebsite(site, 'recover file card history');
+  assert.equal(done.task.status, 'succeeded');
+  assert.equal(done.text, answer('recover file card history'));
+  assert.equal(site.provider.arrivals.length, 1);
+  assert.equal(site.provider.historyReads.length, 1);
+  const snapshot = await site.client.read(done.id);
+  const deltas = snapshot.snapshot.events.filter(row => row.event === 'delta').map(row => row.data.text);
+  assert.equal(deltas[0], 'Synthetic answer:');
+  assert.equal(deltas.join(''), done.text);
+  t.diagnostic('one QA, one history read; snapshot contains the original prefix and recovered suffix');
+});
+
 test('website: next question stays in Session after stop, reconnect and service restart', {
   skip: !websiteRepo, timeout: 30000,
 }, async t => {
   let release;
   const paused = new Promise(resolve => { release = resolve; });
   t.after(release);
-  const site = await setup(t, { settings: fast, beforeAnswer(_account, body, upstream) {
+  const site = await setup(t, { settings: fast, editHistory: addHistoryFileContent, beforeAnswer(_account, body, upstream) {
     if (body.question === 'stop this question') {
       const completed = answered(body, upstream);
       return paused.then(() => completed);
