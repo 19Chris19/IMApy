@@ -394,11 +394,11 @@
     el('span', { class: 'sr' }, `正在答 ${row.answering?.count || 0} 题，最多同时 ${row.limit} 题`));
   // What an account can be used for. Each part stands on its own: a working login says nothing about the website's model.
   const PARTS = [['login', '登录'], ['knowledge', '知识库'], ['website', '网站']];
-  const PART_OK = { login: '有效', knowledge: '看得到，试答通过', website: '默认模型能用' };
+  const PART_OK = { login: '有效', knowledge: '看得到，能答', website: '默认模型能用' };
   // Resting passes by itself, so it is not shown as something broken.
   const partTone = part => part.ok === true ? 'ok' : part.ok === false && part.reason !== 'account_resting' ? 'warn' : 'rest';
   const partIcon = part => icon({ ok: 'yes', warn: 'no', rest: 'dash' }[partTone(part)]);
-  const PART_WHY = { core_update: '更新核心', service_stopped: '服务停了', storage_unavailable: '数据存不下来', no_ready_account: '没有可用账号', queue_waiting: '问题在排队', running_on_backup: '兜底账号在答', device_context_missing: '缺设备信息，重新扫码补上', login_expired: '登录失效', account_disabled: '账号停用了', account_resting: '歇着，稍后恢复', principal_unproved: '要重新扫码', catalog_unavailable: '还没读到模型',
+  const PART_WHY = { core_update: '更新核心', service_stopped: '服务意外停了', service_stopped_normally: '停机维护', storage_unavailable: '数据存不下来', no_ready_account: '没有可用账号', queue_waiting: '问题在排队', running_on_backup: '兜底账号在答', device_context_missing: '缺设备信息，重新扫码补上', login_expired: '登录失效', account_disabled: '账号停用了', account_resting: '歇着，稍后恢复', principal_unproved: '要重新扫码', catalog_unavailable: '还没读到模型',
     knowledge_base_unavailable: '看不到知识库', qualification_required: '还没试答通过', model_hidden: '默认模型没打开', model_unavailable: '没有默认模型', model_refused: 'IMA 不让它用默认模型', refresh_unconfirmed: '续期没有得到确认', account_unavailable: '账号暂时不能用' };
   const partWhy = code => PART_WHY[code] || reasonText(code);
   const partText = (id, part) => part.ok === true ? PART_OK[id] : part.reason ? partWhy(part.reason) : part.ok === false ? '不能用' : '还没核对';
