@@ -223,6 +223,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       createdAt: timestamp(job.createdAt), expiresAt: timestamp(job.createdAt + (job.scenario === 'expired' ? 4200 : 300_000)),
       failure: step === 'failed' ? { code: expired ? 'enrollment_expired' : 'qualification_failed',
         canRetryInPlace: false, canRestart: expired } : null,
+      ...(step === 'done' && job.scenario === 'partial' && { deviceBackfillPending: true }),
       result: step === 'done' || (step === 'failed' && failed) ? { login: 'saved', knowledge: failed ? 'failed' : 'passed', website: failed ? 'qualification_required' : job.scenario === 'partial' ? 'device_context_missing' : 'available', complete: step === 'done' && job.scenario !== 'partial' } : null, detail: '模拟扫码，无真实登录' };
   }
 

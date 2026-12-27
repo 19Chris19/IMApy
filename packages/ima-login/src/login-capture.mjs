@@ -8,7 +8,7 @@ import { IMA_ORIGIN, LOGIN_SNAPSHOT_EXPRESSION, assertDeviceModuleURL, deviceCap
 //   cookies(timeoutMs) -> cookies of the IMA origin
 // and reports every request of the login page through observeRequest().
 export function createLoginCapture({ evaluate, cookies, userAgent, deviceCaptureTimeoutMs = 25000,
-  allowDeviceTimeout = false, onProgress = () => {} }) {
+  allowDeviceTimeout = false, allowDeviceFailure = false, deviceSetupFailed = false, onProgress = () => {} }) {
   let carrier, observationError, deadline, bounded = false, initialAccount, capturedDevice, result;
   // Once an account is seen, every further step shares one deadline.
   const budget = (maximum = 10000) => {
@@ -47,6 +47,7 @@ export function createLoginCapture({ evaluate, cookies, userAgent, deviceCapture
       initialAccount = credentials.accountInfo; deadline = Date.now() + deviceCaptureTimeoutMs;
       onProgress('capturing_device_context');
     }
+    if (deviceSetupFailed) fail('login_device_setup_failed');
     if (!capturedDevice) {
       if (!Array.isArray(snapshot.modules) || snapshot.modules.length > 1) fail('login_device_resource_ambiguous');
       if (!snapshot.modules.length) return wait;
@@ -78,7 +79,9 @@ export function createLoginCapture({ evaluate, cookies, userAgent, deviceCapture
       if (result) return result;
       try { return await advance(); }
       catch (error) {
-        if (!allowDeviceTimeout || !initialAccount || error.code !== 'login_device_context_timeout') throw error;
+        const timedOut = allowDeviceTimeout && error.code === 'login_device_context_timeout';
+        const missing = allowDeviceFailure && ['login_device_context_failed', 'login_device_setup_failed'].includes(error.code);
+        if (!initialAccount || (!timedOut && !missing)) throw error;
         const snapshot = await evaluate(LOGIN_SNAPSHOT_EXPRESSION, { timeoutMs: 10000 });
         if (snapshot?.origin !== IMA_ORIGIN) fail('login_device_origin_changed');
         const credentials = await readCredentials(snapshot, 10000);
@@ -87,7 +90,7 @@ export function createLoginCapture({ evaluate, cookies, userAgent, deviceCapture
         if (snapshot.modules.length) assertDeviceModuleURL(snapshot.modules[0]);
         if (carrier && !sameAccount(carrier.account, credentials.accountInfo)) fail('login_device_identity_unproved');
         if (capturedDevice && carrier) verifyDeviceCapture(capturedDevice, carrier, credentials.accountInfo, userAgent);
-        result = { credentials, deviceContextMissing: true };
+        result = { credentials, deviceContextMissing: true, deviceContextIssue: error.code };
         return result;
       }
     },

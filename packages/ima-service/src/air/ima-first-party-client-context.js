@@ -2,6 +2,8 @@
 
 const { chromium } = require('playwright-core');
 const { createHash } = require('node:crypto');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { ENROLLMENT_BROWSER_ARGS, enrollmentChromiumSandbox } = require('../enrollment-browser-bridge');
 const {
   observeImaClientIdentity,
   requireImaClientIdentity,
@@ -10,6 +12,9 @@ const {
 const IMA_WEB_BASE_URL = 'https://ima.qq.com';
 const DEFAULT_CONTEXT_MAX_AGE_MS = 15_000;
 const DEFAULT_CAPTURE_TIMEOUT_MS = 25_000;
+const INVALID_REFRESH_TOKEN = 'invalid-background-device-read';
+const QA_PATH = '/cgi-bin/assistant/qa';
+const AUTH_LOGIN_PREFIX = '/cgi-bin/auth_login/';
 
 class IMAFirstPartyClientContextProvider {
   constructor(options = {}) {
@@ -80,37 +85,60 @@ class IMAFirstPartyClientContextProvider {
 }
 
 async function captureFirstPartyClientContext(options = {}) {
-  options.signal?.throwIfAborted();
+  const { backgroundDeviceRead } = options;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CAPTURE_TIMEOUT_MS;
+  const signal = backgroundDeviceRead
+    ? AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(options.signal ? [options.signal] : [])])
+    : options.signal;
+  signal?.throwIfAborted();
   const account = options.account || {};
   const cookie = parseCookieHeader(account.headers?.['x-ima-cookie'] || account.headers?.cookie || '');
-  const auth = firstPartyAccountInfo(cookie, account);
+  const auth = firstPartyAccountInfo(cookie, account, backgroundDeviceRead ? INVALID_REFRESH_TOKEN : undefined);
   if (!options.browserPath) throw contextError('ima_client_context_browser_unavailable');
+  const login = backgroundDeviceRead ? await import('../../../ima-login/src/login-device-context.mjs') : null;
+  signal?.throwIfAborted();
 
   const browser = await chromium.launch({
     headless: true,
     executablePath: options.browserPath,
-    timeout: options.timeoutMs,
-    args: ['--no-first-run', '--no-default-browser-check'],
+    timeout: backgroundDeviceRead ? Math.min(timeoutMs, 5000) : options.timeoutMs,
+    args: [...ENROLLMENT_BROWSER_ARGS],
+    ...(backgroundDeviceRead && enrollmentChromiumSandbox(true)),
+  }).catch(error => {
+    if (!backgroundDeviceRead) throw error;
+    throw contextError('ima_client_context_browser_unavailable');
   });
-  const abort = () => { void browser.close().catch(() => {}); };
-  options.signal?.addEventListener('abort', abort, { once: true });
+  let closing, identityObserver, unexpectedQa = false, authenticationBlocked = false;
+  const close = () => closing ||= browser.close().catch(() => {});
+  const abort = () => { void close(); };
+  signal?.addEventListener('abort', abort, { once: true });
   try {
-    options.signal?.throwIfAborted();
-    const context = await browser.newContext();
-    const identityObserver = observeImaClientIdentity(context);
+    signal?.throwIfAborted();
+    const context = backgroundDeviceRead ? await browser.newContext({ serviceWorkers: 'block' }) : await browser.newContext();
+    identityObserver = backgroundDeviceRead
+      ? observeDeviceReadIdentity(context, login, auth)
+      : observeImaClientIdentity(context);
     const page = await context.newPage();
-    await page.addInitScript(({ accountInfo }) => {
-      localStorage.setItem(
-        'ima-universal-local-storage-accountInfo',
-        JSON.stringify(accountInfo),
-      );
-    }, { accountInfo: auth });
-
-    let unexpectedQa = false;
-    await page.route('**/cgi-bin/assistant/qa', async (route) => {
-      unexpectedQa = true;
-      await route.abort('blockedbyclient');
-    });
+    if (backgroundDeviceRead) {
+      await page.addInitScript(({ accountInfo, origin }) => {
+        if (window === window.top && location.origin === origin) {
+          localStorage.setItem('ima-universal-local-storage-accountInfo', JSON.stringify(accountInfo));
+        }
+      }, { accountInfo: auth, origin: IMA_WEB_BASE_URL });
+      await context.route(url => protectedDeviceReadPath(url), async route => {
+        if (new URL(route.request().url()).pathname === QA_PATH) unexpectedQa = true;
+        else authenticationBlocked = true;
+        await route.abort('blockedbyclient');
+      });
+    } else {
+      await page.addInitScript(({ accountInfo }) => {
+        localStorage.setItem('ima-universal-local-storage-accountInfo', JSON.stringify(accountInfo));
+      }, { accountInfo: auth });
+      await page.route('**/cgi-bin/assistant/qa', async (route) => {
+        unexpectedQa = true;
+        await route.abort('blockedbyclient');
+      });
+    }
 
     await page.goto(IMA_WEB_BASE_URL, {
       waitUntil: 'domcontentloaded',
@@ -124,7 +152,7 @@ async function captureFirstPartyClientContext(options = {}) {
       { timeout: options.timeoutMs },
     );
     const qimeiUrl = String(await qimeiResource.jsonValue());
-    const { deviceCaptureExpression } = await import('../../../ima-login/src/login-device-context.mjs');
+    const { deviceCaptureExpression } = login || await import('../../../ima-login/src/login-device-context.mjs');
     let expression;
     try {
       expression = deviceCaptureExpression(qimeiUrl);
@@ -134,8 +162,7 @@ async function captureFirstPartyClientContext(options = {}) {
     const value = await page.evaluate(expression);
     if (unexpectedQa) throw contextError('ima_client_context_unexpected_qa');
     if (!value) throw contextError('ima_client_context_capture_failed');
-    const identity = await waitForObservedIdentity(identityObserver, options.timeoutMs);
-    identityObserver.close();
+    const identity = backgroundDeviceRead ? await identityObserver.read(signal) : await waitForObservedIdentity(identityObserver, options.timeoutMs);
     if (
       identity['IMA-Q36'] !== value.q36
       || identity['IMA-GUID'] !== `guid-${value.q36}`
@@ -143,12 +170,56 @@ async function captureFirstPartyClientContext(options = {}) {
     ) {
       throw contextError('ima_client_context_identity_mismatch');
     }
-    options.signal?.throwIfAborted();
+    signal?.throwIfAborted();
+    if (unexpectedQa) throw contextError('ima_client_context_unexpected_qa');
     return { identity, userAgent: value.userAgent, deviceInfo: value.deviceInfo };
+  } catch (error) {
+    if (backgroundDeviceRead && authenticationBlocked && !identityObserver?.hasCarrier()
+      && (signal.aborted || error?.name === 'TimeoutError')) throw contextError('ima_client_context_carrier_missing');
+    if (backgroundDeviceRead && error?.code !== 'ima_client_context_carrier_missing') signal.throwIfAborted();
+    throw error;
   } finally {
-    options.signal?.removeEventListener('abort', abort);
-    await browser.close().catch(() => {});
+    signal?.removeEventListener('abort', abort);
+    if (!backgroundDeviceRead) identityObserver?.close();
+    await close();
+    if (backgroundDeviceRead) {
+      identityObserver?.close();
+      if (unexpectedQa) throw contextError('ima_client_context_unexpected_qa');
+      if (identityObserver?.hasMismatch()) throw contextError('ima_client_context_identity_mismatch');
+    }
   }
+}
+
+function protectedDeviceReadPath(url) {
+  return url.hostname === 'ima.qq.com' && (url.pathname === QA_PATH || url.pathname.startsWith(AUTH_LOGIN_PREFIX));
+}
+
+function observeDeviceReadIdentity(context, login, auth) {
+  let identity, mismatched = false;
+  const onRequest = request => {
+    try {
+      const url = new URL(request.url());
+      if (url.origin !== IMA_WEB_BASE_URL || !url.pathname.startsWith('/cgi-bin/') || protectedDeviceReadPath(url)) return;
+      const carrier = login.observedClientCarrier(request.headers());
+      if (!carrier) return;
+      if (!login.sameAccount(carrier.account, auth)) mismatched = true;
+      else identity = carrier.identity;
+    } catch { mismatched = true; }
+  };
+  context.on('request', onRequest);
+  return {
+    async read(signal) {
+      while (!identity && !mismatched && !signal.aborted) {
+        await sleep(50, undefined, { signal }).catch(error => { if (!signal.aborted) throw error; });
+      }
+      if (mismatched) throw contextError('ima_client_context_identity_mismatch');
+      if (!identity) throw contextError('ima_client_context_carrier_missing');
+      return identity;
+    },
+    hasCarrier: () => Boolean(identity),
+    hasMismatch: () => mismatched,
+    close: () => context.off('request', onRequest),
+  };
 }
 
 async function waitForObservedIdentity(observer, timeoutMs) {
@@ -185,10 +256,10 @@ function normalizeFirstPartyClientContext(value) {
   });
 }
 
-function firstPartyAccountInfo(cookie, account) {
+function firstPartyAccountInfo(cookie, account, refreshOverride) {
   const userId = boundedText(cookie['IMA-UID'], 256);
   const token = boundedText(cookie['IMA-TOKEN'], 8_192);
-  const refreshToken = boundedText(cookie['IMA-REFRESH-TOKEN'], 8_192);
+  const refreshToken = refreshOverride ?? boundedText(cookie['IMA-REFRESH-TOKEN'], 8_192);
   if (!userId || !token || !refreshToken) {
     throw contextError('ima_client_context_auth_unavailable');
   }

@@ -10,9 +10,13 @@
 
 终态回执按绝对小时入桶。查询合并当地零点到当前小时的桶，`hour` 是当地 0–23。内存保留最近 48 个绝对小时，旧桶在新写入或读取时清理。保存和丢弃成功后更新索引，重启从保留的回执重建。只统计成功和失败，排除取消、结果不明和未保留的旧请求。每账号依赖回执能证明的归属。中位数取成功请求从接收到终态的毫秒数。正文事件保留 24 小时，终态回执可继续用于统计。
 
+## 网站设备信息
+
+账号的网站检查因缺设备信息而未就绪时，`checks.website.device` 可显示 `waiting`、`reading` 或 `retry_wait`。`failureReason` 是 `timeout`、`network`、`browser_unavailable`、`page_changed`、`identity_mismatch`、`save_failed` 或 `null`。`failedAt` 和 `nextRetryAt` 使用 UTC 时间或 `null`。设备补上后由现有流程读取模型列表。历史沿用 `device_saved` 和 `website_off/on`。
+
 ## 扫码与预览
 
-管理员发起 `POST /api/admin/enrollments`，轮询任务并从 `…/:id/qr` 取图。关注 `preparing → scan → confirm → library → test → done`，任务也可能结束为 `failed` 或 `cancelled`。`qrUpdatedAt` 表示观察到图像变化。上游自动换码未做真实验证。任务过期时按 `failure.canRestart` 重新发起。配置私有 `IMA_IMAPY_DEVICE_CONTEXT_PATH` 即启用设备采集，可用 `IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE=0` 关闭。
+管理员发起 `POST /api/admin/enrollments`，轮询任务并从 `…/:id/qr` 取图。关注 `preparing → scan → confirm → library → test → done`，任务也可能结束为 `failed` 或 `cancelled`。`qrUpdatedAt` 表示观察到图像变化。上游自动换码未做真实验证。任务过期时按 `failure.canRestart` 重新发起。配置私有 `IMA_IMAPY_DEVICE_CONTEXT_PATH` 后，启用网站内核时会自动补录缺失设备信息。`IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE=0` 只关闭扫码窗口里的设备采集。
 
 轮询结果的 `result` 分别记录三项。
 

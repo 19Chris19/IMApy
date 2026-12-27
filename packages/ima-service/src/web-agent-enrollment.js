@@ -7,7 +7,8 @@ const path = require('node:path');
 const { chromium } = require('playwright-core');
 const { IMAWebAgentClient, getBkn, stringifyCookie } = require('./ima-web-agent-client');
 const { normalizeAccountId, resolveAccountWriteTarget } = require('./web-agent-account-directory');
-const { connectEnrollmentBrowser, validateEndpoint } = require('./enrollment-browser-bridge');
+const { connectEnrollmentBrowser, validateEndpoint, ENROLLMENT_BROWSER_ARGS, localEnrollmentBrowserPath,
+  enrollmentChromiumSandbox } = require('./enrollment-browser-bridge');
 const { parseShareUrl, verifySharedMembership } = require('./shared-kb-target');
 const { createDeviceLogin } = require('./enrollment-device-login');
 
@@ -45,6 +46,8 @@ class WebAgentEnrollmentManager {
     this.onAccountsSynced = options.onAccountsSynced || null;
     this.onEnrolled = options.onEnrolled || null;
     this.onDeviceSaved = options.onDeviceSaved || null;
+    this.beforeBrowserLaunch = options.beforeBrowserLaunch;
+    this.onEnrollmentIdle = options.onEnrollmentIdle;
     this.onCancelVerification = options.onCancelVerification || null;
     this.clientFactory = options.clientFactory || ((config) => new IMAWebAgentClient(config));
     this.browserLauncher = options.browserLauncher || (this.config.webAgent?.enrollmentBrowserEndpoint
@@ -54,6 +57,7 @@ class WebAgentEnrollmentManager {
     this.captureAuth = options.captureAuth || captureAuthFromContext;
     // A configured device file enables capture unless explicitly disabled.
     this.deviceContexts = options.deviceContexts || null;
+    this.deviceBackfillEnabled = options.deviceBackfillEnabled ?? Boolean(this.deviceContexts);
     this.deviceCaptureTimeoutMs = options.deviceCaptureTimeoutMs;
     this.membershipVerifier = options.membershipVerifier || verifySharedMembership;
     this.now = options.now || Date.now;
@@ -155,7 +159,9 @@ class WebAgentEnrollmentManager {
     this.activeJobId = job.id;
     this._scheduleExpiry(job);
 
-    job.launchPromise = this._launch(job)
+    // Only a device read already in progress delays the window.
+    const deviceRead = this.beforeBrowserLaunch?.();
+    job.launchPromise = (deviceRead ? deviceRead.then(() => { if (isPending(job)) return this._launch(job); }) : this._launch(job))
       .catch((error) => this._fail(job, error));
     return this.get(job.id);
   }
@@ -339,6 +345,7 @@ class WebAgentEnrollmentManager {
       ...capturedAccount, ...(reauth ? { id: reauth.id, name: reauth.name } : {}),
     });
     const writeAndSync = async () => {
+      job.deviceLogin?.assertSafe();
       job.account = job.addIdentity ? await this.accountDirectory.addCapturedAccount(capturedAccount)
         : job.reauthAccountId ? await this.accountDirectory.replaceCapturedAccount(job.reauthAccountId,
           { ...capturedAccount, preserveReauthQualification: true }, target)
@@ -548,7 +555,7 @@ class WebAgentEnrollmentManager {
       executablePath: browserPath,
       headless,
       viewport: { width: 1280, height: 860 },
-      args: ['--no-first-run', '--no-default-browser-check'],
+      args: [...ENROLLMENT_BROWSER_ARGS],
       initialUrl: loginUrl,
       connectionTimeoutMs: Math.max(1, job.expiresAt - this.now()),
     }, {
@@ -974,6 +981,7 @@ class WebAgentEnrollmentManager {
   _releaseActive(job) {
     if (this.activeJobId === job.id) {
       this.activeJobId = '';
+      this.onEnrollmentIdle?.();
     }
   }
 
@@ -1016,7 +1024,7 @@ class WebAgentEnrollmentManager {
     const kernel = pool?.imapyKernel;
     const missingDevice = website === 'device_context_missing' || (job.account && account && kernel?.enabled && kernel.device && !kernel.device(account));
     const deviceContextIssue = missingDevice ? job.deviceWarning || job.deviceContextIssue || 'device_context_missing' : null;
-    return publicJob(job, now, website, missingDevice, deviceContextIssue, kernel?.catalogStatus?.(account));
+    return publicJob(job, now, website, missingDevice, deviceContextIssue, kernel?.catalogStatus?.(account), this.deviceBackfillEnabled);
   }
 
   _recordDiagnostic(job, diagnostic) {
@@ -1069,24 +1077,13 @@ class WebAgentEnrollmentManager {
 
   _resolveBrowserPath() {
     if (this.config.webAgent?.enrollmentBrowserEndpoint) return 'maintenance-browser';
-    const candidates = [
-      this.config.webAgent?.browserPath,
-      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-      '/Applications/ego lite.app/Contents/MacOS/ego lite',
-      '/Applications/Chromium.app/Contents/MacOS/Chromium',
-      '/usr/bin/google-chrome',
-      '/usr/bin/chromium',
-      '/usr/bin/chromium-browser',
-    ].map((value) => String(value || '').trim()).filter(Boolean);
-    return candidates.find((candidate) => fs.existsSync(candidate)) || '';
+    return localEnrollmentBrowserPath(this.config.webAgent);
   }
 }
 
 async function launchVisibleBrowserContext(userDataDir, launchOptions = {}, hooks = {}) {
   if (process.platform !== 'darwin') {
-    const options = process.platform === 'linux' && launchOptions.headless
-      ? { ...launchOptions, chromiumSandbox: true }
-      : launchOptions;
+    const options = { ...launchOptions, ...enrollmentChromiumSandbox(launchOptions.headless) };
     return chromium.launchPersistentContext(userDataDir, options).then((context) => {
       context.__imaEnrollmentBrowserVisible = !launchOptions.headless;
       return context;
@@ -1629,7 +1626,7 @@ const STEP_FAILURE_CODES = new Set([
   'ima_navigation_timeout', 'ima_navigation_network_error', 'knowledge_base_verification_failed',
 ]);
 
-function publicJob(job, now, website, missingDevice, deviceContextIssue, websiteCatalog) {
+function publicJob(job, now, website, missingDevice, deviceContextIssue, websiteCatalog, deviceBackfillEnabled) {
   const diagnostics = job.diagnostics || createEnrollmentDiagnostics(job.createdAt || now);
   const stageDurationsMs = { ...diagnostics.stageDurationsMs };
   if (diagnostics.currentStage) {
@@ -1641,9 +1638,10 @@ function publicJob(job, now, website, missingDevice, deviceContextIssue, website
   const failureCode = diagnostics.lastFailure?.code;
   const login = job.account ? 'saved' : 'not_saved';
   const knowledge = job.knowledge || 'not_tested';
+  const deviceBackfillPending = login === 'saved' && missingDevice && deviceBackfillEnabled;
   const websiteDetail = job.account && !isPending(job) && website !== 'available'
     ? missingDevice
-      ? deviceContextIssue === 'device_context_save_failed' ? '登录已保存，但设备信息没存上。网站还用不了，请重新扫码' : '登录已保存，但没拿到设备信息。网站还用不了，请重新扫码'
+      ? deviceBackfillPending ? '登录已保存，正在自动补设备信息，不用重新扫码' : '登录已保存，网站缺设备信息'
       : website === 'catalog_unavailable'
         ? websiteCatalog?.state === 'reading' ? '正在读模型列表' : websiteCatalog?.failureReason ? '模型列表没读到' : '模型列表还没读'
         : '网站默认模型当前不可用'
@@ -1660,6 +1658,7 @@ function publicJob(job, now, website, missingDevice, deviceContextIssue, website
     result: { login, knowledge, website, complete: login === 'saved' && knowledge === 'passed' && website === 'available' },
     ...(websiteCatalog && { websiteCatalog }),
     ...(deviceContextIssue && { deviceContextIssue }),
+    ...(deviceBackfillPending && { deviceBackfillPending }),
     step: enrollmentStep(job),
     qrUpdatedAt: Number.isFinite(job.qrUpdatedAt) ? new Date(job.qrUpdatedAt).toISOString() : null,
     failure: job.state === 'failed' ? {

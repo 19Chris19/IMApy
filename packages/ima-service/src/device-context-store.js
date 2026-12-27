@@ -44,20 +44,22 @@ class DeviceContextStore {
   constructor({ file, validPrincipal, onChange = () => {} }) {
     this.file = file; this.validPrincipal = validPrincipal; this.onChange = onChange; this.writes = Promise.resolve();
   }
-  save(principalFingerprint, { deviceInfo, clientIdentity, userAgent }) {
+  save(principalFingerprint, { deviceInfo, clientIdentity, userAgent }, { onlyIfMissing = false, canSave } = {}) {
     const item = { principalFingerprint, deviceInfo, clientIdentity, userAgent };
     return this._update(accounts => {
-      const context = validContext(item, this.validPrincipal);
       const previous = accounts.find(entry => entry.principalFingerprint === principalFingerprint);
+      if (previous && onlyIfMissing) return accounts;
+      const context = validContext(item, this.validPrincipal);
       if (previous && JSON.stringify(validContext(previous, this.validPrincipal)) === JSON.stringify(context)) return accounts;
       return [...accounts.filter(entry => entry.principalFingerprint !== principalFingerprint), item];
-    });
+    }, canSave);
   }
   remove(principalFingerprint) {
     return this._update(accounts => accounts.filter(entry => entry.principalFingerprint !== principalFingerprint));
   }
-  _update(change) {
+  _update(change, canSave) {
     const write = this.writes.then(async () => {
+      if (canSave && !canSave()) return false;
       let accounts = [];
       // An unreadable file may hold other accounts' information: never write over it.
       try { ({ accounts } = readDeviceContexts(this.file, this.validPrincipal)); }
@@ -66,7 +68,7 @@ class DeviceContextStore {
       if (next.length === accounts.length && next.every((entry, index) => entry === accounts[index])) return false;
       const text = JSON.stringify({ version: 1, accounts: next });
       if (next.length > MAX_ACCOUNTS || Buffer.byteLength(text) > MAX_BYTES) fail('device_context_capacity');
-      await atomicPrivateWriteAsync(this.file, text);
+      if (await atomicPrivateWriteAsync(this.file, text, canSave) === false) return false;
       this.onChange();
       return true;
     });

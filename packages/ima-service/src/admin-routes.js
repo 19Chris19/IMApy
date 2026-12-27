@@ -30,7 +30,7 @@ function registerAdminRoutes(app, options = {}) {
   const sharedKnowledgeBaseId = String(options.config?.webAgent?.sharedKnowledgeBaseId || '').trim();
   const board = createAdminBoard({ accountDirectory, pool: options.imaWebAgentClient, webReadiness,
     askQueue: options.askQueue, kernel: app.locals?.imapyKernel, durableTasks: app.locals?.durableQATasks,
-    sharedKnowledgeBaseId, enrollmentManager, accountHistory: options.accountHistory, healthHistory: options.healthHistory,
+    sharedKnowledgeBaseId, enrollmentManager, deviceBackfill: options.deviceBackfill, accountHistory: options.accountHistory, healthHistory: options.healthHistory,
     accountEvidence: options.accountEvidence, now: options.now,
     maintenance: () => Boolean(app.locals?.knowledgeAgentQualificationManager?.isMaintenanceActive?.()) });
   const noStore = (_req, res, next) => { res.set('Cache-Control', 'no-store, private'); next(); };

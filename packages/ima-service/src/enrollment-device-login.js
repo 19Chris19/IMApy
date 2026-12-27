@@ -7,8 +7,6 @@ const { getBkn, stringifyCookie } = require('./ima-web-agent-client');
 const IMA_WEB_BASE_URL = 'https://ima.qq.com';
 const QA_REQUESTS = `${IMA_WEB_BASE_URL}/cgi-bin/assistant/qa*`;
 const MESSAGES = {
-  login_device_context_timeout: '已识别登录身份，但没有在限定时间内读到本账号的设备信息；未保存账号，请重新扫码。',
-  login_device_context_failed: '没读到设备信息，这次登录没有保存。IMA 官网可能改版了，重扫一次还不行就等更新',
   login_unexpected_qa: '登录页意外发起了提问，本次登录已停止；未保存账号。',
   login_browser_closed: '登录窗口已关闭；未保存账号，请重新发起接入。',
 };
@@ -37,6 +35,20 @@ function authFrom({ accountInfo }, deviceContext, deviceContextIssue) {
 // Call before the page opens IMA, so its own requests can be compared with what is captured.
 async function createDeviceLogin({ context, page, onProgress, deviceCaptureTimeoutMs }) {
   const login = await import('../../ima-login/src/index.mjs');
+  let unexpectedQa = false, deviceSetupFailed = false, capture;
+  // This guard must be installed even if the device reader cannot be started.
+  await context.route(QA_REQUESTS, route => {
+    unexpectedQa = true;
+    return route.abort();
+  });
+  const assertSafe = () => {
+    if (unexpectedQa) throw publicError({ code: 'login_unexpected_qa' });
+  };
+  try {
+    context.on('request', request => {
+      try { capture.observeRequest(request.url(), request.headers()); } catch { /* A request that cannot be read proves nothing. */ }
+    });
+  } catch { deviceSetupFailed = true; }
   const evaluate = async (expression, { awaitPromise, timeoutMs }) => {
     try { return await within(page.evaluate(expression), timeoutMs); }
     catch (error) {
@@ -47,12 +59,8 @@ async function createDeviceLogin({ context, page, onProgress, deviceCaptureTimeo
     }
   };
   const cookies = timeoutMs => within(context.cookies(IMA_WEB_BASE_URL), timeoutMs);
-  const capture = login.createLoginCapture({ evaluate, cookies, onProgress, deviceCaptureTimeoutMs, allowDeviceTimeout: true });
-  context.on('request', request => {
-    try { capture.observeRequest(request.url(), request.headers()); } catch { /* A request that cannot be read proves nothing. */ }
-  });
-  // Signing in never asks a question.
-  await context.route?.(QA_REQUESTS, route => route.abort());
+  capture = login.createLoginCapture({ evaluate, cookies, onProgress, deviceCaptureTimeoutMs,
+    allowDeviceTimeout: true, allowDeviceFailure: true, deviceSetupFailed });
   let done, deviceContext, deviceContextIssue;
 
   // The person may join the knowledge base in the same window: read the current sign-in, keep the device.
@@ -67,22 +75,25 @@ async function createDeviceLogin({ context, page, onProgress, deviceCaptureTimeo
   }
 
   // null means not signed in yet.
-  return async () => {
+  const read = async () => {
     try {
+      assertSafe();
       let credentials;
       if (done) credentials = await current();
       else {
         let step;
         do step = await capture.next(); while (step.immediately);
         credentials = done = step.credentials;
-        if (done && step.deviceContextMissing) deviceContextIssue = 'login_device_context_timeout';
+        if (done && step.deviceContextMissing) deviceContextIssue = step.deviceContextIssue;
         else if (done) {
           deviceContext = { deviceInfo: done.deviceInfo, clientIdentity: done.clientIdentity, userAgent: done.userAgent };
         }
       }
+      assertSafe();
       return credentials ? authFrom(credentials, deviceContext, deviceContextIssue) : null;
     } catch (error) { throw publicError(error); }
   };
+  return Object.assign(read, { assertSafe });
 }
 
 module.exports = { createDeviceLogin };

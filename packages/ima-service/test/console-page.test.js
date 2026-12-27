@@ -46,7 +46,7 @@ test('the preview walks the backup accounts from found to two in order and back'
   assert.equal((await save([])).candidates.length, 2);
 });
 
-test('the console shows the model read status and why a device-module failure needs a new scan', async t => {
+test('the console shows model reads and tells a saved login that device backfill is automatic', async t => {
   const { startAdminBoardPreview } = await import('../test-support/admin-board-preview.mjs');
   const server = await startAdminBoardPreview();
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
@@ -69,8 +69,8 @@ test('the console shows the model read status and why a device-module failure ne
     const url = new URL(input, base);
     if (url.pathname.endsWith('/board')) return Promise.resolve(Response.json(value));
     if (url.pathname.endsWith('/bootstrap')) return Promise.resolve(Response.json({ enrollment: { activeEnrollment: {
-      taskId: 'scan', name: 'Synthetic', state: 'failed', step: 'failed', failure: { code: 'login_device_context_failed' },
-      result: { login: 'not_saved', knowledge: 'not_tested', website: 'account_unavailable', complete: false },
+      taskId: 'scan', name: 'Synthetic', state: 'completed', step: 'done', deviceBackfillPending: true, deviceContextIssue: 'login_device_context_failed',
+      result: { login: 'saved', knowledge: 'passed', website: 'device_context_missing', complete: false },
     } } }));
     return fetch(url, options);
   };
@@ -80,5 +80,15 @@ test('the console shows the model read status and why a device-module failure ne
   for (const text of ['模型列表还没读', '正在读模型列表', '模型列表没读到（网络不通），10:05 再试']) {
     assert.ok(titles.includes(`网站：${text}`), titles.join('\n'));
   }
-  assert.match(window.document.body.textContent, /没读到设备信息，这次登录没有保存。IMA 官网可能改版了，重扫一次还不行就等更新/u);
+  assert.match(window.document.body.textContent, /登录已保存，正在自动补设备信息，不用重新扫码/u);
+  for (const [i, state] of ['waiting', 'reading', 'retry_wait'].entries()) {
+    value.accounts[i].checks.website = { ok: false, reason: 'device_context_missing', at: null,
+      device: { state, failedAt: null, failureReason: state === 'retry_wait' ? 'network' : null,
+        nextRetryAt: state === 'retry_wait' ? nextRetry : null } };
+  }
+  window.document.dispatchEvent(new window.Event('visibilitychange'));
+  const expected = ['正在等着补设备信息', '正在自动补设备信息', '设备信息没补上（网络不通），10:05 再试'];
+  const deviceTitles = () => Array.from(window.document.querySelectorAll('[title^="网站："]'), node => node.title);
+  for (let i = 0; i < 20 && !deviceTitles().includes(`网站：${expected[0]}`); i++) await new Promise(resolve => setImmediate(resolve));
+  for (const text of expected) assert.ok(deviceTitles().includes(`网站：${text}`), deviceTitles().join('\n'));
 });

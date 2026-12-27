@@ -68,7 +68,7 @@
     knowledge_base_verification_failed: '没能确认知识库权限', qualification_failed: '登录成功，但试答没有通过',
     account_name_conflict: '已经有同名账号', account_store_unavailable: '账号没有存好', enrollment_failed: '这次扫码没有完成',
     login_device_setup_failed: '未能启动设备信息读取，这次登录没有保存，请重新扫码',
-    login_device_context_failed: '没读到设备信息，这次登录没有保存。IMA 官网可能改版了，重扫一次还不行就等更新',
+    login_device_context_failed: '没读到设备信息',
     login_device_context_timeout: '读取设备信息超时，这次登录没有保存，请重新扫码',
     manager_unreachable: '更新程序没有回应', release_unverifiable: '新版本缺少校验信息，不能更新',
     drain_timeout: '还有问题没答完，这次没有更新', interrupted: '更新被中断', core_version_changed: '版本刚刚变了，请再看一眼',
@@ -100,7 +100,7 @@
     healthcheck_failed: '新程序启动后没有正常回应',
     backup_model_unproved: '那个账号里现在找不到这个模型，先同步一次', backup_cover_unproved: '现在找不到这个官方模型，先同步一次',
     account_missing: '兜底账号已经删掉了', custom_model_unavailable: '兜底账号里找不到你的模型了', quick_unavailable: '你的模型没有快速模式', model_hidden: '它兜底的模型没有对用户打开',
-    account_disabled: '兜底账号停用了', login_expired: '兜底账号登录失效', knowledge_base_unavailable: '账号看不了这个知识库', account_resting: '兜底账号在歇着，稍后自动恢复', device_context_missing: '兜底账号缺设备信息，要重新扫码', principal_unproved: '兜底账号要重新扫码',
+    account_disabled: '兜底账号停用了', login_expired: '兜底账号登录失效', knowledge_base_unavailable: '账号看不了这个知识库', account_resting: '兜底账号在歇着，稍后自动恢复', device_context_missing: '兜底账号缺设备信息', principal_unproved: '兜底账号要重新扫码',
     probe_timeout: '等 IMA 回应超时', probe_evidence_insufficient: '没有答出内容', probe_cancelled: '试答被取消了',
   };
   const FAMILIES = [[/^(?:upstream|protocol)_/u, 'IMA 的回答不完整或格式变了'], [/^model_/u, '模型暂时不能用'], [/^bot_/u, '机器人设置有问题']];
@@ -386,7 +386,8 @@
   // One mark for each question it may answer at the same time.
   // What a person has to do comes first, with its button right on the card.
   const asksFor = row => row.state === 'needs_login' ? ['登录失效', 'scan', 'fix'] : outside(row) ? ['看不到知识库', 'check'] : row.state === 'unconfirmed' ? ['还没确认', 'check']
-    : lacksWebsite(row) ? ['网站还用不了', row.checks.website.reason === 'device_context_missing' ? 'scan' : 'check'] : soon(row) ? [`${date(row.renewal.untilAt)}到期`, 'scan'] : row.renewal?.failures >= 3 ? ['续不上登录', 'scan'] : null;
+    : lacksWebsite(row) ? row.checks.website.reason === 'device_context_missing'
+      ? [deviceBrief(row.checks.website.device)] : ['网站还用不了', 'check'] : soon(row) ? [`${date(row.renewal.untilAt)}到期`, 'scan'] : row.renewal?.failures >= 3 ? ['续不上登录', 'scan'] : null;
   function brief(row) {
     if (row.state === 'answering') return row.answering?.startedAt ? `已经 ${span(serverNow() - time(row.answering.startedAt))}` : '';
     if (row.state === 'resting') return time(row.restingUntil) > serverNow() ? `${span(time(row.restingUntil) - serverNow())}后恢复` : '快恢复了';
@@ -403,7 +404,7 @@
   const partIcon = part => icon({ ok: 'yes', warn: 'no', rest: 'dash' }[partTone(part)]);
   const PART_WHY = { core_update: '更新核心', network: '网络断了一下', upstream_error: 'IMA 暂时出错', protocol_failure: 'IMA 的回答格式变了', web_context_missing: '缺网页登录信息，重新扫码补上',
     account_store_generation_conflict: '账号文件刚被改过', account_store_locked: '账号文件正被占用', pool_sync_failed: '没能更新账号列表', qualification_binding_changed: '试答时账号换了新登录', probe_duplicate_request: '重复的试答，没有再发',
-    service_stopped: '服务意外停了', service_stopped_normally: '停机维护', storage_unavailable: '数据存不下来', no_ready_account: '没有可用账号', queue_waiting: '问题在排队', running_on_backup: '兜底账号在答', device_context_missing: '缺设备信息，重新扫码补上', login_expired: '登录失效', account_disabled: '账号停用了', account_resting: '歇着，稍后恢复', principal_unproved: '要重新扫码', catalog_unavailable: '还没读到模型',
+    service_stopped: '服务意外停了', service_stopped_normally: '停机维护', storage_unavailable: '数据存不下来', no_ready_account: '没有可用账号', queue_waiting: '问题在排队', running_on_backup: '兜底账号在答', device_context_missing: '缺设备信息', login_expired: '登录失效', account_disabled: '账号停用了', account_resting: '歇着，稍后恢复', principal_unproved: '要重新扫码', catalog_unavailable: '还没读到模型',
     knowledge_base_unavailable: '看不到知识库', qualification_required: '还没试答通过', model_hidden: '默认模型没打开', model_unavailable: '没有默认模型', model_refused: 'IMA 不让它用默认模型', refresh_unconfirmed: '续期没有得到确认', account_unavailable: '账号暂时不能用' };
   const partWhy = code => PART_WHY[code] || reasonText(code);
   const CATALOG_WHY = { timeout: '超时', network: '网络不通', upstream_error: 'IMA 出错', protocol_failure: 'IMA 改了格式', auth_rejected: '登录失效' };
@@ -415,7 +416,17 @@
   }
   const websiteCatalogText = part => part && (part.reason === 'catalog_unavailable' || part.catalog?.failureReason === 'auth_rejected')
     ? catalogText(part.catalog) : '';
-  const partText = (id, part) => id === 'website' && websiteCatalogText(part) ||
+  const DEVICE_WHY = { timeout: '超时', network: '网络不通', browser_unavailable: '服务器上没有可用的浏览器',
+    page_changed: 'IMA 页面改版了', identity_mismatch: '身份对不上', save_failed: '没存上' };
+  function deviceText(device) {
+    if (device?.state === 'waiting') return '正在等着补设备信息';
+    if (device?.state === 'reading') return '正在自动补设备信息';
+    if (device?.state === 'retry_wait') return `设备信息没补上（${DEVICE_WHY[device.failureReason]}），${clock(device.nextRetryAt)} 再试`;
+    return '';
+  }
+  // The card has room for the time; the reason is one press away.
+  const deviceBrief = device => device?.state === 'retry_wait' ? `设备没补上，${clock(device.nextRetryAt)} 再试` : deviceText(device) || '缺设备信息';
+  const partText = (id, part) => id === 'website' && (deviceText(part.device) || websiteCatalogText(part)) ||
     (part.ok === true ? PART_OK[id] : part.reason ? partWhy(part.reason) : part.ok === false ? '不能用' : '还没核对');
   const lacksWebsite = row => row.state === 'available' && row.checks?.website?.ok === false && row.checks.knowledge?.ok === true;
   function marks(row) {
@@ -641,14 +652,12 @@
     const blocked = view?.canContinue, conflict = view?.identityConflict;
     const result = (step === 'done' || failed) && view?.result;
     const liveWebsite = view?.account && board.accounts.find(row => row.id === view.account.id)?.checks?.website;
-    const website = result?.website === 'catalog_unavailable' && liveWebsite?.ok === true ? 'available' : result?.website;
+    const website = ['device_context_missing', 'catalog_unavailable'].includes(result?.website) && liveWebsite?.ok === true
+      ? 'available' : result?.website === 'device_context_missing' && liveWebsite?.reason === 'catalog_unavailable'
+        ? 'catalog_unavailable' : result?.website;
     const catalog = websiteCatalogText(liveWebsite) || (website === 'catalog_unavailable' ? catalogText(view.websiteCatalog) : '');
-    const issue = view?.deviceContextIssue;
-    const missing = result?.login === 'saved' && website !== 'available' && (issue || website === 'device_context_missing')
-      ? issue === 'device_context_save_failed'
-        ? '登录已保存，但设备信息没存上。网站还用不了，请重新扫码'
-        : '登录已保存，但没拿到设备信息。网站还用不了，请重新扫码'
-      : '';
+    const missing = result?.login === 'saved' && website !== 'available' && website !== 'catalog_unavailable'
+      && view?.deviceBackfillPending ? '登录已保存，正在自动补设备信息，不用重新扫码' : '';
     const complete = result?.complete || (website === 'available' && result?.login === 'saved' && result.knowledge === 'passed');
     parts.note.textContent = missing || (failed ? `${reasonText(view?.failure?.code) || error}。${view?.commitApplied || view?.failure?.code === 'qualification_failed' ? '登录已保存，可以在账号上点“试答一题”再试。' : ''}`
       : step === 'done' ? result && !complete ? '登录已保存，但还没全好，看下面缺什么。' : '好了，已经开始接题。'

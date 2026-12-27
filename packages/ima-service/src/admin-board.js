@@ -297,7 +297,7 @@ function serviceState({ hasEvidence, configured, total, maintenance, ready, limi
   return { state: 'ok', reasons: [] };
 }
 
-function accountChecks({ row, source, account, observed, verifying, pool, kernel, directory, webReadiness }) {
+function accountChecks({ row, source, account, observed, verifying, pool, kernel, directory, webReadiness, deviceBackfill }) {
   const health = row.health || {};
   const runtime = source.runtime || {};
   const lastCheckCode = health.last_check_code ?? runtime.lastCheckCode;
@@ -329,17 +329,18 @@ function accountChecks({ row, source, account, observed, verifying, pool, kernel
   const qualifying = result => result.reason === 'qualification_required' && (verifying || !loginAt && !lastCheckAt);
   const catalogAt = instant(kernel?.catalogCheckedAt?.(account));
   const catalog = kernel?.catalogStatus?.(account);
+  const device = website.reason === 'device_context_missing' && deviceBackfill?.status(account);
   return {
     login,
     knowledge: project(knowledge, knowledge.ok ? knowledgeAt : blockedAt(knowledge.reason),
       knowledge.ok ? !checkedKnowledge : qualifying(knowledge)),
     website: { ...project(website, website.ok || ['model_refused', 'model_unavailable', 'model_hidden'].includes(website.reason)
-      ? catalogAt : blockedAt(website.reason), website.reason === 'catalog_unavailable' || qualifying(website)), ...(catalog && { catalog }) },
+      ? catalogAt : blockedAt(website.reason), website.reason === 'catalog_unavailable' || qualifying(website)), ...(catalog && { catalog }), ...(device && { device }) },
   };
 }
 
 function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kernel, durableTasks, healthHistory,
-  sharedKnowledgeBaseId, enrollmentManager, maintenance = () => false, accountEvidence = loadAccountEvidence(),
+  sharedKnowledgeBaseId, enrollmentManager, deviceBackfill, maintenance = () => false, accountEvidence = loadAccountEvidence(),
   now = Date.now, accountHistory }) {
   const stats = taskIndex(durableTasks?.store, now);
   return function snapshot(utcOffset = 0) {
@@ -393,7 +394,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       return {
         id: row.id, name: row.name, state,
         checks: accountChecks({ row, source, account: pooled, observed, verifying, pool, kernel,
-          directory: accountDirectory, webReadiness }),
+          directory: accountDirectory, webReadiness, deviceBackfill }),
         day: accountHistory?.day?.(row.id, time, healthHistory) ?? {
           from: dayFrom, to: dayTo, spans: [{ from: dayFrom, to: dayTo, state: 'unknown', reason: null }],
         },

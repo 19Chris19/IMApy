@@ -19,6 +19,7 @@ const { ServiceLifecycle } = require('./src/ops/lifecycle');
 const { startControlChannel } = require('./src/ops/control-channel');
 const { readiness } = require('./src/ops/readiness');
 const { DeviceContextStore } = require('./src/device-context-store');
+const { DeviceContextBackfill } = require('./src/device-context-backfill');
 const { RefreshJournal } = require('./src/refresh-journal');
 const { protocolPrincipal } = require('./src/imapy-kernel');
 const { AccountHistory } = require('./src/account-history');
@@ -54,7 +55,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   validateDirectoryKnowledgeBase(accountDirectory, config.webAgent.sharedKnowledgeBaseId);
   const refreshJournal = accountDirectory.refreshJournal = new RefreshJournal({ storePath: accountDirectory.storePath,
     accounts: () => accountDirectory.getPoolAccounts(), enabled: config.webAgent.refreshRecordFirst });
-  let synchronizeQueueCapacity = () => {};
+  let synchronizeQueueCapacity = () => {}, deviceBackfill;
   let healthChanged = () => {};
   let healthStarted = false;
   accountDirectory.onPersistenceStateChange = () => {
@@ -64,6 +65,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         reason: ready ? null : 'account_store_unavailable' });
     }
     if (!accountDirectory.persistenceReady) synchronizeQueueCapacity();
+    deviceBackfill?.wake();
     healthChanged();
   };
 
@@ -182,22 +184,40 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     observeHistory(context?.taskId ? { ...context, cause: 'question' } : undefined);
     synchronizeQueueCapacity();
     healthChanged();
+    deviceBackfill?.wake();
   });
   synchronizeQueueCapacity();
   const airQualification = airRuntime?.attachApp({ app, accountDirectory, pool: imaWebAgentClient,
     synchronizeQueueCapacity });
   const airQualificationManager = airQualification?.adminOptions.knowledgeAgentQualificationManager;
   if (airQualificationManager) airQualificationManager.onQualification = recordQualification;
-  const deviceContexts = config.webAgent.enrollmentDeviceCapture ? new DeviceContextStore({ file: config.imapy.deviceContextPath,
-    validPrincipal: protocolPrincipal, onChange: () => app.locals.imapyKernel.reloadDeviceContexts() }) : null;
+  const kernel = app.locals.imapyKernel;
+  const deviceContexts = config.imapy.deviceContextPath ? new DeviceContextStore({ file: config.imapy.deviceContextPath,
+    validPrincipal: protocolPrincipal, onChange: () => {
+      kernel.reloadDeviceContexts();
+      kernel.scheduleCatalogWarmup();
+    } }) : null;
+  const onDeviceSaved = (account, taskId) => accountHistory.append({ accountId: account.id, accountName: account.name,
+    to: 'device_saved', cause: 'check', taskId });
+  if (deviceContexts && kernel.enabled) {
+    deviceBackfill = new DeviceContextBackfill({ pool: imaWebAgentClient, directory: accountDirectory, kernel,
+      deviceContexts, browserConfig: config.webAgent, onSaved: account => {
+        onDeviceSaved(account);
+        observeHistory({ accountId: account.id, cause: 'check' });
+        synchronizeQueueCapacity();
+        healthChanged();
+      } });
+  }
   const enrollmentManager = new WebAgentEnrollmentManager({
     config,
-    deviceContexts,
+    deviceContexts: config.webAgent.enrollmentDeviceCapture ? deviceContexts : null,
+    deviceBackfillEnabled: Boolean(deviceBackfill),
     accountDirectory,
     pool: imaWebAgentClient,
+    beforeBrowserLaunch: () => deviceBackfill?.pause(),
+    onEnrollmentIdle: () => deviceBackfill?.pause(lifecycle.draining),
     onAccountsSynced: () => { observeHistory(); synchronizeQueueCapacity(); healthChanged(); },
-    onDeviceSaved: (account, taskId) => accountHistory.append({ accountId: account.id, accountName: account.name,
-      to: 'device_saved', cause: 'check', taskId }),
+    onDeviceSaved,
     ...(airQualification ? createAirEnrollmentHooks(airQualification.adminOptions.knowledgeAgentQualificationManager) : {
       onEnrolled: (id, question, historyTaskId) => webReadiness.verify(id, question, { historyTaskId }),
       onCancelVerification: id => webReadiness.cancel(id),
@@ -220,6 +240,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     healthHistory,
     onAccountsSynced: () => { observeHistory(); synchronizeQueueCapacity(); healthChanged(); },
     enrollmentManager,
+    deviceBackfill,
     deviceContexts,
     webReadiness,
   });
@@ -272,10 +293,12 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     imaWebAgentClient.stopAutoRefresh();
     lifecycle.begin();
     app.locals.imapyKernel?.stopCatalogWarmup();
+    const deviceStopped = deviceBackfill?.stop();
     await imaWebAgentClient.stopIdleChecks();
     // Nobody is left to finish this sign-in, and waiting for it could take minutes.
     await setupLogin?.stop().catch(() => {});
     const saved = await lifecycle.shutdown([
+      () => deviceStopped,
       () => imaWebAgentClient.closeScheduling(),
       () => lifecycle.tasks?.close(),
       () => new Promise(resolve => {
@@ -308,13 +331,17 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         'POST /drain': () => {
           lifecycle.begin();
           app.locals.imapyKernel?.pauseCatalogWarmup();
+          void deviceBackfill?.pause();
           healthChanged();
           void setupLogin?.stop().catch(() => {});
           return status();
         },
         'POST /resume': () => {
           const ok = lifecycle.resume();
-          if (ok) app.locals.imapyKernel?.pauseCatalogWarmup(false);
+          if (ok) {
+            app.locals.imapyKernel?.pauseCatalogWarmup(false);
+            if (!enrollmentManager.activeJobId) deviceBackfill?.pause(false);
+          }
           healthChanged();
           return { ...status(), ok, draining: lifecycle.draining };
         },
@@ -330,6 +357,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     const { activeRequests, queuedRequests } = app.locals.imaQaAskQueue.stats();
     return active || queued || activeRequests || queuedRequests;
   });
+  deviceBackfill?.wake();
   return { app, config, server, lifecycle, status, shutdown, stop, receiptCleanup };
 }
 

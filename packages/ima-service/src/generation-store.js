@@ -55,7 +55,7 @@ function commitStore(file, value) {
   } finally { release?.(); }
 }
 
-async function atomicPrivateWriteAsync(file, text) {
+async function atomicPrivateWriteAsync(file, text, canWrite) {
   const io = fs.promises;
   await io.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   try { const stat = await io.lstat(file); if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw Error('unsafe_store_file'); }
@@ -65,7 +65,11 @@ async function atomicPrivateWriteAsync(file, text) {
   try {
     handle = await io.open(temp, 'wx', 0o600);
     await handle.writeFile(text); await handle.sync(); await handle.close(); handle = null;
-    await io.rename(temp, file);
+    if (canWrite) {
+      if (!canWrite()) return false;
+      // Keep the guard and the final replacement in the same turn.
+      fs.renameSync(temp, file);
+    } else await io.rename(temp, file);
     const parent = await io.open(path.dirname(file), 'r');
     try { await parent.sync(); } finally { await parent.close(); }
   } finally {

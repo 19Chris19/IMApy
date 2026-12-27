@@ -206,23 +206,25 @@ test('device capture timeout preserves the saved login and reports incomplete en
   assert.equal(result.state, 'completed');
   assert.deepEqual(result.result, { login: 'saved', knowledge: 'not_tested', website: 'device_context_missing', complete: false });
   assert.equal(result.deviceContextIssue, 'login_device_context_timeout');
-  assert.match(result.detail, /登录已保存，但没拿到设备信息。网站还用不了，请重新扫码/u);
+  assert.match(result.detail, /登录已保存，正在自动补设备信息，不用重新扫码/u);
   assert.equal(each.accountDirectory.listAccounts().length, 1);
   assert.equal(fs.existsSync(each.file), false);
   assert.doesNotMatch(JSON.stringify(result), PRIVATE);
 });
 
-test('an unreadable device module explains why the scan did not save the login', async t => {
+test('an unreadable device module preserves the verified login and marks device capture incomplete', async t => {
   const each = setup(t, true);
-  const result = await each.login(person('A', { unreadableDeviceModule: true }), {}, { state: 'failed' });
-  assert.equal(result.result.login, 'not_saved');
-  assert.equal(result.diagnostics.lastFailure.code, 'login_device_context_failed');
-  assert.equal(result.failure.code, 'login_device_context_failed');
-  assert.equal(result.error, '没读到设备信息，这次登录没有保存。IMA 官网可能改版了，重扫一次还不行就等更新');
-  assert.equal(each.accountDirectory.listAccounts().length, 0);
+  const result = await each.login(person('A', { unreadableDeviceModule: true }));
+  assert.equal(result.state, 'completed');
+  assert.deepEqual(result.result, { login: 'saved', knowledge: 'not_tested', website: 'device_context_missing', complete: false });
+  assert.equal(result.deviceContextIssue, 'login_device_context_failed');
+  assert.match(result.detail, /登录已保存，正在自动补设备信息，不用重新扫码/u);
+  assert.equal(each.accountDirectory.listAccounts().length, 1);
+  assert.equal(each.stored().length, 0);
+  assert.doesNotMatch(JSON.stringify(result), PRIVATE);
 });
 
-test('failure setting up device capture is distinct and does not save a login', async t => {
+test('failure installing the QA guard prevents enrollment before any login is saved', async t => {
   const each = setup(t, true, { failDeviceSetup: true });
   const { taskId } = await each.manager.start({ name: 'synthetic' });
   await until(() => each.manager.get(taskId).state === 'failed', 'device reader setup fails');
@@ -279,7 +281,7 @@ test('new sign-in: device information that cannot be saved is reported, and an u
   assert.equal(result.state, 'completed'); assert.equal(result.warning, 'device_context_save_failed');
   assert.deepEqual(result.result, { login: 'saved', knowledge: 'not_tested', website: 'device_context_missing', complete: false });
   assert.equal(result.deviceContextIssue, 'device_context_save_failed');
-  assert.match(result.detail, /登录已保存，但设备信息没存上。网站还用不了，请重新扫码/u); assert.equal(each.ready('synthetic'), false);
+  assert.match(result.detail, /登录已保存，正在自动补设备信息，不用重新扫码/u); assert.equal(each.ready('synthetic'), false);
   assert.equal(fs.readFileSync(each.file, 'utf8'), 'SYNTHETIC-UNREADABLE');
 });
 
