@@ -1,6 +1,8 @@
 # Linux Docker 部署
 
-目前已实跑的是 amd64 单核心容器。已验证非 root、只读根、临时目录可写、空账号池的存活和就绪状态、替换容器后数据仍在。三容器问答、双架构、Chromium 扫码、跨镜像回退与 Mac 迁移均待各自验收。CI 使用合成上游。正式账号扫码、真实问答和跨日续期另行验收。
+[GitHub Linux 演练](https://github.com/19Chris19/IMApy/actions/runs/52102297911) 在原生 amd64 和 arm64 上用合成上游启动核心、网站和网关，每个架构各 18 项通过。覆盖空账号池的存活与就绪、非 root 与只读根、替换容器后数据保留、核心回环端口、首页与私有路由隔离、流式首段先于完整答案、同会话追问及重启后保留历史、在途问题停机落盘且只发送一次。也验证了从发布的 `0.9.0-alpha.3` 升级与退回后读取当前历史，以及开启沙箱的 Chromium 在管理页显示合成二维码。
+
+真实账号、真人扫码、真实问答、公网域名和 HTTPS 证书、Mac 迁移、长时间运行及跨日续期均未验证。
 
 ## 首次启动
 
@@ -42,11 +44,13 @@ DEMO_COOKIE_SECURE=1
 ```
 
 ```sh
+cd deploy/linux
 docker compose pull
 # 只在全新空卷上运行一次
 docker compose run --rm --no-deps provider-a node scripts/init-state.mjs
 docker compose up -d --wait
 curl -fsS http://127.0.0.1:4417/
+curl -fsS http://127.0.0.1:3317/healthz
 curl -i http://127.0.0.1:3317/readyz
 ```
 
@@ -70,8 +74,10 @@ location / {
 
 上层代理的空闲超时须允许 SSE 心跳通过，避免给整条问答套更短的绝对超时。检查公网无法访问 `/console.html`、`/admin.html`、`/api/admin/` 和 `/internal/`。
 
+将下例的 `server.example` 换成 SSH 主机名或配置别名。
+
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13317:127.0.0.1:3317 <服务器名>
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13317:127.0.0.1:3317 server.example
 ```
 
 在维护电脑打开 `http://127.0.0.1:13317/console.html`。输入管理员密钥，在账号栏添加账号并用已获得该知识库访问权的账号扫码。二维码由服务器上的临时无界面 Chromium 生成，页面关闭后仍可用管理页检查是否已保存登录、验证知识库并具备网站提问能力。浏览器必须通过容器沙箱启动。若出现沙箱启动错误，保存脱敏日志，暂停扫码并核实运行环境。
