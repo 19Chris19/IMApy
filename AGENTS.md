@@ -32,7 +32,7 @@ Starting the service on real state checks and may refresh accounts: never do it 
 Real login, refresh, queries, original reads, host registration and deployment need
 the human's explicit scope. Never import another profile or production pool as a
 fallback. Preserve original request keys and uncertain-dispatch fences; no blind retry.
-For ordinary user durable tasks only, the dispatcher may check the original Session
+For ordinary user durable tasks and internal website-shaped tasks, the dispatcher may check the original Session
 after an uncertain send and automatically send the question at most once more
 in a new Session when the dispatch rules allow it.
 Do not alter installed Agent configs or existing services during normal tests.

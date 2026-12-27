@@ -128,7 +128,7 @@ export function createProviderTaskSessionBridge(options) {
           || prior.checkpoint.kind !== kind || !exact(receipt.upstream, ['accountKey', 'sessionId'])
           || receipt.upstream.accountKey !== binding.accountKey || receipt.upstream.sessionId !== prior.checkpoint.sessionId) throw fault('provider_task_session_unproved');
         if (prior.task.clientId === taskPin.clientId || prior.checkpoint.attempts.some(a => a.clientId === taskPin.clientId)) throw fault('provider_task_already_claimed');
-        if (prior.checkpoint.attempts.some(a => a.status === 'pending')) throw fault('provider_task_session_pending', true);
+        if (kind === 'knowledge' && prior.checkpoint.attempts.some(a => a.status === 'pending')) throw fault('provider_task_session_pending', true);
       }
       activePort = createProviderProtocolPort({ ...portOptions, assertCurrent,
         guardRequest: (description, info) => authorize(description, info.signal),
@@ -137,15 +137,34 @@ export function createProviderTaskSessionBridge(options) {
           return portOptions.fetchImpl(url, request);
         } });
       const p = activePort.protocol;
-      const models = await p.getModels({ signal });
+      await p.getModels({ signal });
       p.selectModel({ modelRef: input.modelRef, mode: input.mode, webSearch });
       let library, session;
       if (kind === 'scoped_agent') library = p.selectKnowledgeBase({ catalog: await p.listKnowledgeBases({ signal }) });
       if (prior) {
-        const history = await p[kind === 'knowledge' ? 'getKnowledgeSessionHistory' : 'getScopedAgentSessionHistory']({ sessionId: prior.checkpoint.sessionId, library, signal });
-        session = p[kind === 'knowledge' ? 'restoreKnowledgeSession' : 'restoreScopedAgentSession']({ history, checkpoint: prior.checkpoint, library });
-        if (kind === 'scoped_agent') session = p.configureScopedAgentSession({ session, modelRef: input.modelRef, mode: input.mode, webSearch });
-        else if (session.modelRef !== input.modelRef || session.mode !== input.mode) throw fault('provider_task_selection_pinned');
+        if (kind === 'knowledge') {
+          const history = await p.getKnowledgeSessionHistory({ sessionId: prior.checkpoint.sessionId, library, signal });
+          session = p.restoreKnowledgeSession({ history, checkpoint: prior.checkpoint, library });
+          if (session.modelRef !== input.modelRef || session.mode !== input.mode) throw fault('provider_task_selection_pinned');
+        } else {
+          if (prior.checkpoint.attempts.at(-1)?.status === 'pending') {
+            const found = await p.reconcileScopedAgentTurn({ checkpoint: prior.checkpoint, library, signal });
+            if (!found.checkpoint) throw fault('provider_task_session_pending', true);
+            const record = normalizeProviderSessionRecord({ ...prior, checkpoint: found.checkpoint });
+            if (!record || !isProviderSessionRecordTransition(prior, record)) throw fault('provider_task_checkpoint_transition_unproved', true);
+            const previousTask = { ...prior.subject, conversationId: prior.conversationId, ...prior.task };
+            await authorize({ binding, operation: 'session_reconcile', write: false, localOnly: true,
+              identity: { sessionId: prior.checkpoint.sessionId, clientId: prior.task.clientId }, requestDigest: hash(record) }, signal);
+            const nextDigest = hash(record);
+            const proof = await wait(() => commitSession({ expectedDigest: hash(prior), nextDigest, record, task: previousTask }, { signal }), signal);
+            if (!exact(proof, ['committed', 'digest']) || !proof.committed || proof.digest !== nextDigest) {
+              throw fault('provider_task_commit_unconfirmed', true);
+            }
+            prior = record;
+          }
+          session = p.resumeScopedAgentSession({ checkpoint: prior.checkpoint, sessionId: receipt.upstream.sessionId, library,
+            modelRef: input.modelRef, mode: input.mode, webSearch });
+        }
       } else session = await p[kind === 'knowledge' ? 'createKnowledgeSession' : 'createScopedAgentSession']({ library, modelRef: input.modelRef, mode: input.mode, webSearch, signal });
       const save = async (checkpoint, contextSignal) => {
         const record = normalizeProviderSessionRecord({ schemaVersion: 1,

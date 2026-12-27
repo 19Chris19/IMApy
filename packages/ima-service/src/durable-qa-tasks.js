@@ -6,7 +6,8 @@ const { safeTaskFailureReason } = require('./durable-qa-failure');
 const { taskContext, accountOf, reasonOf } = require('./trail');
 const { DurableQAStreamBuffer } = require('./durable-qa-stream-buffer');
 
-const { REPLAN, TaskDispatch, lastAttempt, shownText, upstreamQuestion } = require('./task-dispatch');
+const { REPLAN, TaskDispatch, lastAttempt, legacyInternal, shownText, upstreamQuestion } = require('./task-dispatch');
+const attemptMetadata = new Set(['process', 'sources', 'suggestions', 'selection']);
 
 class DurableQATasks {
   constructor({ directory, conversations, queue, execute, accountPool = null, mode, operationsMetrics, routingOptions = () => ({}), storeOptions = {}, heartbeatMs = 15000, rotationMs = 240000 }) {
@@ -117,7 +118,11 @@ class DurableQATasks {
     }
     const candidate = { scope, applicationKey, ownerKey, input, dispatchScopeRef, ...(requestInput !== input ? { defaultModel: true } : {}) };
     const { queuedRequests, queueLimit } = this.queue.stats();
-    if (this.pending.size || (this.dispatch.waiting.size && queuedRequests + this.dispatch.waiting.size >= queueLimit) ||
+    const staged = this.stagedDispatch(undefined, true);
+    const appStaged = this.stagedDispatch(applicationKey, true);
+    const allocation = this.queue.applicationStats?.(applicationKey);
+    if (this.pending.size || (staged && queuedRequests + staged >= queueLimit) ||
+        (appStaged && allocation && allocation.queued + appStaged >= allocation.queueLimit) ||
         !this.canSchedule(candidate)) throw fault('queue_full', 429);
     validateNew();
     const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput, dispatchScopeRef });
@@ -222,6 +227,16 @@ class DurableQATasks {
     return { active, queued };
   }
 
+  stagedDispatch(applicationKey, includeHeld = false) {
+    let count = 0;
+    for (const id of this.dispatch.waiting.keys()) {
+      const task = this.store.tasks.get(id);
+      if (task && (includeHeld || !task.held?.active) && !this.controllers.has(id) &&
+          (applicationKey === undefined || task.applicationKey === applicationKey)) count++;
+    }
+    return count;
+  }
+
   schedule(task, plan) {
     if (task.attempts && !plan) {
       return this.dispatch.schedule(this.store.tasks.get(task.id));
@@ -290,7 +305,9 @@ class DurableQATasks {
         // Publish identity changes immediately; fold later checkpoints into the
         // normal completion write rather than rewriting every conversation.
         const identityChanged = next.accountId !== upstream.accountId || next.sessionId !== upstream.sessionId || next.kernelVersion !== upstream.kernelVersion;
-        if (!next.kernelVersion || identityChanged) {
+        // A resolved pending turn must be committed before the next pending
+        // write. The conversation store accepts either transition separately.
+        if (!next.kernelVersion || identityChanged || binding.reconciledPrevious) {
           try { this.applyBinding(task.id); } catch { this.store.unavailable(); throw fault('task_store_unavailable'); }
         }
         upstream = next;
@@ -312,6 +329,7 @@ class DurableQATasks {
           wireClientId: lastAttempt(this.store.tasks.get(task.id)).n === 1 ? task.id : task.id + '-' + lastAttempt(this.store.tasks.get(task.id)).n,
           upstreamQuestion: upstreamQuestion(this.store.tasks.get(task.id), this.conversations.require(task.input.conversationId, task.ownerKey).turns),
           onAttemptError: error => { throw error; },
+          onStructureDiagnostic: diagnostic => this.dispatch.noteStructure(task.id, diagnostic),
         } : {}),
         onUpstreamBinding: bindUpstream,
         onDispatch: backup => {
@@ -398,6 +416,10 @@ class DurableQATasks {
   }
 
   response(task, getTurn) {
+    // Legacy consumers cannot undo metadata already delivered from an attempt.
+    // Publish it with the first text, or with a successful lookup that adds no text.
+    let pendingMetadata = task.attempts && legacyInternal(task) && !shownText(task) ? [] : null;
+    let pendingMetadataBytes = 0;
     let buffer = '';
     const manager = this;
     const streamBuffer = new DurableQAStreamBuffer({ store: this.store, id: task.id,
@@ -430,6 +452,16 @@ class DurableQATasks {
           const raw = /^data: (.+)$/m.exec(frame)?.[1];
           if (!event || !raw) continue;
           const data = JSON.parse(raw);
+          if (pendingMetadata && attemptMetadata.has(event)) {
+            pendingMetadataBytes += Buffer.byteLength(raw);
+            if (pendingMetadataBytes > manager.store.maxTaskReplayBytes) throw manager.store.capacity(task.id, 'response_frame');
+            pendingMetadata.push({ event, data });
+            continue;
+          }
+          if (pendingMetadata && (event === 'done' || (event === 'delta' && data.text))) {
+            for (const item of pendingMetadata) streamBuffer.append(item.event, item.data);
+            pendingMetadata = null;
+          }
           if (event === 'done') {
             const turn = getTurn();
             if (!turn) throw fault('task_completion_missing');
@@ -505,6 +537,7 @@ class DurableQATasks {
       throw error;
     }
     this.operationsMetrics?.countSources(trace, completion.metadata.sources?.length);
+    if (task.attempts) this.operationsMetrics?.recordTaskOutcome(finished.trace, 'succeeded');
     this.operationsMetrics?.finishAsk(trace, 'succeeded', finished.trace.terminalAt);
     this.publish(finished);
   }
@@ -526,6 +559,7 @@ class DurableQATasks {
       conversationId: task.input.conversationId, requestId: id });
     const trace = this.traceTask(finished);
     this.operationsMetrics?.failAsk(trace, reason);
+    if (task.attempts) this.operationsMetrics?.recordTaskOutcome(finished.trace, status);
     this.operationsMetrics?.finishAsk(trace, status, finished.trace.terminalAt);
     this.publish(finished);
   }

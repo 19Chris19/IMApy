@@ -109,12 +109,13 @@ export function createProviderProtocolPort(options) {
   };
   const protocol = {};
   for (const method of ['getModels', 'listKnowledgeBases', 'getKnowledgeSessionHistory', 'getScopedAgentSessionHistory',
-    'createKnowledgeSession', 'createScopedAgentSession']) protocol[method] = async (input = {}) => {
+    'createKnowledgeSession', 'createScopedAgentSession', 'reconcileScopedAgentTurn']) protocol[method] = async (input = {}) => {
     let deadline;
     try {
       check();
       if (input.signal !== undefined && !(input.signal instanceof AbortSignal)) throw fault('provider_protocol_signal_invalid');
-      deadline = operationDeadline(10000, input.signal ? AbortSignal.any([input.signal, shutdown.signal]) : shutdown.signal);
+      deadline = operationDeadline(method === 'reconcileScopedAgentTurn' ? 180000 : 10000,
+        input.signal ? AbortSignal.any([input.signal, shutdown.signal]) : shutdown.signal);
       const prepared = { ...input, signal: deadline.signal };
       const result = await client[method](['getModels', 'listKnowledgeBases'].includes(method) ? prepared : scope(prepared));
       await current(deadline.signal, method.startsWith('create'));
@@ -126,10 +127,10 @@ export function createProviderProtocolPort(options) {
     finally { deadline?.dispose(); }
   };
   for (const method of ['selectModel', 'selectKnowledgeBase', 'validateKnowledgeBaseSelection', 'getKnowledgeSessionCheckpoint',
-    'getScopedAgentCheckpoint', 'restoreKnowledgeSession', 'restoreScopedAgentSession', 'configureScopedAgentSession']) protocol[method] = (input = {}) => {
+    'getScopedAgentCheckpoint', 'restoreKnowledgeSession', 'restoreScopedAgentSession', 'resumeScopedAgentSession', 'configureScopedAgentSession']) protocol[method] = (input = {}) => {
     try {
       check();
-      return client[method](['selectKnowledgeBase', 'validateKnowledgeBaseSelection', 'restoreKnowledgeSession', 'restoreScopedAgentSession'].includes(method) ? scope(input) : input);
+      return client[method](['selectKnowledgeBase', 'validateKnowledgeBaseSelection', 'restoreKnowledgeSession', 'restoreScopedAgentSession', 'resumeScopedAgentSession'].includes(method) ? scope(input) : input);
     } catch (error) { throw safe(error); }
   };
   protocol.streamAsk = async function* (input = {}) {

@@ -301,7 +301,7 @@ test('same-account scoped session switches while old entry remains, with two fol
   privateFieldsAbsent(after, f.customRef);
 });
 
-test('missing saved model starts a new Session and keeps the same published ref', async t => {
+test('missing saved model keeps the Session when the published ref still has a route on that account', async t => {
   const f = await sandbox(t);
   await f.enable();
   f.official.disabled = true;
@@ -317,7 +317,7 @@ test('missing saved model starts a new Session and keeps the same published ref'
   const follow = await f.observe(await f.submit({ id: first.cid }));
   assert.equal(follow.task.status, 'succeeded');
   assert.equal(f.dispatches.length, before + 1);
-  assert.notEqual(f.dispatches.at(-1).sessionId, oldSession);
+  assert.equal(f.dispatches.at(-1).sessionId, oldSession);
   assert.equal((await f.observe(await f.submit())).task.status, 'succeeded');
   assert.equal(f.dispatches.at(-1).type, 1000000);
   assert.deepEqual((await f.api(f.backupPath, { method: 'PUT', body: { backups: [] } })).value.list, []);

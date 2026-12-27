@@ -69,8 +69,6 @@ test('unknown semantic events retain a precise fixed failure code and never caus
   assert.equal(saved.status, 'indeterminate'); assert.equal(saved.result.failureReason, 'protocol_variant_unrecognized');
   const before = JSON.stringify(await f.sdk.exportTask({ taskId: saved.taskId }));
   await f.sdk.recoverTask({ taskId: saved.taskId }); await f.sdk.ask(f.ask({ webSearch: true }));
-  await assert.rejects(f.sdk.ask(f.ask({ requestKey: 'synthetic_cannot_continue', conversationId: saved.conversationId, webSearch: true })),
-    { code: 'conversation_recovery_required' });
   assert.equal(f.upstream.calls.filter(c => c.pathname.endsWith('/qa')).length, 1);
   const { observedAt: old, ...expected } = JSON.parse(before), { observedAt: current, ...actual } = await f.sdk.exportTask({ taskId: saved.taskId });
   assert.deepEqual(actual, expected); assert.ok(old && current);

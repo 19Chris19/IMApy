@@ -596,13 +596,11 @@ class ImapyKernel {
   dispatchSessionReady({ accountId, sessionId, kernelVersion, kernelCheckpoint }) {
     if (!sessionId || kernelVersion !== VERSION) return false;
     const saved = normalizeScopedAgentCheckpoint(kernelCheckpoint);
-    const last = saved?.attempts.at(-1);
-    if (saved?.sessionId !== sessionId || !['succeeded', 'failed'].includes(last?.status) ||
-      saved.attempts.some(attempt => attempt.completionCode === 1402)) return false;
+    if (saved?.sessionId !== sessionId ||
+        saved.attempts.length >= 128 || saved.attempts.some(attempt => attempt.completionCode === 1402)) return false;
     const account = this.pool.accounts.find(a => a.id === accountId);
-    const catalog = account && this.cached(account, true);
-    return Boolean(catalog && [...catalog.models, ...(catalog.customModels || [])]
-      .some(model => model.modelRef === saved.selection.modelRef));
+    return Boolean(account && protocolPrincipal(account.principalFingerprint) === saved.principalFingerprint &&
+      (account.knowledgeBaseId || account.client.knowledgeBaseId) === saved.knowledgeBaseId);
   }
 
   async lookupAnswer(accountId, binding, signal) {
@@ -619,7 +617,7 @@ class ImapyKernel {
     });
     const catalog = await client.listKnowledgeBases({ signal });
     const library = client.selectKnowledgeBase({ catalog, knowledgeBaseId: checkpoint.knowledgeBaseId });
-    return client.lookUpScopedAgentAnswer({ checkpoint, library, signal });
+    return client.lookUpScopedAgentAnswer({ checkpoint, library, signal, reconcileTerminal: true });
   }
 
   async *stream(a, options) {
@@ -634,18 +632,22 @@ class ImapyKernel {
     if (!matchesKnowledgeScope(a, options.kernelScopeRef)) {
       throw fault('model_account_unavailable', 503);
     }
-    try { await this.catalog(a, signal); }
+    let modelCatalog;
+    try { modelCatalog = await this.catalog(a, signal); }
     catch (error) {
-      if (!scopedBot || signal?.aborted) throw error;
-      const mapped = fault('model_catalog_unavailable', 503);
-      if (error.code === 'ima_web_auth_denied') Object.defineProperty(mapped, 'cause', { value: error });
-      throw mapped;
+      const transient = !signal?.aborted && !['ima_web_auth_denied', 'model_catalog_stale'].includes(error.code);
+      modelCatalog = options.dispatchedTask && transient ? this.cached(a, true) : undefined;
+      if (!modelCatalog) {
+        if (!scopedBot || signal?.aborted) throw error;
+        const mapped = fault('model_catalog_unavailable', 503);
+        if (error.code === 'ima_web_auth_denied') Object.defineProperty(mapped, 'cause', { value: error });
+        throw mapped;
+      }
     }
     if (scopedBot && !this.device(a)) throw fault('model_device_context_missing', 503);
-    const actual = (route.backup ? this.cached(a)?.customModels : this.cached(a)?.models)?.find(m => m.modelRef === route.modelRef);
+    const actual = (route.backup ? modelCatalog.customModels : modelCatalog.models)?.find(m => m.modelRef === route.modelRef);
     if (!this.baseEligible(a) || !actual?.modes[selected.mode] || (web && !actual.modes[selected.mode].enable_enhancement)) throw fault('model_selection_unavailable');
     const principal=protocolPrincipal(a.principalFingerprint);if(!principal)throw fault('model_principal_unproved');
-    const modelCatalog = this.catalogs.get(a.id).catalog;
     // getModels is fed through a cache-only adapter below; no additional model HTTP request per turn.
     const headers = this.protocolHeaders(a);
     const fetchImpl = async (url, request) => {
@@ -696,9 +698,22 @@ class ImapyKernel {
     let session;
     if (options.kernelCheckpoint) {
       if (options.kernelVersion !== VERSION || options.kernelCheckpoint.sessionId !== options.sessionId) throw fault('kernel_session_conflict');
-      const history = await client.getScopedAgentSessionHistory({ sessionId: options.sessionId, knowledgeBaseId: library.knowledgeBaseId, library, signal });
-      session = client.restoreScopedAgentSession({ history, checkpoint: options.kernelCheckpoint, library });
-      session = client.configureScopedAgentSession({ session, ...selected, webSearch: web });
+      if (options.dispatchedTask) {
+        let checkpoint = options.kernelCheckpoint;
+        if (checkpoint.attempts.at(-1)?.status === 'pending') {
+          const found = await client.reconcileScopedAgentTurn({ checkpoint, library, signal,
+            onStructureDiagnostic: options.onStructureDiagnostic });
+          if (!found?.checkpoint) throw fault('ima_web_dispatch_uncertain');
+          checkpoint = found.checkpoint;
+          options.onKernelCheckpoint?.({ kernelVersion: VERSION, kernelCheckpoint: checkpoint,
+            sessionId: options.sessionId, sessionAnswerProfile: 'ima_agent_auto', reconciledPrevious: true });
+        }
+        session = client.resumeScopedAgentSession({ checkpoint, library, sessionId: options.sessionId, ...selected, webSearch: web });
+      } else {
+        const history = await client.getScopedAgentSessionHistory({ sessionId: options.sessionId, knowledgeBaseId: library.knowledgeBaseId, library, signal });
+        session = client.restoreScopedAgentSession({ history, checkpoint: options.kernelCheckpoint, library });
+        session = client.configureScopedAgentSession({ session, ...selected, webSearch: web });
+      }
     } else {
       if (options.sessionId) throw fault('kernel_session_conflict');
       session = await client.createScopedAgentSession({ library, ...selected, webSearch: web, signal });
@@ -709,7 +724,7 @@ class ImapyKernel {
     const modelSelection = { ...requested, modelRef: route.publicRef, name: route.name, kernelVersion: VERSION, reported: null };
     yield { type: 'selection', modelSelection };
     for await (const event of client.streamAsk({ session, question: options.question, clientId: options.wireClientId || options.requestId || randomUUID(), signal, timeoutMs: null,
-      onCheckpoint: saved => { if (this.key(a) !== key) throw fault('credential_generation_stale');
+      onStructureDiagnostic: options.onStructureDiagnostic, onCheckpoint: saved => { if (this.key(a) !== key) throw fault('credential_generation_stale');
         options.onKernelCheckpoint?.({ kernelVersion: VERSION, kernelCheckpoint: saved, sessionId: session.sessionId, sessionAnswerProfile: 'ima_agent_auto' }); return { committed: true }; } })) {
       if (this.key(a) !== key) throw fault('credential_generation_stale');
       if (scopedBot && event.type === 'sources') continue;

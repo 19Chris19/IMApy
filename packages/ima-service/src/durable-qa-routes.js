@@ -79,7 +79,10 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         ...(req.body.modelSelection !== undefined ? { modelSelection: selection(req.body.modelSelection) } : {}) };
       const kernel = app.locals.imapyKernel;
       const ordinary = scope === 'ordinary' && !validation.botContract;
-      const dispatch = ordinary && (Boolean(input.modelSelection) || (kernel?.enabled && kernel.policyReady && Boolean(configuredScope)));
+      const website = scope === 'internal' && !validation.botContract && Boolean(input.modelSelection) &&
+        Boolean(configuredScope) && input.knowledge_scope_ref === configuredScope;
+      const dispatch = website || (ordinary && (Boolean(input.modelSelection) ||
+        (kernel?.enabled && kernel.policyReady && Boolean(configuredScope))));
       if (dispatch && !configuredScope) throw fault('setup_required');
       if (dispatch && req.body.answerRestart !== undefined) {
         if (typeof req.body.answerRestart !== 'boolean') throw fault('invalid_task_request', 400);

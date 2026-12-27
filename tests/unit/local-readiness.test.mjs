@@ -128,13 +128,13 @@ test('the direct SDK runtime offers the same offline preflight without a Provide
   assert.equal(f.upstream.calls.length, calls); assert.deepEqual(await f.bytes(), before);
 });
 
-test('local attemptability never releases an indeterminate conversation or repeats its question', async t => {
+test('local attemptability and same-key replay leave an indeterminate conversation untouched', async t => {
   const f = await sdkFixture(t, { reply: () => new Response(sse([['MESSAGE', { Text: 'Synthetic partial answer' }]])) });
   const saved = await f.sdk.ask(f.ask()); assert.equal(saved.status, 'indeterminate');
   const app = appFor(f); t.after(() => app.close()); const status = await app.status();
   assert.equal(status.readiness.canAttemptQA, true); assert.equal(status.readiness.conversationProtection, 'not_inspected');
   const before = f.upstream.calls.length;
-  await assert.rejects(f.sdk.ask(f.ask({ requestKey: 'synthetic_blocked', conversationId: saved.conversationId })), { code: 'conversation_recovery_required' });
+  assert.equal((await f.sdk.ask(f.ask())).taskId, saved.taskId);
   assert.equal(f.upstream.calls.length, before);
   assert.equal((await f.sdk.recoverTask({ taskId: saved.taskId })).status, 'indeterminate');
 });

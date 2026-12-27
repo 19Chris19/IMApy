@@ -44,6 +44,14 @@ test('requests, checkpoints and every reply outside the counting cases are ident
   assert.deepEqual(Object.keys(now.cases), Object.keys(baseline.record.cases));
   for (const [name, routes] of Object.entries(now.cases)) for (const route of ROUTES) {
     if (COUNTS[name]?.routes.includes(route)) continue;
+    if (name === 'unrecognized event' && ['kernel', 'kernelBot'].includes(route)) {
+      const { events } = routes[route];
+      assert.equal(events.filter(event => event.type === 'delta').map(event => event.text).join(''), 'A');
+      assert.equal(events.filter(event => event.type === 'done').length, 1);
+      assert.ok(events.every(event => !event.thrown));
+      assert.equal(baseline.record.cases[name][route].events.at(-1).thrown, 'protocol_variant_unrecognized');
+      continue;
+    }
     assert.deepEqual(routes[route], baseline.record.cases[name][route], `${name} / ${route}`);
   }
 });

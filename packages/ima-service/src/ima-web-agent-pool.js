@@ -333,7 +333,8 @@ class IMAWebAgentPool {
       ? await this._waitForPreferredAccount(preferredAccountId, options.signal)
       : await this._waitForAnyAccount(options.signal, account => this._requestEligible(account, options));
     const generation = account.client.credentialGeneration;
-    const route = this.taskLeases.get(options.accountLease)?.modelRoute;
+    const taskLease = this.taskLeases.get(options.accountLease);
+    const route = taskLease?.modelRoute;
     let hasAnswer = false, completed = false, sent = false;
     let sessionId = '';
     const upstreamOnSession = options.onSession;
@@ -343,6 +344,7 @@ class IMAWebAgentPool {
       ...(route ? { modelRoute: route, onDispatch: () => {
         options.onDispatch?.(route.backup);
         sent = true;
+        taskLease.sent = true;
         this.imapyKernel.onRoutedQuestion(route, options.requestId);
       } } : {}),
       onSession(nextSessionId, metadata) {
@@ -518,6 +520,7 @@ class IMAWebAgentPool {
     const pairLease = this._recordParallelPairLease(this._parallelPair(options), account.id);
     let elasticTicket;
     const descriptor = this.elastic && this._elasticDescriptor(account, { ...options, modelRoute });
+    const refundable = Boolean(options.dispatchKind);
     const sessionKey = this.elastic && options.sessionId ? this._sessionKey(account, options) : null;
     const backup = modelRoute?.backup;
     const changeBackupSlots = delta => {
@@ -525,18 +528,19 @@ class IMAWebAgentPool {
     };
     changeBackupSlots(1);
     try { this._reserveAccount(account, () => {
-      elasticTicket = this.elastic?.reserve(account, descriptor);
+      elasticTicket = this.elastic?.reserve(account, descriptor, refundable);
       if (sessionKey) this.activeSessions.add(sessionKey);
     }); }
     catch (error) { changeBackupSlots(-1); if (sessionKey) this.activeSessions.delete(sessionKey); pairLease?.release(); throw error; }
     const value = {};
     const modelSelection = options.modelSelection && { ...options.modelSelection };
-    const record = { account, pairLease, elasticTicket, modelSelection, modelRoute, sessionId: String(options.sessionId || ''), used: false, released: false, release: () => {
+    const record = { account, pairLease, elasticTicket, modelSelection, modelRoute, sessionId: String(options.sessionId || ''), used: false, sent: false, released: false, release: () => {
       if (record.released) return;
       record.released = true;
       if (sessionKey) this.activeSessions.delete(sessionKey);
       pairLease?.release();
       changeBackupSlots(-1);
+      if (refundable && !record.sent) this.elastic?.releaseUnsent(account, elasticTicket);
       this._releaseAccount(account);
     } };
     this.taskLeases.set(value, record);

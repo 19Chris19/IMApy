@@ -8,13 +8,26 @@ const REPLAN = Symbol('dispatch_replan');
 const { TERMINAL, fault } = require('./durable-qa-store');
 
 const lastAttempt = task => task.attempts?.at(-1);
+const legacyInternal = task => task.scope === 'internal' && task.input.answerRestart !== true;
 const answerEvents = new Set(['process', 'sources', 'delta', 'suggestions', 'selection', 'restart']);
 const shownText = task => task.events.slice(lastAttempt(task)?.eventStart ?? 0)
   .filter(event => event.event === 'delta').map(event => event.data.text).join('');
 
+function mergeStructure(previous, diagnostic) {
+  const merged = { ...previous, ...(diagnostic.reason ? { reason: diagnostic.reason } : {}) };
+  for (const category of ['events', 'blocks', 'fields']) {
+    if (!diagnostic[category]) continue;
+    const old = merged[category];
+    const names = [...new Set([...(old?.names ?? []), ...diagnostic[category].names])];
+    merged[category] = { names: names.slice(0, 10),
+      omitted: Math.min(Number.MAX_SAFE_INTEGER, (old?.omitted ?? 0) + diagnostic[category].omitted + Math.max(0, names.length - 10)) };
+  }
+  return merged;
+}
+
 function snapshotEvents(task) {
   const attempt = lastAttempt(task);
-  if (!attempt || (task.input.answerRestart && task.status !== 'succeeded')) return task.events;
+  if (!attempt || legacyInternal(task) || (task.input.answerRestart && task.status !== 'succeeded')) return task.events;
   return task.events.map(event => event.id <= attempt.eventStart && answerEvents.has(event.event)
       ? { id: event.id, event: 'superseded', data: {} }
       : task.snapshotAnswer !== undefined && event.event === 'delta'
@@ -90,7 +103,7 @@ class TaskDispatch {
       sessionReady: tasks.accountPool.imapyKernel.dispatchSessionReady(upstream) },
       waitingSince: last?.round === (task.round ?? 0) ? last.endedAt ?? task.createdAt : task.held?.wokeAt ?? task.createdAt, canReplace: task.input.answerRestart === true,
       attempts: task.attempts.map(attempt => ({ ...attempt, sent: attempt.sentAt != null })),
-      round: task.round ?? 0, lookup: last?.lookup ?? null, canHold: true, cancelled: false };
+      round: task.round ?? 0, lookup: last?.lookup ?? null, canHold: !legacyInternal(task), cancelled: false };
   }
 
   earlierTask(task) {
@@ -169,7 +182,8 @@ class TaskDispatch {
     const last = lastAttempt(task);
     if (action.action === 'finish') {
       tasks.terminal(task.id, action.outcome === 'unknown' ? 'indeterminate' : 'failed',
-        action.outcome === 'unknown' ? 'execution_interrupted' : last?.reason || 'execution_failed');
+        action.outcome === 'unknown' ? 'execution_interrupted' :
+          last?.reason || (action.reason === 'hold_unavailable' ? 'no_ready_account' : 'execution_failed'));
     } else if (action.action === 'look_up') {
       if (this.oldRecovery.has(task.id) || (last.lookup?.at ?? last.endedAt) + action.afterMs <= tasks.store.now()) this.lookup(task, last);
     } else if (action.action === 'hold') {
@@ -240,10 +254,18 @@ class TaskDispatch {
       const sent = attempt.sentAt != null;
       attempt.trouble = classify({ code: error?.code, httpStatus: error?.httpStatus, completionCode: error?.completionCode, sent });
       attempt.reason = reasonOf(error?.code) || safeTaskFailureReason(error?.code, 'execution_failed');
+      if (error?.structureDiagnostic) attempt.structureDiagnostic = mergeStructure(attempt.structureDiagnostic, error.structureDiagnostic);
       attempt.textShown = Boolean(shownText(row));
       attempt.endedAt = tasks.store.now();
     }, true);
     this.waiting.set(id, task);
+  }
+
+  noteStructure(id, diagnostic) {
+    this.tasks.store.update(id, row => {
+      const attempt = lastAttempt(row);
+      attempt.structureDiagnostic = mergeStructure(attempt.structureDiagnostic, diagnostic);
+    }, true);
   }
 
   lookup(task, attempt) {
@@ -255,6 +277,18 @@ class TaskDispatch {
       try { found = await tasks.accountPool.imapyKernel.lookupAnswer(attempt.accountId, attempt.binding, controller.signal); }
       catch { found = { status: 'unreachable' }; }
       if (!tasks.available || tasks.holding || controller.signal.aborted) return;
+      if (found.structureDiagnostic) this.noteStructure(task.id, found.structureDiagnostic);
+      if (['terminal', 'failed'].includes(found.status) && found.checkpoint) {
+        tasks.store.update(task.id, row => {
+          row.upstreamBinding = { ...attempt.binding, kernelCheckpoint: found.checkpoint };
+          row.bindingPending = true;
+        }, true);
+        tasks.applyBinding(task.id);
+        if (found.status === 'terminal') {
+          tasks.terminal(task.id, 'indeterminate', 'execution_interrupted');
+          return;
+        }
+      }
       if (found.status === 'answered') {
         try {
           const text = createAnswerTextStream({ preserveCitations: true });
@@ -262,6 +296,14 @@ class TaskDispatch {
           if (!answer) throw fault('upstream_empty_answer');
           const shown = shownText(tasks.store.tasks.get(task.id));
           const mismatch = !answer.startsWith(shown);
+          if (mismatch && legacyInternal(task)) {
+            tasks.store.update(task.id, row => {
+              row.upstreamBinding = { ...attempt.binding, kernelCheckpoint: found.checkpoint };
+              row.bindingPending = true;
+            }, true);
+            tasks.terminal(task.id, 'indeterminate', 'execution_interrupted');
+            return;
+          }
           const restart = mismatch && task.input.answerRestart;
           await tasks.completeLookup(task, found, controller.signal, {
             restart, skip: restart ? 0 : mismatch ? answer.length : shown.length,
@@ -277,6 +319,7 @@ class TaskDispatch {
       const updated = tasks.store.update(task.id, row => {
         const last = lastAttempt(row);
         last.lookup = { result: found.status, count: (last.lookup?.count ?? 0) + 1, at: tasks.store.now() };
+        if (found.structureDiagnostic) last.lookup.structureDiagnostic = found.structureDiagnostic;
       }, true);
       if (this.oldRecovery.delete(task.id)) tasks.terminal(task.id, 'indeterminate', 'execution_interrupted');
       else this.waiting.set(task.id, updated);
@@ -287,4 +330,4 @@ class TaskDispatch {
   }
 }
 
-module.exports = { REPLAN, TaskDispatch, lastAttempt, shownText, snapshotEvents, upstreamQuestion };
+module.exports = { REPLAN, TaskDispatch, lastAttempt, legacyInternal, shownText, snapshotEvents, upstreamQuestion };

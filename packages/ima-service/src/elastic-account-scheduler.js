@@ -105,10 +105,21 @@ class ElasticAccountScheduler {
   capacity(account, descriptor) { return Math.min(this.state(account).limit, this.ceiling(account, descriptor)); }
   overallCapacity(account) { return this.state(account).limit; }
   canStart(account) { return this.state(account).nextStartAt <= this.now(); }
-  reserve(account, descriptor) {
+  reserve(account, descriptor, refundable = false) {
     const state = this.state(account);
+    const ticket = { epoch: state.epoch, saturated: account.activeRequests >= state.limit,
+      validatedCeiling: this.ceiling(account, descriptor) };
+    state.startReservation = refundable ? ticket : null;
+    if (refundable) ticket.previousStartAt = state.nextStartAt;
     state.nextStartAt = this.now() + state.spacingMs;
-    return { epoch: state.epoch, saturated: account.activeRequests >= state.limit, validatedCeiling: this.ceiling(account, descriptor) };
+    return ticket;
+  }
+
+  releaseUnsent(account, ticket) {
+    const state = this.state(account);
+    if (state?.startReservation !== ticket || !ticket || state.epoch !== ticket.epoch) return;
+    state.nextStartAt = Math.max(ticket.previousStartAt, state.restUntil ?? 0);
+    state.startReservation = null;
   }
 
   success(account, ticket) {

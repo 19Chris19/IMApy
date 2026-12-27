@@ -16,6 +16,30 @@ const { knowledgeAgentContractDigest } = require('../src/ima-knowledge-agent-con
 const fingerprint = 'a'.repeat(64);
 const descriptor = { accountId: 'fixture', principalFingerprint: fingerprint, mode: 'classic_knowledge', modelId: 'fixture-model', modelType: 3 };
 
+test('unsent reservation refund preserves concurrent reservations, congestion and credential changes', () => {
+  let now = 100;
+  const account = { id: 'fixture', activeRequests: 1 };
+  const scheduler = new ElasticAccountScheduler({ minStartSpacingMs: 20 }, () => now);
+  scheduler.sync([account]);
+  const first = scheduler.reserve(account, descriptor, true);
+  now += 20;
+  const second = scheduler.reserve(account, descriptor, true);
+  scheduler.releaseUnsent(account, first);
+  assert.equal(scheduler.state(account).nextStartAt, 140);
+  assert.equal(scheduler.canStart(account), false);
+  scheduler.congestion(account);
+  const rested = scheduler.state(account).restUntil;
+  scheduler.releaseUnsent(account, second);
+  assert.equal(scheduler.state(account).nextStartAt, rested);
+  now = rested;
+  const stale = scheduler.reserve(account, descriptor, true);
+  scheduler.reset(account);
+  scheduler.reserve(account, descriptor, true);
+  scheduler.releaseUnsent(account, stale);
+  assert.equal(scheduler.state(account).nextStartAt, rested + 20);
+  assert.equal(scheduler.canStart(account), false);
+});
+
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function collect(stream) { const events = []; for await (const event of stream) events.push(event); return events; }
 function gate() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }

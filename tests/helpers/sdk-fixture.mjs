@@ -48,7 +48,8 @@ export function makeUpstream({ reply, editModels, editLibraries, editHistory, in
         const session = sessions.get(body.session_id); if (!session) throw Error('SYNTHETIC_UNKNOWN_SESSION');
         const record = { clientId: body.client_id, question: body.question, modelType: body.model_info.model_type,
           answer: 'Synthetic answer: ' + body.question, code: 0 };
-        if (reply) return reply({ record, session, options, body });
+        const overridden = await reply?.({ record, session, options, body });
+        if (overridden) return overridden;
         session.records.push(record);
         const middle = Math.floor(record.answer.length / 2);
         return new Response(sse([['MESSAGE', { Text: record.answer.slice(0, middle) }],

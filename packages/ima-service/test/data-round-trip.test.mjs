@@ -700,3 +700,69 @@ if (former) test('dispatch state → former → this', { concurrency: 3 }, async
   await Promise.all(Object.entries(dispatchCases).map(([title, scenario]) => t.test(title, { timeout: 180_000 }, child => dispatchRehearsal(child, title, scenario))));
 });
 test('the former service was not modified', { skip: !former && '没有提供 IMA_FORMER_SERVICE_ROOT' }, checkFormer);
+
+test('website internal task data round-trips between v0.8.2 and the current service', {
+  skip: !former || !formerGit('rev-parse', '--short', 'HEAD').startsWith('2747704'),
+  timeout: 45000,
+}, async t => {
+  const fixture = await createState(t, { settings: { ...listen, IMA_WEB_AGENT_WEB_MODE: 'knowledge_agent',
+    IMA_QA_ELASTIC_MIN_START_SPACING_MS: '25' } });
+  const internal = '/internal/provider-a/tasks';
+  let service = await startService(fixture, { serviceRoot: former });
+  const refreshed = await service.api('/api/admin/model-policy/refresh', { token: TOKENS.admin, body: {} });
+  const refs = [...new Set(JSON.stringify(refreshed.value).match(/(?<="modelRef":")[a-f0-9]{64}/gu))];
+  assert.ok(refs.length);
+  const configured = await service.api('/api/admin/model-policy', { token: TOKENS.admin, method: 'PUT',
+    body: { defaultModelRef: refs[0], allowedModelRefs: refs } });
+  assert.equal(configured.status, 200);
+  const cid = await service.conversation();
+  const fields = { route: internal, token: TOKENS.internal, modelSelection: { modelRef: refs[0], mode: 'quick' },
+    retrieval_policy: 'knowledge_agent',
+    knowledge_scope_ref: createHash('sha256').update(fixture.values.IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID).digest('hex') };
+  const end = id => until(async () => {
+    const { value } = await service.task(id, { route: internal, token: TOKENS.internal });
+    return terminal.has(value.task?.status) && value;
+  }, 'website task ended');
+  const ask = async question => {
+    const receipt = await service.submit(cid, question, fields);
+    assert.equal(receipt.status, 202, JSON.stringify(receipt.value));
+    const detail = await end(receipt.value.task.id);
+    assert.equal(detail.task.status, 'succeeded');
+    assert.equal(callsFor(fixture, question).length, 1);
+    return detail;
+  };
+  const previous = await ask('website old seed');
+  assert.equal(journal(fixture, previous.task.id).attempts, undefined);
+  await service.kill('SIGTERM');
+  service = await startService(fixture);
+  const current = await ask('website current follow-up');
+  const currentRecord = journal(fixture, current.task.id);
+  assert.equal(currentRecord.attempts.length, 1);
+  assert.equal(currentRecord.attempts[0].step, 'same_session');
+  await service.kill('SIGTERM');
+  service = await startService(fixture, { serviceRoot: former });
+  assert.deepEqual((await end(current.task.id)).snapshot, current.snapshot);
+  assert.deepEqual(journal(fixture, current.task.id).attempts, currentRecord.attempts);
+  await ask('website after rollback');
+  assert.equal(new Set(fixture.questions().map(row => row.session)).size, 1);
+  t.diagnostic('upstream sends: v0.8.2 seed 1, current follow-up 1, v0.8.2 after rollback 1; same Session');
+
+  fixture.hold();
+  const running = await service.submit(await service.conversation(), 'website interrupted old task', fields);
+  assert.equal(running.status, 202);
+  await until(() => callsFor(fixture, 'website interrupted old task').length === 1, 'old task sent');
+  const queued = await service.submit(await service.conversation(), 'website queued old task', fields);
+  assert.equal(queued.status, 202);
+  assert.equal(queued.value.task.status, 'queued');
+  assert.equal(journal(fixture, queued.value.task.id).attempts, undefined);
+  await service.kill();
+  expireLocks(fixture);
+  fixture.release();
+  service = await startService(fixture);
+  assert.equal((await end(running.value.task.id)).task.status, 'indeterminate');
+  assert.equal((await end(queued.value.task.id)).task.status, 'succeeded');
+  assert.equal(journal(fixture, queued.value.task.id).attempts, undefined);
+  assert.equal(callsFor(fixture, 'website interrupted old task').length, 1);
+  assert.equal(callsFor(fixture, 'website queued old task').length, 1);
+  t.diagnostic('old running task remains indeterminate after one send, old queued task resumes once with no attempt ledger');
+});

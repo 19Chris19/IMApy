@@ -59,8 +59,15 @@ class OperationsMetrics {
     if (outcome !== 'failure' && !['complete', 'answer_generated'].includes(stage)) return;
     this.pending.delete(context);
     const success = outcome === 'success';
+    this.recordSample(success, this.now() - sample.at, sample.first);
+  }
+  recordTaskOutcome(trace, status) {
+    this.recordSample(status === 'succeeded', trace.terminalAt - trace.receivedAt,
+      trace.firstAnswerDeltaAt == null ? null : trace.firstAnswerDeltaAt - trace.receivedAt);
+  }
+  recordSample(success, duration, first) {
     success ? this.completed++ : this.failed++;
-    this.samples.push({ at: this.now(), success, duration: this.now() - sample.at, first: sample.first });
+    this.samples.push({ at: this.now(), success, duration, first });
     if (this.samples.length > 512) this.samples.shift();
   }
   snapshot() {

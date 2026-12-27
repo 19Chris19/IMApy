@@ -30,6 +30,10 @@ This API separates QA execution from HTTP subscribers. Legacy `/api/ask` and
   are not independently fair; configure separate application IDs to distinguish
   them. Legacy asks also pass trusted application/visitor/conversation keys.
 
+internal 通道按请求内容判定，不按来源判定。合法显式模型、匹配服务配置的知识库范围且无机器人合同的提交进入调度。
+旧客户端无需声明新的能力。未声明 `answerRestart: true` 的任务不会保留等待，显示正文后不会自动重答。
+原 Session 由服务绑定到账号和知识库。已确认结束的上一题以持久记录为准。同一账号在产品外写入同一个 Session 的消息可能影响后续上下文。
+
 ## HTTP Contract
 
 `POST /api/tasks` (or the internal equivalent) requires `Idempotency-Key` (1-128

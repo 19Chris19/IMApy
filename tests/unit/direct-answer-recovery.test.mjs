@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createLocalApplication } from '../../packages/ima-agent/src/app/index.mjs';
@@ -13,6 +16,51 @@ const reference = { Id: 'SCRUBBED_REFS', Type: 'referenceIndexes', Data: { refer
   '17': { type: 1, title: 'Synthetic page', content: 'Synthetic excerpt', jump_url: 'https://example.test/source', reference_content_type: 2 },
 } } } };
 const paths = fixture => fixture.upstream.calls.map(call => call.pathname.split('/').at(-1));
+
+for (const entrypoint of ['CLI', 'MCP']) {
+  test(entrypoint + ' makes ten follow-ups in one upstream Session without history reads', async t => {
+    const f = await sdkFixture(t);
+    const first = await f.sdk.ask(f.ask());
+    const app = () => createLocalApplication({ ...f.options, stateDir: f.directory });
+    let mcp;
+    if (entrypoint === 'MCP') {
+      const server = createMcpServer(app());
+      mcp = new Client({ name: 'synthetic-followup', version: '1' });
+      const [local, remote] = InMemoryTransport.createLinkedPair();
+      await server.connect(local); await mcp.connect(remote);
+      t.after(async () => { await mcp.close(); await server.close(); });
+    }
+    for (let index = 0; index < 10; index++) {
+      const input = f.ask({ requestKey: 'followup_' + index, question: 'Synthetic follow-up ' + index,
+        conversationId: first.conversationId });
+      if (mcp) {
+        const submitted = await mcp.callTool({ name: 'ima_ask', arguments: input });
+        assert.ok(!submitted.isError, JSON.stringify(submitted));
+        const deadline = Date.now() + 5000;
+        let current;
+        do {
+          current = await mcp.callTool({ name: 'ima_task', arguments: { requestKey: input.requestKey, view: 'result' } });
+          if (current.structuredContent?.status === 'succeeded') break;
+          await delay(20);
+        } while (Date.now() < deadline);
+        assert.equal(current.structuredContent?.status, 'succeeded', JSON.stringify(current));
+      } else {
+        const inputFile = path.join(f.parent, 'request.json');
+        await fs.writeFile(inputFile, JSON.stringify(input), { mode: 0o600 });
+        let stdout = '';
+        assert.equal(await main(['ask', '--input', inputFile, '--json'], {
+          appFactory: app, stdout: value => { stdout += value; },
+        }), 0, stdout);
+        assert.equal(JSON.parse(stdout).status, 'succeeded');
+      }
+    }
+    const qa = f.upstream.calls.filter(call => call.pathname.endsWith('/qa'));
+    assert.equal(qa.length, 11);
+    assert.equal(new Set(qa.map(call => call.body.session_id)).size, 1);
+    assert.equal(paths(f).filter(route => route === 'get_session').length, 0);
+    assert.equal(paths(f).filter(route => route === 'init_session').length, 1);
+  });
+}
 
 test('direct SDK CLI and MCP recover the same complete original answer with stored citations after one QA dispatch', async t => {
   const f = await sdkFixture(t, {
@@ -80,8 +128,6 @@ for (const status of ['missing', 'lookup_failed', 'mismatch']) test('direct reco
     assert.equal(again.result.complete, false);
     assert.equal(again.result.answer, prefix);
     assert.equal((await f.sdk.ask(f.ask())).taskId, initial.taskId);
-    await assert.rejects(f.sdk.ask(f.ask({ requestKey: 'another-key', conversationId: initial.conversationId })),
-      { code: 'conversation_recovery_required' });
     assert.equal(paths(f).filter(route => route === 'qa').length, 1);
     assert.equal(paths(f).filter(route => route === 'get_session').length, 1);
   });

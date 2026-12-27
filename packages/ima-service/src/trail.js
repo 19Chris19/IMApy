@@ -86,8 +86,10 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
       ['official', 'backup'].includes(row.kind) && identifier(row.accountId)).map(row => ({
       step: row.step, kind: row.kind, accountId: row.accountId, at: iso(row.at),
       sentAt: iso(row.sentAt), endedAt: iso(row.endedAt), trouble: Object.hasOwn(TROUBLES, row.trouble) ? row.trouble : null,
+      ...(row.structureDiagnostic ? { structureDiagnostic: row.structureDiagnostic } : {}),
       lookup: ['answered', 'generating', 'failed', 'missing', 'unreachable'].includes(row.lookup?.result)
-        ? { at: iso(row.lookup.at), result: row.lookup.result } : null,
+        ? { at: iso(row.lookup.at), result: row.lookup.result,
+          ...(row.lookup.structureDiagnostic ? { structureDiagnostic: row.lookup.structureDiagnostic } : {}) } : null,
     }));
     const row = { taskId: id, conversationId: conversationOf(task), application: task.applicationKey || task.scope,
       internal: task.scope === 'internal', model: /^[a-f0-9]{64}$/u.test(ref || '') ? { ref, name: null } : null,

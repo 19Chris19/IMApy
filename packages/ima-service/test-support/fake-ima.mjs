@@ -21,7 +21,7 @@ function disconnect(partial = '') {
   } });
 }
 
-export async function startFakeIMA({ accounts, beforeAnswer }) {
+export async function startFakeIMA({ accounts, beforeAnswer, editHistory }) {
   const stats = new Map();
   const upstreams = new Map(Object.entries(accounts).map(([account, scenario], index) => {
     const counts = { questions: [], sessionCreations: 0, historyReads: 0 };
@@ -62,6 +62,7 @@ export async function startFakeIMA({ accounts, beforeAnswer }) {
           block.Data.text_message.Text = record.partial;
           qa.format_answer.block_list[0] = JSON.stringify(block);
         }
+        editHistory?.(value, session, account);
       },
     });
     return [account, { async respond(url, body, headers) {
@@ -76,7 +77,7 @@ export async function startFakeIMA({ accounts, beforeAnswer }) {
       if (url.pathname.endsWith('/qa')) {
         const question = JSON.parse(body);
         counts.questions.push({ clientId: question.client_id, question: question.question });
-        const response = await beforeAnswer?.(account, question);
+        const response = await beforeAnswer?.(account, question, upstream);
         if (response) return response;
       }
       return upstream.fetch(url, { body, headers });

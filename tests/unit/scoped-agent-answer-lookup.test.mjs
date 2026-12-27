@@ -20,7 +20,7 @@ async function connect(fetchImpl, principal = principalFingerprint, now) {
   const library = client.selectKnowledgeBase({ catalog, knowledgeBaseId: kb });
   const otherLibrary = client.selectKnowledgeBase({ catalog, knowledgeBaseId: otherKb });
   const modelRef = models.models.find(model => model.modes.quick).modelRef;
-  return { client, library, otherLibrary,
+  return { client, library, otherLibrary, modelRef,
     create: () => client.createScopedAgentSession({ library, knowledgeBaseId: kb, modelRef, mode: 'quick' }) };
 }
 
@@ -89,6 +89,29 @@ test('scope validation stops before history for a wrong library or unproved sele
   assert.equal(historyCount(upstream), 0);
   assert.equal(askCount(upstream), 1);
 });
+
+for (const seed of [true, false]) {
+  test('known auth rejection preserves the bound Session ' + (seed ? 'after a completed turn' : 'with no prior turn'), async () => {
+    let reject = false;
+    const upstream = makeUpstream({ reply() { if (reject) return new Response(null, { status: 401 }); } });
+    const sender = await connect(upstream.fetch), session = await sender.create();
+    if (seed) await ask(sender.client, session, { clientId: 'seed' });
+    reject = true;
+    let checkpoint;
+    await assert.rejects(ask(sender.client, session, { clientId: 'rejected', onCheckpoint: value => { checkpoint = value; } }),
+      { code: 'ima_web_auth_denied' });
+    assert.equal(checkpoint.attempts.at(-1).status, 'rejected');
+    reject = false;
+    const fresh = await connect(upstream.fetch);
+    const same = fresh.client.resumeScopedAgentSession({ checkpoint, sessionId: session.sessionId,
+      library: fresh.library, modelRef: fresh.modelRef, mode: 'quick' });
+    await assert.rejects(ask(fresh.client, same, { clientId: 'rejected' }), { code: 'ima_web_dispatch_already_attempted' });
+    await ask(fresh.client, same, { clientId: 'followup' });
+    assert.equal(historyCount(upstream), 0);
+    assert.equal(askCount(upstream), seed ? 3 : 2);
+    assert.equal(new Set(upstream.calls.filter(call => call.pathname.endsWith('/qa')).map(call => call.body.session_id)).size, 1);
+  });
+}
 
 test('in-progress history can contain an as-yet unknown block', async () => {
   const { client, library, checkpoint, upstream } = await pendingTurn({ edit(qa) {
@@ -164,4 +187,93 @@ test('stored source blocks and normal streaming yield the same citations, source
   assert.deepEqual(found.knowledgeEvidence, done.knowledgeEvidence);
   assert.deepEqual(found.sources, sources);
   assert.equal(askCount(upstream), 1);
+});
+
+test('scoped stream skips opaque extension frames and preserves one successful answer', async () => {
+  const upstream = makeUpstream({ reply: () => new Response(sse([
+    ['NEW_PRESENTATION', { Shape: { Version: 1 } }],
+    ['MESSAGE', { Text: 'Synthetic ' }],
+    ['STRUCTURED_BLOCK', { Id: 'synthetic', Type: 'SyntheticUnknown', Data: { Layout: 'compact' } }],
+    ['MESSAGE', { Text: 'answer' }],
+    ['COMPLETED', { Code: 0 }],
+  ])) });
+  const { client, create } = await connect(upstream.fetch);
+  const diagnostics = [];
+  const events = await ask(client, await create(), { onStructureDiagnostic: value => diagnostics.push(value) });
+  assert.equal(events.filter(row => row.type === 'delta').map(row => row.text).join(''), 'Synthetic answer');
+  assert.equal(events.filter(row => row.type === 'done').length, 1);
+  assert.equal(askCount(upstream), 1);
+  assert.deepEqual(diagnostics.map(row => row.events.names), [['NEW_PRESENTATION'], ['STRUCTURED_BLOCK']]);
+  assert.deepEqual(diagnostics[1].blocks.names, ['SyntheticUnknown']);
+  assert.doesNotMatch(JSON.stringify(diagnostics), /compact/u);
+});
+
+for (const key of ['Text', 'Error', 'Code', 'reference_indexes']) {
+  test('unknown event with nested ' + key + ' remains a protocol failure', async () => {
+    const upstream = makeUpstream({ reply: () => new Response(sse([
+      ['NEW_PRESENTATION', { Data: [{ Extra: { [key]: 'private value' } }] }],
+      ['MESSAGE', { Text: 'Synthetic answer' }], ['COMPLETED', { Code: 0 }],
+    ])) });
+    const { client, create } = await connect(upstream.fetch);
+    await assert.rejects(ask(client, await create()), { code: 'protocol_variant_unrecognized' });
+    assert.equal(askCount(upstream), 1);
+  });
+}
+
+test('pending terminal proof is independent of an unknown answer-shaped block', async () => {
+  const { client, library, checkpoint, upstream } = await pendingTurn({ blocks: [
+    { Id: 'extension', Type: 'UnknownAnswer', Data: { Text: 'opaque' } },
+  ] });
+  const found = await client.lookUpScopedAgentAnswer({ checkpoint, library, reconcileTerminal: true });
+  assert.equal(found.status, 'terminal');
+  assert.equal(found.answer, undefined);
+  assert.equal(found.checkpoint.attempts.at(-1).status, 'succeeded');
+  assert.equal(isScopedAgentCheckpointTransition(checkpoint, found.checkpoint), true);
+  assert.equal(askCount(upstream), 1);
+});
+
+test('reconciliation bounds generating polls to 110 seconds and exhausts repeated misses at six seconds', async t => {
+  const { client, library, checkpoint, upstream } = await pendingTurn({
+    edit(qa) { qa.can_get_stream = true; },
+  });
+  const clock = Date.now();
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: clock });
+  const turns = client.reconcileScopedAgentTurn({ checkpoint, library });
+  const yieldLoop = () => new Promise(resolve => setImmediate(resolve));
+  const expectedCalls = Array.from({ length: 10 }, (_, i) => (i + 1) * 3000)
+    .concat(Array.from({ length: 15 }, (_, i) => 35000 + i * 5000));
+  await yieldLoop();
+  assert.equal(historyCount(upstream), 1);
+  let at = 0;
+  for (const [index, due] of expectedCalls.entries()) {
+    t.mock.timers.tick(due - at);
+    at = due;
+    await yieldLoop();
+    assert.equal(historyCount(upstream), index + 2);
+  }
+  t.mock.timers.tick(110000 - at);
+  assert.equal((await turns).status, 'generating');
+
+  const other = await pendingTurn({ edit(qa) { qa.client_id = 'synthetic-other'; } });
+  const absent = other.client.reconcileScopedAgentTurn({ checkpoint: other.checkpoint, library: other.library });
+  await yieldLoop();
+  t.mock.timers.tick(3000);
+  await yieldLoop();
+  assert.equal(historyCount(other.upstream), 2);
+  t.mock.timers.tick(3000);
+  assert.equal((await absent).status, 'missing');
+  assert.equal(historyCount(other.upstream), 3);
+  assert.equal(askCount(other.upstream), 1);
+});
+
+test('reconciliation stops at the first login rejection', async () => {
+  const { upstream, checkpoint } = await pendingTurn();
+  let reads = 0;
+  const { client, library } = await connect((url, options) => {
+    if (!url.endsWith('/get_session')) return upstream.fetch(url, options);
+    reads++;
+    return new Response(null, { status: 401 });
+  });
+  await assert.rejects(client.reconcileScopedAgentTurn({ checkpoint, library }), { code: 'ima_web_auth_denied' });
+  assert.equal(reads, 1);
 });

@@ -79,7 +79,7 @@ test('identity projection rejects scope, type, material and hash conflicts witho
   assert.equal(projectKnowledgeCitations({ ...options, evidence: undefined }), undefined);
 });
 
-test('partial task identity is preserved but cannot authorize another question, material read or completion', async t => {
+test('partial task identity is preserved on replay without authorizing material reads or completion', async t => {
   const f = await sdkFixture(t, { reply: ({ record, session }) => {
     const frames = composedScopedWebFrames().filter(([type]) => type !== 'COMPLETED');
     record.answer = frames.filter(([type]) => type === 'MESSAGE').map(([, v]) => v.Text).join(''); session.records.push(record);
@@ -91,8 +91,6 @@ test('partial task identity is preserved but cannot authorize another question, 
   assert.equal(saved.result.knowledgeCitations.originalReadAuthorized, false);
   const before = await storedBytes(f.store.profileDirectory), calls = f.upstream.calls.length;
   await f.sdk.readTask({ taskId: saved.taskId }); await f.sdk.ask(f.ask({ webSearch: true }));
-  await assert.rejects(f.sdk.ask(f.ask({ webSearch: true, requestKey: 'synthetic_blocked_after_partial', conversationId: saved.conversationId })),
-    { code: 'conversation_recovery_required' });
   assert.equal(f.upstream.calls.length, calls); assert.deepEqual(await storedBytes(f.store.profileDirectory), before);
 });
 

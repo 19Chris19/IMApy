@@ -173,13 +173,13 @@ function createApp({
         conversations, queue: askQueue, accountPool: imaWebAgentClient, operationsMetrics,
         mode: webReadiness?.mode || config.webAgent?.mode,
         routingOptions: task => botRoutingOptions(task.input.botContract, task.applicationKey || task.scope, task.ownerKey),
-        execute: ({ task, askTrace, kernelScopeRef, signal, res, accountLease, conversationStore: taskConversations, onDispatch, onUpstreamEvent, onUpstreamBinding, onUpstreamActivity, upstreamQuestion, wireClientId, onAttemptError, recovered, skip }) => dispatchAsk({
+        execute: ({ task, askTrace, kernelScopeRef, signal, res, accountLease, conversationStore: taskConversations, onDispatch, onUpstreamEvent, onUpstreamBinding, onUpstreamActivity, upstreamQuestion, wireClientId, onAttemptError, onStructureDiagnostic, recovered, skip }) => dispatchAsk({
           config, imaClient, imaWebAgentClient, localRagClient, mimoClient, isSse: true,
           history: conversations.getHistory(task.input.conversationId, task.ownerKey),
           question: task.input.question,
           modelSelection: task.input.modelSelection, kernelScopeRef,
           upstreamQuestion: upstreamQuestion ?? (!task.input.modelSelection && task.input.source_intent === 'web_requested' ? `${task.input.question}${WEB_REQUESTED_SUFFIX}` : task.input.question),
-          wireClientId, onAttemptError, recovered, skip, dispatchedTask: Boolean(task.attempts),
+          wireClientId, onAttemptError, onStructureDiagnostic, recovered, skip, dispatchedTask: Boolean(task.attempts),
           sourceIntent: task.input.source_intent, requestId: task.id, req: {}, res, signal,
           askTrace,
           botContract: task.input.botContract, botCompatibility, recentContextConsumer, observation: observer, operationsMetrics,
@@ -318,6 +318,9 @@ function createApp({
     const queue = askQueue.stats();
     const mode = state?.mode || config.webAgent?.mode;
     const allocation = askQueue.applicationStats(_req.applicationKey);
+    const queued = allocation
+      ? allocation.queued + (durableTasks?.stagedDispatch(_req.applicationKey) ?? 0)
+      : queue.queuedRequests + (durableTasks?.stagedDispatch() ?? 0);
     const runtimeCapacity = allocation || imaWebAgentClient?.elastic ? queue.maxConcurrent : Infinity;
     const nativeCapacity = config.qaProvider === 'ima-web-agent' && mode === 'knowledge_agent'
       ? Math.max(0, Math.min(Number(state?.knowledgeAgentCapacity) || 0, Number(state?.capacity) || 0, runtimeCapacity, allocation?.maxConcurrent ?? Infinity)) : 0;
@@ -325,12 +328,12 @@ function createApp({
     const website = { schemaVersion: 1,
       ...(_req.applicationKey?.startsWith('application:') ? { applicationId: _req.applicationKey.slice(12) } : {}),
       generation: state?.generation || 0, mode,
-      ...(allocation ? { allocation: { ...allocation, available: Math.min(allocation.available, state?.schedulable ?? allocation.available) } } : {}),
+      ...(allocation ? { allocation: { ...allocation, queued, available: Math.min(allocation.available, state?.schedulable ?? allocation.available) } } : {}),
       maxConcurrent: Math.min(state?.capacity ?? queue.maxConcurrent, runtimeCapacity, allocation?.maxConcurrent ?? Infinity), available: Math.min(state?.schedulable ?? 0, allocation?.available ?? Infinity),
       totalSlots: state?.totalSlots ?? 0, eligibleAccounts: state?.eligibleAccounts ?? 0,
       ...(Number.isSafeInteger(state?.expiredAccounts) ? { expiredAccounts: state.expiredAccounts } : {}),
       totalAccounts: state?.totalAccounts ?? 0, schedulableAccounts: state?.schedulableAccounts ?? 0,
-      active: allocation?.active ?? queue.activeRequests, queued: allocation?.queued ?? queue.queuedRequests,
+      active: allocation?.active ?? queue.activeRequests, queued,
       policies: { knowledge_agent: { max_concurrent: nativeCapacity } },
       features: {
         knowledge_agent_keyed_sse_v1: config.qaProvider === 'ima-web-agent' && mode === 'knowledge_agent',
@@ -701,7 +704,7 @@ function saveAskTurn(context, turn, upstream) {
 }
 
 function observeExecution(context, stage, outcome, error) {
-  context.operationsMetrics?.observe(context, stage, outcome);
+  if (!context.dispatchedTask) context.operationsMetrics?.observe(context, stage, outcome);
   const protocol = error instanceof IMAUpstreamProtocolError;
   try {
     const pending = context.observation?.sample?.({ component: protocol ? 'provider_a_protocol' : 'provider_a_execution',
@@ -1128,6 +1131,7 @@ async function handleStreamingWebAgentAsk(context) {
       ...(context.botContract ? { originalQuestion: question } : {}),
       question: upstreamQuestion,
       ...(context.modelSelection ? { modelSelection: context.modelSelection, sourceIntent, requestId, wireClientId: context.wireClientId, dispatchedTask: context.dispatchedTask, kernelScopeRef: context.kernelScopeRef,
+        onStructureDiagnostic: context.onStructureDiagnostic,
         onKernelCheckpoint: binding => context.onUpstreamBinding?.({ accountId, ...binding }) } : {}),
       signal,
       ...(context.accountLease ? { accountLease: context.accountLease } : {}),
