@@ -83,6 +83,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 升级与退回的数据 | 服务版上一个测试版与当前版轮流接手同一份合成数据：更新、退回、再更新，同一 IMA Session 续问，被强杀的问题找回，切换不重复提问 | `packages/ima-service/test/previous-release-round-trip.test.mjs` |
 | 自我介绍 | 服务版可设置名字和介绍：中英文身份问法、诱导问法、回答里的自称替换，任意切分的流式结果一致；固定介绍不发给 IMA。真实诱导提问未验证 | `packages/ima-service/test/assistant-identity.test.js`、`site-dispatch.test.mjs` |
 | 服务状态记录 | 服务版按时间记录网站提问、机器人和数据保存三项，单个账号休息不算故障，没有记录的时间单独标出 | `packages/ima-service/test/health-history.test.mjs` |
+| Linux Docker 部署 | 服务版核心、网站和网关三个容器，原生 amd64 和 arm64：流式首答、追问、换容器后历史还在、升级、退回 alpha.3、停机时在答问题不重发。真实扫码、问答、域名证书和长期运行未验证 | [演练记录](https://github.com/19Chris19/IMApy/actions/runs/52135868482) |
 | 退回 | 服务版早期版本，合成账号库演练 | [v0.3.0 准备记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/releases/v0.3.0-preparation.md) |
 
 ### 没测过

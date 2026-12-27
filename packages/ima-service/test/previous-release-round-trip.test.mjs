@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
-import { createState, expireLocks, root, startService, until, TOKENS } from '../test-support/service-process.mjs';
+import { createState, expireLocks, startService, until, TOKENS } from '../test-support/service-process.mjs';
 
 const require = createRequire(import.meta.url);
 const previous = process.env.IMA_PREVIOUS_SERVICE_ROOT && fs.realpathSync(process.env.IMA_PREVIOUS_SERVICE_ROOT);
@@ -17,7 +17,7 @@ test('an update from the previous release and a rollback keep every answer, Sess
   skip: !previous && '没有提供 IMA_PREVIOUS_SERVICE_ROOT', timeout: 90_000,
 }, async t => {
   const from = JSON.parse(fs.readFileSync(path.join(previous, 'package.json'), 'utf8')).version;
-  assert.notEqual(previous, fs.realpathSync(root), 'the previous service must be a separate checkout');
+  assert.notEqual(from, version);
   assert.ok(data.compatibleVersions.some(row => row.version === from && row.weReadTheirs && row.readsOurs), `${from} is not declared`);
   const fixture = await createState(t, { accounts: [{ id: 'synthetic-one' }, { id: 'synthetic-two' }], settings: {
     IMA_QA_LISTEN_ADDRESS: '127.0.0.1', IMA_WEB_AGENT_WEB_MODE: 'knowledge_agent', IMA_QA_ELASTIC_MIN_START_SPACING_MS: '25' } });
@@ -33,11 +33,6 @@ test('an update from the previous release and a rollback keep every answer, Sess
   const start = async serviceRoot => {
     service = await startService(fixture, { serviceRoot });
     assert.ok(service.line, service.output());
-    // The unpublished build still shares the release's version number.
-    if (from === version) {
-      const { status } = await service.api('/api/admin/exercises/active', { token: TOKENS.admin });
-      assert.equal(status, serviceRoot === previous ? 200 : 404, 'the retired route distinguishes the two builds');
-    }
   };
   const stop = async () => assert.deepEqual(await service.kill('SIGTERM'), { code: 0, signal: null });
   const end = id => until(async () => {
@@ -98,14 +93,14 @@ test('an update from the previous release and a rollback keep every answer, Sess
   const added = fs.readFileSync(file('accounts.json.history.jsonl'));
   assert.ok(added.subarray(0, history.length).equals(history), 'the rollback keeps the account history already written');
   const afterRollback = readHealth();
-  if (from === version) {
-    // Alpha.4 also writes service history. The old bytes must survive its new records.
+  if (from !== '0.9.0-alpha.3') {
+    // Later releases also write service history. The old bytes must survive its new records.
     for (const [name, bytes] of health) {
       assert.deepEqual(afterRollback.get(name)?.subarray(0, bytes.length), bytes, name);
     }
     const lifecycle = [...afterRollback].flatMap(([name, bytes]) => bytes.subarray(health.get(name)?.length ?? 0)
       .toString('utf8').split('\n').filter(Boolean).map(line => JSON.parse(line).kind).filter(kind => kind !== 'sample'));
-    assert.deepEqual(lifecycle, ['start', 'stop'], 'alpha.4 records its own start and stop during rollback');
+    assert.deepEqual(lifecycle, ['start', 'stop'], 'the previous release records its own start and stop during rollback');
   } else {
     assert.deepEqual(afterRollback, health);
   }

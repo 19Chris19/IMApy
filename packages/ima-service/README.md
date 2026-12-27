@@ -2,7 +2,7 @@
 
 > **本目录是 IMApy 的服务版**，由 `ima-qa-web-agent` 提交 `480d7d3` 搬入，接口、环境变量名和数据格式不变；问答内核改用同仓库的 `packages/ima-core`。逐文件来源见 [source-provenance.json](source-provenance.json)。
 >
-> 当前是测试版 `0.9.0-alpha.4`，对应发布标签 `service-v0.9.0-alpha.4`。这一版的新改动只用合成数据测过，正式使用前请先自己验收。
+> 当前是测试版 `0.9.0-alpha.5`，对应发布标签 `service-v0.9.0-alpha.5`。这一版的新改动只用合成数据测过，正式使用前请先自己验收。
 
 **把你已获授权的 IMA 共享知识库，接成网站、机器人和自己程序可以调用的问答服务。** 多个账号一起答题，出错自动换路，一页看清每个账号和每个问题。
 
@@ -39,11 +39,11 @@
 
 ## 安装
 
-需要 **Node.js 22**，macOS 或 Linux。从[发布页](https://github.com/19Chris19/IMApy/releases)下载 `imapy-service-0.9.0-alpha.4.tgz` 和 `SHA256SUMS`，已带好依赖：
+需要 **Node.js 22**，macOS 或 Linux。从[发布页](https://github.com/19Chris19/IMApy/releases)下载 `imapy-service-0.9.0-alpha.5.tgz` 和 `SHA256SUMS`，已带好依赖：
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-tar -xzf imapy-service-0.9.0-alpha.4.tgz
+tar -xzf imapy-service-0.9.0-alpha.5.tgz
 cd package/packages/ima-service
 node bin/imapy-service.js init --state-dir /绝对路径/数据目录 --port 3117 --knowledge-base-id 知识库编号
 ```
