@@ -14,9 +14,10 @@ const shownText = task => task.events.slice(lastAttempt(task)?.eventStart ?? 0)
 
 function snapshotEvents(task) {
   const attempt = lastAttempt(task);
-  if (!attempt) return task.events;
-  return task.events.filter(event => event.id > attempt.eventStart || !answerEvents.has(event.event))
-    .map(event => task.snapshotAnswer !== undefined && event.event === 'delta'
+  if (!attempt || (task.input.answerRestart && task.status !== 'succeeded')) return task.events;
+  return task.events.map(event => event.id <= attempt.eventStart && answerEvents.has(event.event)
+      ? { id: event.id, event: 'superseded', data: {} }
+      : task.snapshotAnswer !== undefined && event.event === 'delta'
       ? { ...event, data: { ...event.data, text: event.id === task.snapshotDelta ? task.snapshotAnswer : '' } }
       : event);
 }

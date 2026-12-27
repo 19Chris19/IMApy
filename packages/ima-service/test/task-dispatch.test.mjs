@@ -406,6 +406,36 @@ test('a client without restart support can retry if no text was shown', async t 
   assert.equal(snapshot.filter(event => event.event === 'selection').length, 1);
 });
 
+test('a successful retry without restart exposes contiguous sanitized snapshots', async t => {
+  const f = await scenario(t, ['disconnect_before_text']);
+  const id = await f.submit();
+  await until(() => f.row(id).attempts[0]?.lookup?.count === 1);
+  f.advance(5000);
+  await f.assertAnswer(id, 2);
+  for (const query of ['', '?presentation=chat_v1']) {
+    const { task, snapshot: { events } } = (await f.request('/api/tasks/' + id + query)).data;
+    assert.deepEqual(events.map(row => row.id), Array.from({ length: task.lastEventId }, (_, i) => i + 1));
+    const oldSelection = f.row(id).events.find(row => row.event === 'selection');
+    assert.deepEqual(events[oldSelection.id - 1], { id: oldSelection.id, event: 'superseded', data: {} });
+    assert.equal(events.filter(row => row.event === 'selection').length, 1);
+  }
+});
+
+test('a failed retry with restart support retains the original partial in its snapshot', async t => {
+  const f = await scenario(t, ['disconnect_after_partial', 'server_error_503']);
+  const id = await f.submit({ restart: true });
+  await until(() => f.row(id).attempts[0]?.lookup?.count === 1);
+  f.advance(5000);
+  await f.settled(id);
+  const { task, snapshot: { events } } = (await f.request('/api/tasks/' + id)).data;
+  assert.equal(task.status, 'failed');
+  const restart = events.findIndex(row => row.event === 'restart');
+  assert.ok(restart > 0);
+  const answer = 'Synthetic answer: ' + question;
+  assert.equal(events.slice(0, restart).filter(row => row.event === 'delta').map(row => row.data.text).join(''),
+    answer.slice(0, Math.floor(answer.length / 2)));
+});
+
 test('old restart that still misses checks once and never sends again', async t => {
   const f = await scenario(t, ['disconnect_before_text']);
   const id = await f.submit();
