@@ -176,6 +176,23 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     res.json(snapshot(req.scene, offset));
   });
 
+  // Invented history: a rough patch, one outage and one planned update.
+  app.get('/api/admin/health-history', (req, res) => {
+    const [count, step] = { '24h': [96, 15], '7d': [84, 120], '30d': [90, 480] }[req.query.range] || [];
+    if (!count) return res.status(400).json({ error: 'invalid_range' });
+    const end = Math.ceil(now() / 60_000) * 60_000, bad = ['all', 'setup'].includes(req.scene);
+    const row = (id, marks) => {
+      const cells = Array.from({ length: count }, (_, i) => { const from = end - (count - i) * step * 60_000, mark = marks[i] || {}, used = Object.entries(mark).reduce((sum, [name, value]) => name === 'reasons' ? sum : sum + value * step, 0);
+        return { from: timestamp(from), to: timestamp(from + step * 60_000), up: step - used, partial: 0, down: 0, maintenance: 0, unknown: 0, ...Object.fromEntries(Object.entries(mark).filter(([name]) => name !== 'reasons').map(([name, value]) => [name, value * step])), reasons: mark.reasons || [] }; });
+      const all = name => cells.reduce((sum, cell) => sum + cell[name], 0), known = all('up') + all('partial') + all('down');
+      return { id, now: bad ? 'down' : id === 'website' && req.scene !== 'ok' ? 'partial' : 'up', uptime: known ? (all('up') + all('partial')) / known : null, cells };
+    };
+    const slow = { partial: .6, reasons: ['account_resting'] }, out = { down: .7, reasons: ['login_expired'] }, update = { maintenance: .6, reasons: ['core_update'] }, blank = { unknown: 1 };
+    const early = Object.fromEntries(Array.from({ length: req.query.range === '24h' ? 0 : 14 }, (_, i) => [i, blank])), tail = bad ? { [count - 1]: { ...out, down: 1 } } : {};
+    res.json({ schema: 'imapy_health_history_v1', range: req.query.range, from: timestamp(end - count * step * 60_000), to: timestamp(end), stepMinutes: step,
+      rows: [row('website', { ...early, 22: slow, 23: slow, 47: { partial: .3, down: .05, reasons: ['account_resting'] }, 48: out, 49: { down: .3, partial: .2, reasons: ['login_expired'] }, 71: update, ...tail }), row('bot', { ...early, 48: { partial: .4, reasons: ['login_expired'] }, 71: update, ...tail }), row('storage', { ...early, 71: update })] });
+  });
+
   function enrollmentView(job) {
     const age = now() - job.createdAt;
     const steps = ['preparing', 'scan', 'confirm', 'library', 'test', 'done'];

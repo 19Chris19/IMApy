@@ -51,6 +51,32 @@ h1, h2, h3, p { margin: 0; }
 .day i.miss::before { content: ""; height: 4px; border-radius: 2px; background: #d9822b; }
 .axis { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--soft); }
 
+.health { margin-top: 26px; }
+.health .bar { margin: 0 0 6px; }
+.ranges { display: flex; gap: 2px; }
+.health-row { padding: 9px 0; }
+.health-name { display: flex; align-items: baseline; gap: 10px; margin-bottom: 7px; font-size: 13px; }
+.health-name span { font-size: 12px; color: var(--h, var(--soft)); }
+.health-name em { margin-left: auto; font-size: 12px; font-style: normal; color: var(--soft); font-variant-numeric: tabular-nums; }
+[data-health=up] { --h: #2fa673; } [data-health=partial] { --h: #e5a93b; } [data-health=down] { --h: #dc5047; } [data-health=maintenance] { --h: #8ba6cc; } [data-health=unknown] { --h: #dfe4ea; }
+.health-name [data-health=up] { color: var(--ok); } .health-name [data-health=partial] { color: var(--warn); } .health-name [data-health=down] { color: var(--bad); } .health-name [data-health=unknown], .health-name [data-health=maintenance] { color: var(--soft); }
+.ticks { display: flex; gap: 2px; height: 30px; }
+.ticks > * { flex: 1 1 0; min-width: 0; padding: 0; border: 0; border-radius: 2px; background: var(--h); transition: transform .18s var(--ease), filter .18s; }
+.ticks > *:hover, .ticks > [aria-expanded=true] { transform: scaleY(1.18); filter: brightness(.92); }
+.ticks > button { cursor: pointer; }
+.fresh .ticks > * { animation: grow .42s var(--ease) backwards; animation-delay: calc(var(--i) * 5ms); }
+@keyframes grow { from { transform: scaleY(.15); opacity: 0; } }
+.ribbon .ticks { height: 22px; }
+.health-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 2px; font-size: 11px; color: var(--soft); }
+.keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; }
+.keys i { display: inline-flex; align-items: center; gap: 5px; font-style: normal; }
+.keys i::before, .tick-more dt::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--h); }
+.tick-more p { margin: 6px 0 0; font-size: 13px; color: var(--mid); }
+.tick-more dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 26px; margin: 12px 0 0; font-size: 13px; }
+.tick-more dt { display: flex; align-items: center; gap: 7px; } .tick-more dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) { .ticks { gap: 1.5px; } }
+@media (prefers-reduced-motion: reduce) { .fresh .ticks > * { animation: none; } }
+
 .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin: 30px 0 12px; }
 .bar h2 { font-size: 15px; font-weight: 600; }
 .do { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 9px; background: #fff; font-size: 13px; white-space: nowrap; transition: border-color .15s, background .15s, transform .15s var(--ease); }
@@ -86,10 +112,6 @@ h1, h2, h3, p { margin: 0; }
 .parts small, .story small { margin-left: 8px; font-size: 12px; color: var(--soft); }
 .ribbon p, .story > p { margin: 0 0 8px; font-size: 12px; color: var(--soft); }
 .ribbon b, .story b { margin-right: 10px; font-weight: 600; color: var(--ink); }
-.band { position: relative; height: 14px; overflow: hidden; border-radius: 5px; background: #f1f4f8; }
-.band i { position: absolute; top: 0; bottom: 0; min-width: 3px; background: #8fd0b3; }
-.band [data-state=resting] { background: #a3afc0; } .band [data-state=needs_login] { background: #d9822b; }
-.band [data-state=disabled] { background: #d5dce6; } .band [data-state=unknown] { background: repeating-linear-gradient(135deg, #e3e8ef 0 2px, #f6f8fa 2px 6px); }
 .story { margin-top: 18px; }
 .why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .card.wide .why, .scan .why { white-space: normal; }
 .story .link { margin-left: 8px; font-size: 12px; } .story > .link { margin-left: 0; }
@@ -362,3 +384,5 @@ h1, h2, h3, p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+.health-foot > span:not(.keys) { flex: none; }
+@media (max-width: 560px) { .health-foot { flex-wrap: wrap; } .health-foot .keys { order: 3; flex-basis: 100%; margin-top: 4px; } }

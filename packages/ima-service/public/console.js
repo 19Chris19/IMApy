@@ -202,6 +202,7 @@
     ui.default = el('div', { class: 'default' }); ui.settings = el('div', { class: 'kind' }); ui.backup = el('div', { class: 'kind' }); ui.library = el('div'); ui.core = el('div', { class: 'core' }); ui.log = el('ul', { class: 'log' });
     ui.top = el('header', { class: 'top' }, el('div', { class: 'say' }, ui.lamp, el('div', {}, ui.title, ui.sub)), ui.nums);
     ui.news = el('div', { class: 'news' }, el('div'));
+    ui.health = el('section', { class: 'health', hidden: true });
     ui.line = el('section', { class: 'line', hidden: true });
     ui.week = el('button', { class: 'week-sum', type: 'button', 'aria-haspopup': 'dialog', onclick: event => openPop(event.currentTarget, { title: '近 7 天', pick: true, wide: true, extra: rescueTable() }) });
     ui.weekPart = el('div', {}, ui.week);
@@ -212,7 +213,7 @@
       return el('div', { class: 'fold' }, head, body);
     };
     ui.folds = new Map();
-    page.replaceChildren(ui.top, ui.news, ui.line,
+    page.replaceChildren(ui.top, ui.news, ui.health, ui.line,
       el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '账号'), ui.uses, ui.add), ui.grid),
       el('div', { class: 'pair' }, ui.asksPart, el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '答得怎么样')), el('div', { class: 'pulse' }, ui.weekPart, el('div', {}, ui.day, ui.axis)))),
       el('section', { class: 'folds' }, fold('models', '模型', ui.default, ui.settings), fold('backup', '兜底账号', ui.backup), fold('core', '知识库和版本', ui.library, ui.core), fold('log', '最近发生', ui.log)),
@@ -262,6 +263,47 @@
       ['每题用时', row.secondsPerAnswer === null ? '还不知道' : `${Math.round(row.secondsPerAnswer)} 秒`],
       ['等多久', row.waitSeconds === null ? '还不知道' : row.waitSeconds < 1 ? '不用等' : `大多在 ${Math.round(row.waitSeconds)} 秒内`],
     ].flatMap(([name, value]) => [el('dt', {}, name), el('dd', {}, value)])));
+  }
+  // ---- service health over time: one tick per stretch, coloured by what was really recorded ----
+  const HEALTH = { up: '正常', partial: '部分可用', down: '不可用', maintenance: '维护', unknown: '没有记录' };
+  const HEALTH_ROWS = { website: '网站提问', bot: '机器人', storage: '数据保存' }, RANGES = [['24h', '24 小时'], ['7d', '7 天'], ['30d', '30 天']];
+  let health = null, healthRange = '24h', healthTurn = 0, healthAt = 0;
+  const minutes = cell => Object.keys(HEALTH).reduce((all, name) => all + (cell[name] || 0), 0);
+  // Down for a tenth of the stretch makes it red. Anything shorter still shows as yellow, never as fine.
+  function toneOf(cell) {
+    const known = minutes(cell) - (cell.unknown || 0); if (!known) return 'unknown';
+    if ((cell.down || 0) / known >= .1) return 'down';
+    if (cell.down || (cell.partial || 0) / known >= .1) return 'partial';
+    return (cell.maintenance || 0) / known >= .5 ? 'maintenance' : 'up';
+  }
+  const roughly = value => value < 1 ? '不到 1 分钟' : span(value * 60000);
+  const spentText = cell => Object.keys(HEALTH).filter(name => cell[name]).map(name => `${HEALTH[name]} ${roughly(cell[name])}`).join(' · ');
+  const stretch = cell => `${day(cell.from)} – ${new Date(cell.from).toDateString() === new Date(cell.to).toDateString() ? clock(cell.to) : day(cell.to)}`;
+  function ticks(cells, open) {
+    const list = matchMedia('(max-width: 560px)').matches && cells.length > 60 ? cells.filter((_, i) => i % 2 === 0).map((cell, i) => { const next = cells[i * 2 + 1]; if (!next) return cell;
+      const both = { from: cell.from, to: next.to, reasons: [...new Set([...(cell.reasons || []), ...(next.reasons || [])])] }; for (const name of Object.keys(HEALTH)) both[name] = (cell[name] || 0) + (next[name] || 0); return both; }) : cells;
+    return list.map((cell, i) => { const tone = toneOf(cell), node = el(open ? 'button' : 'i', { 'data-health': tone, title: `${stretch(cell)}\n${spentText(cell)}`, ...(open ? { type: 'button', tabindex: tone === 'up' || tone === 'unknown' ? '-1' : '0', 'aria-label': `${stretch(cell)}：${spentText(cell)}`, onclick: event => open(event.currentTarget, cell) } : {}) });
+      node.style.setProperty('--i', i); return node; });
+  }
+  function openTick(from, cell, name) {
+    openPop(from, { title: name, pick: true, extra: el('div', { class: 'tick-more' }, el('p', {}, stretch(cell)), el('dl', {}, ...Object.keys(HEALTH).filter(key => cell[key]).flatMap(key => [el('dt', { 'data-health': key }, HEALTH[key]), el('dd', {}, roughly(cell[key]))])),
+      cell.reasons?.length ? el('p', {}, `原因：${cell.reasons.map(partWhy).join('、')}`) : '') });
+  }
+  async function readHealth(range = healthRange) {
+    const turn = ++healthTurn; healthRange = range; healthAt = Date.now();
+    try { const value = await api(`health-history?range=${range}`); if (turn === healthTurn) health = value; } catch (error) { if (turn === healthTurn && error.status === 404) health = null; }
+    if (ui.ready && turn === healthTurn) drawHealth();
+  }
+  function drawHealth() {
+    if (Date.now() - healthAt > 60000) void readHealth();
+    ui.health.hidden = !health; if (!health) return;
+    const key = JSON.stringify([health, healthRange]); if (ui.healthKey === key || pop && ui.health.contains(pop.from)) return;
+    const fresh = ui.healthShown !== health.range; ui.healthKey = key; ui.healthShown = health.range;
+    ui.health.classList.toggle('fresh', fresh);
+    ui.health.replaceChildren(el('div', { class: 'bar' }, el('h2', {}, '服务状态'), el('div', { class: 'ranges', role: 'group', 'aria-label': '看多久' }, ...RANGES.map(([id, label]) => el('button', { class: `chip ${id === healthRange ? 'on' : ''}`, type: 'button', 'aria-pressed': String(id === healthRange), onclick: () => void readHealth(id) }, label)))),
+      ...health.rows.map(row => el('div', { class: 'health-row' }, el('div', { class: 'health-name' }, el('b', {}, HEALTH_ROWS[row.id] || row.id), el('span', { 'data-health': row.now }, HEALTH[row.now] || HEALTH.unknown),
+        el('em', {}, row.uptime === null ? '还没有记录' : `${row.uptime === 1 ? '100' : (Math.floor(row.uptime * 10000) / 100).toFixed(2)}% 可用`)), el('div', { class: 'ticks' }, ...ticks(row.cells, (from, cell) => openTick(from, cell, HEALTH_ROWS[row.id]))))),
+      el('div', { class: 'health-foot' }, el('span', {}, RANGES.find(([id]) => id === health.range)[1] + '前'), el('span', { class: 'keys' }, ...Object.entries(HEALTH).map(([id, label]) => el('i', { 'data-health': id }, label))), el('span', {}, '现在')));
   }
   function drawDay() {
     const { hours } = board.today, now = new Date(serverNow()).getHours(), key = JSON.stringify([hours, now]);
@@ -356,7 +398,7 @@
   // Resting passes by itself, so it is not shown as something broken.
   const partTone = part => part.ok === true ? 'ok' : part.ok === false && part.reason !== 'account_resting' ? 'warn' : 'rest';
   const partIcon = part => icon({ ok: 'yes', warn: 'no', rest: 'dash' }[partTone(part)]);
-  const PART_WHY = { device_context_missing: '缺设备信息，重新扫码补上', login_expired: '登录失效', account_disabled: '账号停用了', account_resting: '歇着，稍后恢复', principal_unproved: '要重新扫码', catalog_unavailable: '还没读到模型',
+  const PART_WHY = { core_update: '更新核心', service_stopped: '服务停了', storage_unavailable: '数据存不下来', no_ready_account: '没有可用账号', queue_waiting: '问题在排队', running_on_backup: '兜底账号在答', device_context_missing: '缺设备信息，重新扫码补上', login_expired: '登录失效', account_disabled: '账号停用了', account_resting: '歇着，稍后恢复', principal_unproved: '要重新扫码', catalog_unavailable: '还没读到模型',
     knowledge_base_unavailable: '看不到知识库', qualification_required: '还没试答通过', model_hidden: '默认模型没打开', model_unavailable: '没有默认模型', model_refused: 'IMA 不让它用默认模型', refresh_unconfirmed: '续期没有得到确认', account_unavailable: '账号暂时不能用' };
   const partWhy = code => PART_WHY[code] || reasonText(code);
   const partText = (id, part) => part.ok === true ? PART_OK[id] : part.reason ? partWhy(part.reason) : part.ok === false ? '不能用' : '还没核对';
@@ -374,14 +416,20 @@
   }
   // The last 24 hours. A stretch without records stays blank instead of looking fine.
   const SPANS = { available: '可用', resting: '歇着', needs_login: '登录失效', disabled: '停用', unknown: '没有记录' };
+  const AS_HEALTH = { available: 'up', resting: 'partial', needs_login: 'down', disabled: 'maintenance', unknown: 'unknown' };
+  function dayCells({ from, to, spans }) {
+    const start = time(from), step = (time(to) - start) / 96;
+    return Array.from({ length: 96 }, (_, i) => { const a = start + i * step, b = a + step, cell = { from: a, to: b };
+      for (const item of spans) { const part = Math.min(b, time(item.to)) - Math.max(a, time(item.from)); if (part > 0) { const name = AS_HEALTH[item.state] || 'unknown'; cell[name] = (cell[name] || 0) + part / 60000; } }
+      return cell; });
+  }
   function ribbon(row) {
     const spans = row.day?.spans; if (!spans?.length) return null;
     const total = {}, times = {}, start = time(row.day.from), whole = time(row.day.to) - start;
     for (const item of spans) { total[item.state] = (total[item.state] || 0) + time(item.to) - time(item.from); times[item.state] = (times[item.state] || 0) + 1; }
     const sum = Object.keys(SPANS).filter(name => total[name]).map(name => `${SPANS[name]} ${name === 'resting' && times[name] > 1 ? `${times[name]} 次，共 ` : ''}${span(total[name])}`).join(' · ');
     return el('div', { class: 'ribbon' }, el('p', {}, el('b', {}, '近 24 小时'), sum),
-      el('div', { class: 'band', role: 'img', 'aria-label': `近 24 小时：${sum}` }, ...spans.map(item => { const node = el('i', { 'data-state': item.state, title: `${day(item.from)} 到 ${clock(item.to)} ${SPANS[item.state]}${item.reason ? `：${partWhy(item.reason)}` : ''}` });
-        node.style.left = `${(time(item.from) - start) / whole * 100}%`; node.style.width = `${(time(item.to) - time(item.from)) / whole * 100}%`; return node; })),
+      el('div', { class: 'ticks', role: 'img', 'aria-label': `近 24 小时：${sum}` }, ...ticks(dayCells(row.day))),
       el('div', { class: 'axis', 'aria-hidden': 'true' }, el('span', {}, clock(row.day.from)), el('span', {}, clock(start + whole / 2)), el('span', {}, '现在')));
   }
   const stories = new Map();
@@ -989,7 +1037,7 @@
   }
 
   // ---- reading ----
-  function draw() { frame(); drawTop(); drawDay(); drawRescue(); drawAccounts(); drawTrail(); drawSettings(); drawLine(); drawFolds(); drawBackup(); drawCore(); drawLog(); }
+  function draw() { frame(); drawTop(); drawHealth(); drawDay(); drawRescue(); drawAccounts(); drawTrail(); drawSettings(); drawLine(); drawFolds(); drawBackup(); drawCore(); drawLog(); }
   let rounds = 0, loading = null, again = false;
   function wake(ms) { clearTimeout(timer); timer = setTimeout(() => void load(), ms); }
   function load() {
