@@ -358,7 +358,7 @@
         : row.answering?.count > 1 ? `正在回答 ${row.answering.count} 个问题` : '正在回答';
       case 'resting': return row.restingUntil ? `IMA 要求缓一缓，约 ${span(time(row.restingUntil) - serverNow())}后自动恢复` : '先缓一缓，稍后自动恢复';
       case 'needs_login': return `${row.loginFailedAt ? day(row.loginFailedAt) + ' ' : ''}${FOUND[row.loginFailedBy] || ''}发现登录失效，已停止派题`;
-      case 'disabled': return '停用中，不会派题';
+      case 'disabled': return row.checks?.knowledge?.reason === 'qualification_required' ? '试答通过后才会派题' : '停用中，不会派题';
       case 'checking': return '正在向 IMA 核对登录';
       case 'unconfirmed': return at ? `上次确认是${ago(at)}，检查一下就知道能不能用` : '还没有成功回答或检查过';
       case 'available': return at ? row.evidence.kind === 'answer' ? `${ago(at)}答成一题` : `${ago(at)}检查过，登录有效` : '登录有效';
@@ -443,12 +443,13 @@
   const CAUSES = { question: '提问时发现', check: '检查时发现', refresh: '自动续期', startup: '服务启动时' };
   function told(change) {
     const good = ['available', 'login_restored', 'renewed', 'qualified', 'device_saved', 'website_on', 'store_resumed'].includes(change.to), plain = ['added', 'service_started', 'disabled', 'resting'].includes(change.to);
-    const from = change.reason ? partWhy(change.reason) : good ? '' : CAUSES[change.cause] || '';
+    const from = change.reason ? partWhy(change.reason) : good || change.to === 'service_started' ? '' : CAUSES[change.cause] || '';
     return el('li', { class: good ? 'good' : plain ? '' : 'warn' }, el('time', { title: day(change.at) }, day(change.at)),
       el('span', {}, CHANGES[change.to] || '状态变化', from && el('small', {}, from), change.taskId && el('button', { class: 'link', type: 'button', onclick: () => { closePop(); ui.find.value = change.taskId; setFilter({ q: change.taskId, account: '', status: '' }); ui.asksPart.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, '看那次提问')));
   }
   function story(row) {
-    const value = stories.get(row.id), rows = value?.rows || [];
+    // Each start writes the state again as a baseline; that is not something that happened.
+    const value = stories.get(row.id), rows = (value?.rows || []).filter(change => change.from || !SPANS[change.to]);
     const list = items => el('ol', {}, ...items.map(told));
     return el('div', { class: 'story path' }, el('p', {}, el('b', {}, '最近经过')), rows.length ? list(rows.slice(0, 4)) : el('p', { class: 'dim' }, value?.problem ? '没有读到，稍后再看。' : value ? '还没有记录。' : '正在读…'),
       rows.length > 4 && el('button', { class: 'link', type: 'button', 'aria-haspopup': 'dialog', onclick: event => openPop(event.currentTarget, { title: `${row.name}的经过`, pick: true, wide: true, extra: el('div', { class: 'path long' }, list(rows)) }) }, `看全部 ${rows.length} 条`));
@@ -481,7 +482,7 @@
   }
   function card(row) {
     const away = outside(row), at = backupAt(row), need = asksFor(row);
-    const [label, tone] = away ? ['没进知识库', 'warn'] : lacksWebsite(row) ? ['部分可用', 'warn'] : STATES[row.state] || ['不知道', 'rest'], open = opened === row.id;
+    const [label, tone] = away ? ['没进知识库', 'warn'] : lacksWebsite(row) ? ['部分可用', 'warn'] : row.state === 'disabled' && row.checks?.knowledge?.reason === 'qualification_required' ? ['还没试答', 'warn'] : STATES[row.state] || ['不知道', 'rest'], open = opened === row.id;
     const doing = busy.get(row.id);
     return el('article', { class: `card ${need ? 'need' : ''} ${row.state === 'disabled' ? 'off' : ''} ${open ? 'wide' : ''}`, 'data-tone': need ? 'warn' : tone },
       el('button', { class: 'head', type: 'button', 'aria-expanded': String(open), onclick: () => { opened = open ? '' : row.id; if (opened) void readStory(row.id); drawAccounts(); } },
@@ -1053,7 +1054,9 @@
   // ---- what happened ----
   const EVENTS = { login_failed: n => `${n} 登录失效，停止派题`, login_restored: n => `${n} 扫码恢复`, check_ok: n => `${n} 检查过，登录有效`, check_failed: n => `${n} 检查没有通过`, resting: n => `${n} 需要歇一会儿`, back: n => `${n} 又能答题了`,
     disabled: n => `${n} 停用`, enabled: n => `${n} 启用`, added: n => `${n} 添加进来`, deleted: n => `${n} 删除`, test_ok: n => `${n} 试答通过`, test_failed: n => `${n} 试答没有通过`,
-    renewed: n => `${n} 登录自动续上`, backup_on: n => `官方答不了，换成${n}兜底`, backup_off: () => '官方恢复，兜底账号回去待命', model_added: () => '官方新增了模型', model_removed: () => '官方下线了模型' };
+    renewed: n => `${n} 登录自动续上`, backup_on: n => `官方答不了，换成${n}兜底`, backup_off: () => '官方恢复，兜底账号回去待命', model_added: () => '官方新增了模型', model_removed: () => '官方下线了模型',
+    website_on: n => `${n} 能答网站提问了`, website_off: n => `${n} 答不了网站提问`, qualified: n => `${n} 试答通过`, qualify_failed: n => `${n} 试答没有通过`, answered_not_saved: n => `${n} 试答答对了，但没存上`,
+    device_saved: n => `${n} 设备信息已保存`, service_started: () => '服务启动', store_paused: () => '数据存不下来，暂停接题', store_resumed: () => '数据恢复保存，继续接题' };
   function drawLog() {
     const rows = board.events.filter(row => EVENTS[row.code]).slice(0, 8), key = JSON.stringify(rows);
     if (ui.logKey === key) return;

@@ -369,7 +369,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
     }
     const boardCode = { needs_login: 'login_failed', available: 'back' };
     // A new account's first state is part of being added, not a change.
-    const events = (accountHistory?.changes || []).filter(change => change.from || change.to !== 'available').slice(-20).reverse().map(change => ({
+    const events = (accountHistory?.changes || []).filter(change => change.from || !['available', 'resting', 'needs_login', 'disabled', 'unknown'].includes(change.to)).slice(-20).reverse().map(change => ({
       at: change.at, code: change.from === 'disabled' && change.to === 'available' ? 'enabled' : boardCode[change.to] || change.to, accountId: change.accountId,
       accountName: accountHistory.accounts.get(change.accountId)?.name ?? accountHistory.names.get(change.accountId), detail: null,
     }));

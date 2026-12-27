@@ -1986,7 +1986,7 @@
    "path": "src/admin-board.js",
    "reason": "只读管理看板与持久任务索引；加入双兜底状态、实测限额及调度结局统计；使用持久任务和实测证据计算容量看板；账号能力和近 24 小时区间",
    "changed": true,
-   "sha256": "5f45f4c77ab465e87e3769dc5c201703f9a4b40c4015cbd865322930208c00de"
+   "sha256": "ffe90c18e805fdf55d36a36ed9b6199da9a913ff9ed206bbb221090290b3353b"
   },
   {
    "path": "test/admin-board.test.js",
