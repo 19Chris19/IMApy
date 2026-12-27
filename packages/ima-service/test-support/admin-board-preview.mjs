@@ -26,12 +26,12 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
   app.use((req, res, next) => {
     const { scene, enroll } = req.query;
     if (scenes.has(scene)) res.cookie('admin_board_preview_scene', scene, { sameSite: 'strict' });
-    if (['expired', 'failed'].includes(enroll)) res.cookie('admin_board_preview_enroll', enroll, { sameSite: 'strict' });
+    if (['expired', 'failed', 'partial'].includes(enroll)) res.cookie('admin_board_preview_enroll', enroll, { sameSite: 'strict' });
     else if (enroll === 'ok') res.clearCookie('admin_board_preview_enroll');
     const cookie = req.headers.cookie || '';
     const saved = /(?:^|;\s*)admin_board_preview_scene=(\w+)/u.exec(cookie)?.[1];
     req.scene = scenes.has(scene) ? scene : scenes.has(saved) ? saved : 'ok';
-    req.enrollScenario = enroll || /(?:^|;\s*)admin_board_preview_enroll=(expired|failed)/u.exec(cookie)?.[1];
+    req.enrollScenario = enroll || /(?:^|;\s*)admin_board_preview_enroll=(expired|failed|partial)/u.exec(cookie)?.[1];
     res.set('X-IMApy-Preview', 'synthetic');
     if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store, private');
     next();
@@ -55,6 +55,32 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
         failed: [1, 0, 2, 0, 1][index], medianMs: 4800 + index * 725 } : { succeeded: 0, failed: 0, medianMs: null },
       manuallyDisabled: state === 'disabled',
     };
+  }
+  // What each account can be used for, the last 24 hours, and what happened to it.
+  function checksOf(row, index) {
+    const at = timestamp(Math.floor(now() / 60_000) * 60_000 - (index + 2) * 240_000), login = row.state !== 'needs_login', away = row.knowledge === false, lacks = index === (row.id === 'demo-3' ? 2 : -1) && row.state !== 'needs_login';
+    const stop = !login ? 'login_expired' : row.state === 'disabled' ? 'account_disabled' : away ? 'knowledge_base_unavailable' : null;
+    return { login: { ok: login, reason: login ? null : 'login_expired', at }, knowledge: { ok: stop ? false : true, reason: stop, at },
+      website: { ok: !stop && !lacks && row.state !== 'resting', reason: stop || (lacks ? 'device_context_missing' : row.state === 'resting' ? 'account_resting' : null), at: null } };
+  }
+  function dayOf(row, index) {
+    const to = now(), from = to - 86_400_000, cut = [], add = (state, start, end, reason = null) => cut.push({ state, from: timestamp(start), to: timestamp(end), reason });
+    const hour = 3_600_000; let at = from;
+    if (index === 4) { add('unknown', at, at + 7 * hour); at += 7 * hour; }
+    for (let i = 0; i < (index === 1 ? 4 : index); i++) { const start = at + (3 + i) * hour; if (start > to - 3 * hour) break; add('available', at, start); add('resting', start, start + 600_000, 'rate_limited'); at = start + 600_000; }
+    if (row.state === 'needs_login') { add('available', at, to - 600_000); add('needs_login', to - 600_000, to, 'login_expired'); }
+    else if (row.state === 'disabled') { add('available', at, to - 4 * hour); add('disabled', to - 4 * hour, to); }
+    else add('available', at, to);
+    return { from: timestamp(from), to: timestamp(to), spans: cut };
+  }
+  function storyOf(row, index) {
+    const list = [], add = (minutes, value, reason = null, cause = 'account_sync') => list.push({ at: timestamp(now() - minutes * 60_000), accountId: row.id, accountName: row.name, from: null, to: value, cause, reason, taskId: value === 'resting' ? `${refs[index]}-0000-4000-8000-000000000000` : null });
+    if (row.state === 'needs_login') add(10, 'needs_login', null, 'check');
+    if (row.state === 'disabled') add(240, 'disabled');
+    add(40 + index * 40, 'renewed', null, 'refresh'); add(190, 'available', null, 'cooldown_elapsed'); add(200, 'resting', null, 'question');
+    if (index === 2) add(1500, 'website_off', 'device_context_missing'); else { add(1500, 'website_on'); add(1501, 'device_saved'); }
+    add(1502, 'qualified'); add(1504, 'added'); add(1600, 'service_started');
+    return list.sort((a, b) => b.at.localeCompare(a.at));
   }
 
   const keep = accountId => ({ accountId, modelRef: 'c'.repeat(64), coversModelRef: modelItems[2].modelRef });
@@ -126,11 +152,12 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     return {
       schema: 'imapy_admin_board_v1', observedAt: timestamp(now()), service,
       capacity: { accountsTotal: accounts.length, accountsAvailable: available.length, canAnswerAtOnce: available.reduce((sum, row) => sum + row.limit, 0),
-        answering: accounts.reduce((sum, row) => sum + (row.answering?.count || 0), 0), queued: 0 },
+        answering: accounts.reduce((sum, row) => sum + (row.answering?.count || 0), 0), queued: 0,
+        scopes: Object.fromEntries(['knowledge', 'website'].map(id => { const able = accounts.filter((row, i) => checksOf(row, i)[id].ok); return [id, { accounts: able.length, capacity: able.reduce((sum, row) => sum + row.limit, 0) }]; })) },
       load: loadView(scene, available),
       today: { timezone: `UTC${utcOffset < 0 ? '-' : '+'}${String(Math.abs(utcOffset) / 60).padStart(2, '0')}:00`, hours, ...today },
       dispatch: { rules, held: scene === 'held' ? 3 : 0, rescue: accounts.length ? rescueView(scene, today) : { days: [] } },
-      accounts: accounts.map(({ manuallyDisabled, ...row }) => ({ ...row, official: { ok: scene !== 'backup' && ['available', 'answering'].includes(row.state), reason: null }, actions: ['answering', 'checking'].includes(row.state)
+      accounts: accounts.map(({ manuallyDisabled, ...row }, i) => ({ ...row, checks: checksOf(row, i), day: dayOf(row, i), official: { ok: scene !== 'backup' && ['available', 'answering'].includes(row.state), reason: null }, actions: ['answering', 'checking'].includes(row.state)
         ? [] : ['scan', 'check', 'test', row.state === 'disabled' ? 'enable' : 'disable', 'delete'] })),
       models: { followOfficial: policy.followOfficial, defaultModelRef: policy.defaultModelRef,
         items: modelItems.map(({ modes, ...row }) => ({ ...row, enabled: policy.allowedModelRefs.includes(row.modelRef), route: scene !== 'backup' ? 'official' : row.modelRef === modelItems[2].modelRef ? 'backup' : 'none' })),
@@ -178,7 +205,8 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       qrAvailable: step === 'scan', qrUpdatedAt: age >= 1400 ? timestamp(job.createdAt + (age >= 2100 ? 2100 : 1400)) : null,
       createdAt: timestamp(job.createdAt), expiresAt: timestamp(job.createdAt + (job.scenario === 'expired' ? 4200 : 300_000)),
       failure: step === 'failed' ? { code: expired ? 'enrollment_expired' : 'qualification_failed',
-        canRetryInPlace: false, canRestart: expired } : null, detail: '模拟扫码，无真实登录' };
+        canRetryInPlace: false, canRestart: expired } : null,
+      result: step === 'done' || (step === 'failed' && failed) ? { login: 'saved', knowledge: failed ? 'failed' : 'passed', website: failed ? 'qualification_required' : job.scenario === 'partial' ? 'device_context_missing' : 'available', complete: step === 'done' && job.scenario !== 'partial' } : null, detail: '模拟扫码，无真实登录' };
   }
 
   app.get('/api/admin/bootstrap', (_req, res) => res.json({
@@ -345,7 +373,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     if (before) tasks = tasks.filter(row => row.receivedAt < before);
     const page = tasks.slice(0, limit), picked = data.accounts.find(row => row.id === account);
     res.json({ schema: 'imapy_trail_v1', observedAt: timestamp(now()), account: picked || null, tasks: page,
-      changes: account && !q ? trailRows(data, req.scene).flatMap(row => row.accountChanges).filter(row => row.accountId === account) : [],
+      changes: picked && !q ? storyOf(picked, data.accounts.indexOf(picked)) : [],
       refused: q || account || req.scene !== 'all' ? [] : [{ at: timestamp(trailBase - 90_000), kind: 'refused', code: 'no_ready_account',
         application: 'ordinary', conversationId: 'demo-conversation-9', requestKey: '0'.repeat(64) }],
       nextBefore: tasks.length > limit ? page.at(-1).receivedAt : null });
