@@ -34,7 +34,7 @@ await seed.commitWebQualification('synthetic', { contract: knowledgeAgentContrac
 const ordinary = 'SYNTHETIC_APP_ORDINARY', internal = 'SYNTHETIC_APP_INTERNAL', appId = 'synthetic-app';
 const config = getConfig({ IMA_QA_PROVIDER: 'ima-web-agent', IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID: kb,
   IMA_WEB_AGENT_ACCOUNT_STORE_PATH: storePath, IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH: keyPath,
-  IMA_QA_CONVERSATION_STORE_PATH: path.join(root, 'history.json'), IMA_QA_EXERCISE_REPORT_STORE_PATH: path.join(root, 'exercise.json'),
+  IMA_QA_CONVERSATION_STORE_PATH: path.join(root, 'history.json'),
   IMA_QA_API_TOKEN: 'SYNTHETIC_LEGACY', IMA_QA_INTERNAL_SERVICE_TOKEN: 'SYNTHETIC_LEGACY_INTERNAL', IMA_QA_ADMIN_TOKEN: 'SYNTHETIC_ADMIN',
   IMA_WEB_AGENT_WEB_MODE: 'knowledge_agent', IMA_QA_APPLICATIONS_JSON: JSON.stringify([{ id: appId, apiTokens: [ordinary], internalServiceTokens: [internal] }]) });
 config.port = 0;

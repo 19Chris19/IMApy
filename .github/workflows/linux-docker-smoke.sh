@@ -61,7 +61,6 @@ services:
       IMA_WEB_AGENT_ACCOUNT_STORE_PATH: /app/runtime/accounts.json
       IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH: /app/runtime/accounts.key
       IMA_QA_CONVERSATION_STORE_PATH: /app/runtime/conversations.json
-      IMA_QA_EXERCISE_REPORT_STORE_PATH: /app/runtime/exercises.json
     volumes:
       - smoke-state:/app/runtime
       - ./test-support/block-real-ima.cjs:/fixture/block-real-ima.cjs:ro
@@ -153,6 +152,7 @@ services:
       IMA_WEB_AGENT_ACCOUNT_STORE_PATH: /app/runtime/accounts.json
       IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH: /app/runtime/accounts.key
       IMA_QA_CONVERSATION_STORE_PATH: /app/runtime/conversations.json
+      # The alpha.3 image requires this on upgrade and rollback.
       IMA_QA_EXERCISE_REPORT_STORE_PATH: /app/runtime/exercises.json
       IMA_IMAPY_DEVICE_CONTEXT_PATH: /app/runtime/devices.json
     volumes:

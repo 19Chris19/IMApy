@@ -45,7 +45,6 @@ function environment(directory) {
     IMA_WEB_AGENT_ACCOUNT_STORE_PATH: path.join(directory, 'accounts.json'),
     IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH: path.join(directory, 'account-key'),
     IMA_QA_CONVERSATION_STORE_PATH: path.join(directory, 'conversations.json'),
-    IMA_QA_EXERCISE_REPORT_STORE_PATH: path.join(directory, 'exercise-reports.json'),
     IMA_QA_API_TOKEN: 'your-synthetic-api', IMA_QA_INTERNAL_SERVICE_TOKEN: 'your-synthetic-internal',
     IMA_QA_ADMIN_TOKEN: 'your-synthetic-admin', IMA_QA_RATE_LIMIT_MAX: '0' };
 }

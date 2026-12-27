@@ -12,14 +12,14 @@
    "path": ".env.example",
    "sourceSha256": "5e18f53e20256c33dbd7bbc547115351b978a6bdcf57983b9e49bfcfe65eb469",
    "changed": true,
-   "sha256": "bec7a41bec7ea13ebad229a1595773198ba5e537b19e5e2d4556bbfd584a6b1e",
+   "sha256": "bf22b09ad901eeeb79aa4c03ead4b5111df19cb716965e8c7d14721bac879e1d",
    "reason": "数据路径改为绝对路径，去掉内部项目名；登记登录时保存设备信息的开关；登记 deep-ask 转任务的开关；登记续期先记录再发出的开关；配置设备文件即默认保存，显式 0 关闭；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": ".env.provider-a.example",
    "sourceSha256": "e048c432ec759f8fb688e5668590c9c629ee4e977101058078725693b74e602a",
    "changed": true,
-   "sha256": "e024abf5524b278104be2ad2da27a4096933ec88f0f89c9b926960d8764e61f4",
+   "sha256": "d2ad28debacdf901439465487691e35ee17eb92a35ec778346007ce1235578f3",
    "reason": "数据路径改为绝对路径，去掉内部项目名；模型范围调度、登录拒绝停派及账号健康证据；同步容量实测后的弹性调度默认行为；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -37,7 +37,7 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "2308859e59abf059b33d0408cd3d47f5f26f368368a6f5082ce0973f344c95d6",
+   "sha256": "852d904112f042d7fa5da60fe7ef8b1d104aad85ad86fec86e592f30e9a8f692",
    "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口；版本号改为 0.9.0-alpha.3；记录跟随官方模型的变更和离线验证范围；记录只读管理看板；模型范围调度、登录拒绝停派及账号健康证据；登记核心更新器；账号和任务双向查询及收据清理；记录调度层、兜底账号和性能测量；记录网站续接和调度兼容；记录 scoped Agent 文件卡片和断线答案恢复；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -212,7 +212,7 @@
    "path": "docs/DEPLOYMENT.md",
    "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
    "changed": true,
-   "sha256": "ebaf01ea991b03adae6f2959dfa77e6e610e0147fece242f65d32897123345a2",
+   "sha256": "26883c44ae61140534cb55629d09dfc53acbf8a695dbcb4db0faf994846b8acc",
    "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌；说明监听地址；说明默认设备保存、独立接入结果和重新登录；指向 Linux 三容器部署说明；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -424,21 +424,21 @@
   {
    "path": "public/admin-refined.css",
    "sourceSha256": "1a45738f0bfa9d9c7078263913b23de06593b2f45a35dfe3c260e55a2b9d23ea",
-   "sha256": "cbceb1b719dac77edf5905a272914876da6a160a0e27b2808ede578175609fc5",
+   "sha256": "0b17b6756ca7a6c1088f9636adc18e436fcd3cb7956ff88a40e49adcf769e197",
    "changed": true,
    "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "public/admin.css",
    "sourceSha256": "95ce3cd2ef6b44d30201ecb09c8366393c156fbdbee2c16bfdf9297f06491c36",
-   "sha256": "48e60eabb9ac97febb12b3a84e648f3450c25a38248179ba9b497d398a62f03d",
+   "sha256": "eb0aa8746d6626017e786e487e2f313eab106ca6e8857c5f6154eaf6dafe324c",
    "changed": true,
    "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "public/admin.html",
    "sourceSha256": "e6ec0fb9c4c94df1e7e18d45c6be94817a619da9ca19b95f213bc414845a6d4b",
-   "sha256": "bd446583437e8e625f0592a54cbc05f50dac74e172cbc962b5dc91d6d890e77b",
+   "sha256": "0c696aef83489522e8256380a837c907940f16273fef18c756544003a28c1f4c",
    "changed": true,
    "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
@@ -611,7 +611,7 @@
    "path": "scripts/image-smoke.cjs",
    "sourceSha256": "2d3dfe922eab8babe8d97b7b428c281e5209abeb97e660874ed5c828749b5bd0",
    "changed": true,
-   "sha256": "944a8d4d6a92c6be6b0495e4f72127f8b03b25e371777797a2ca6fa8183c3f6b",
+   "sha256": "52fa405fdcb97e4b3edb33b60d378479cd0fbb48523d0841cd9ea5d91bb666a7",
    "reason": "空容器先登记新安装再启动"
   },
   {
@@ -664,7 +664,7 @@
    "path": "scripts/setup-provider-a.mjs",
    "sourceSha256": "0936785ea35e274664860ffd120f02bc51d6a09dd583a0c54f2f68967692a22e",
    "changed": true,
-   "sha256": "193ec77a8f9c73372d345375a4ebcc241d4d81a07381f58539dd8bc4d3eafb66",
+   "sha256": "8f1207e8285cb20a610747122b7fdaf18a14e304b212da8e33266729b2ca2894",
    "reason": "区分 Docker 与 Node 安装，写绝对路径并登记新安装"
   },
   {
@@ -1058,7 +1058,7 @@
    "path": "src/operations-metrics.js",
    "sourceSha256": "bb04d396a7ee58bfc190a3a2e45a52f1c616dbdd611f7af87a4bf6722430ab48",
    "changed": true,
-   "sha256": "5fa689581eb2f980ba4ce63fbacef6352e78f9f3433a6fdace0cbeb4d0547e07",
+   "sha256": "4d7c4c8871f1c6870a60934e2edb1cf74f9118964e0483f07910b90d1f8326dd",
    "reason": "补运维命令；新增未填知识库 ID 的拒绝原因；支持网站任务调度和原 Session 续接的合成验收"
   },
   {
@@ -1107,7 +1107,7 @@
    "path": "src/provider-a-release.js",
    "sourceSha256": "4cb73fe92956fb78ccd0b710625684b0de111b7718721e09aaec6859f4ad2f65",
    "changed": true,
-   "sha256": "15297b861976705f9a205f0f19e2140a30db63f602be352ff4717b36537c585e",
+   "sha256": "2fb9d2de93fabe91b10fe560265ba83fe2f021a424ba7a8c589ac04ce1ac52a0",
    "reason": "生成的数据路径改为绝对路径，并写出演练报告路径；新装配置可写入监听地址；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -1347,7 +1347,7 @@
    "path": "test/air-startup-acceptance.test.js",
    "sourceSha256": "fddf5e17779c43bf954a328c6e1b7a809531ca95b0ba1bc8f28e139f75c91e34",
    "changed": true,
-   "sha256": "1046a9335605eab49b6a88631fac87bb2edf65e45602b9eaac0725fe42c2eb00",
+   "sha256": "2e42a8e06bec2d253eae4cbbaddbc25ecc971640379256302ae6e8868a79fc48",
    "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口；镜像与单独安装的布局带上 ima-login；带上 ima-dispatch；按默认启动间隔检查五个账号重新可用；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {

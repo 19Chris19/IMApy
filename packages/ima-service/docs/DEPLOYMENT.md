@@ -55,7 +55,7 @@ Provider A 有两种支持的首次接入方式。它们使用同一套加密账
 
 | 情况 | 结果 |
 | --- | --- |
-| 下面四个路径有一个没写，或写成相对路径 | 拒绝启动：`state_path_required`、`state_path_not_absolute` |
+| 账号库、密钥、会话这三个路径有一个没写，或写成相对路径 | 拒绝启动：`state_path_required`、`state_path_not_absolute` |
 | 账号库文件不存在 | 拒绝启动：`account_store_missing` |
 | 登记为新安装，但已有密钥、会话或任务 | 拒绝启动：`new_install_state_not_empty` |
 

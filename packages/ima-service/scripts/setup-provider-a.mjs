@@ -45,7 +45,6 @@ async function main() {
         IMA_WEB_AGENT_ACCOUNT_STORE_PATH: accountStore,
         IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH: path.join(hostStateDir, 'ima-web-agent-accounts.key'),
         IMA_QA_CONVERSATION_STORE_PATH: path.join(hostStateDir, 'ima-qa-conversations.json'),
-        IMA_QA_EXERCISE_REPORT_STORE_PATH: path.join(hostStateDir, 'ima-qa-account-pool-exercises.json'),
       });
     }
     fs.writeFileSync(envPath, content, { mode: 0o600 });

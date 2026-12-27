@@ -28,7 +28,6 @@ IMA_QA_INTERNAL_SERVICE_TOKEN=<独立内部服务密钥>
 IMA_WEB_AGENT_ACCOUNT_STORE_PATH=/app/runtime/ima-web-agent-accounts.json
 IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH=/app/runtime/ima-web-agent-accounts.key
 IMA_QA_CONVERSATION_STORE_PATH=/app/runtime/ima-qa-conversations.json
-IMA_QA_EXERCISE_REPORT_STORE_PATH=/app/runtime/ima-qa-account-pool-exercises.json
 IMA_IMAPY_DEVICE_CONTEXT_PATH=/app/runtime/ima-device-contexts.json
 IMA_IMAPY_ENABLED=1
 IMA_WEB_AGENT_WEB_MODE=knowledge_agent
@@ -96,7 +95,7 @@ docker compose pull provider-a
 docker compose up -d --wait
 ```
 
-回退同样更换摘要，使用当前卷。先核对目标版本可读取当前数据。遇到续期状态不确定时停止回退，先在当前版本处理续期标记。管理页可查看当前版本，镜像替换由 Compose 完成。网站更换镜像后重新启动网关，使其重新解析网站容器地址。
+回退同样更换摘要，使用当前卷。若目标仍要求 `IMA_QA_EXERCISE_REPORT_STORE_PATH`（如 alpha.4 或 alpha.3），在 `provider.env` 保留原报告的绝对路径。沿用默认布局时路径为 `/app/runtime/ima-qa-account-pool-exercises.json`。先核对目标版本可读取当前数据。遇到续期状态不确定时停止回退，先在当前版本处理续期标记。管理页可查看当前版本，镜像替换由 Compose 完成。网站更换镜像后重新启动网关，使其重新解析网站容器地址。
 
 ## 数据、备份和迁移
 
