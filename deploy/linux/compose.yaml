@@ -18,7 +18,9 @@ services:
       - provider-state:/app/runtime
     read_only: true
     tmpfs: [/tmp]
-    security_opt: ["no-new-privileges:true"]
+    security_opt:
+      - "no-new-privileges:true"
+      - "seccomp:./chromium-seccomp.json"
     logging: &rotation
       driver: json-file
       options:

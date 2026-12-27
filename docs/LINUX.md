@@ -76,6 +76,8 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13317:127.0.0.1:3317 <服务器�
 
 在维护电脑打开 `http://127.0.0.1:13317/console.html`。输入管理员密钥，在账号栏添加账号并用已获得该知识库访问权的账号扫码。二维码由服务器上的临时无界面 Chromium 生成，页面关闭后仍可用管理页检查是否已保存登录、验证知识库并具备网站提问能力。浏览器必须通过容器沙箱启动。若出现沙箱启动错误，保存脱敏日志，暂停扫码并核实运行环境。
 
+Chromium 的沙箱需要在非 root 容器里创建用户命名空间，因此核心使用一份基于 Docker 默认配置的 [seccomp 配置](../deploy/linux/chromium-seccomp.md)。该配置只额外放行 `clone`、`setns` 和 `unshare`，并保留 `no-new-privileges`。
+
 ## 更新、回退和日志
 
 维护时先关闭公网入口接收新问题，再让核心通过 SIGTERM 等待已经发给上游的问题提交结果。Compose 为核心留 11 分钟。保持网站运行到核心停妥，之后再停止其余服务。用 `docker compose logs --tail=100 provider-a explorer-qa gateway` 查看启动与停机结果。若存储写满，核心可能报告 `storage_unavailable` 并以非零退出，腾出空间后先检查在途记录再恢复接单。

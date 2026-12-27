@@ -2,6 +2,24 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
+
+node -e '
+  const assert = require("node:assert/strict");
+  const fs = require("node:fs");
+  const { createHash } = require("node:crypto");
+  const raw = fs.readFileSync("deploy/linux/chromium-seccomp.json", "utf8");
+  const expected = { names: ["clone", "setns", "unshare"], action: "SCMP_ACT_ALLOW" };
+  assert.deepEqual(JSON.parse(raw).syscalls.at(-1), expected);
+  const formatted = JSON.stringify(expected, null, "\t").split("\n").map(line => "\t\t" + line).join("\n");
+  const upstreamEnd = "\n\t]\n}";
+  const added = ",\n" + formatted + upstreamEnd;
+  assert.ok(raw.endsWith(added));
+  const baseline = raw.slice(0, -added.length) + upstreamEnd;
+  assert.equal(createHash("sha256").update(baseline).digest("hex"),
+    "9c1025c88ccaa517b648da571961838744ea2137f176bfe6a48b21294cae9c76");
+  console.log("PASS: seccomp profile has only the Chromium namespace rule added to the Moby baseline");
+'
+
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/imapy-docker.XXXXXXXX")
 project="imapy-smoke-${temporary##*.}"
 project=${project,,}
@@ -343,7 +361,8 @@ await startImage(PROVIDER_IMAGE);
 await history(first);
 console.log('PASS: upgrade read history on the same volumes');
 
-control('node', '-e', `
+try {
+  control('node', '-e', `
   const assert = require('node:assert/strict');
   const { chromium } = require('playwright-core');
   (async () => {
@@ -371,6 +390,19 @@ control('node', '-e', `
     }
   })().catch(error => { console.error(error); process.exitCode = 1; });
 `);
+} catch (error) {
+  const diagnostics = [
+    ['host AppArmor user namespace restriction', () => execFileSync('cat', ['/proc/sys/kernel/apparmor_restrict_unprivileged_userns'], { stdio: 'inherit' })],
+    ['Docker security options', () => execFileSync('docker', ['info', '--format', '{{json .SecurityOptions}}'], { stdio: 'inherit' })],
+    ['core user namespace probe', () => control('unshare', '-U', 'true')],
+  ];
+  for (const [label, probe] of diagnostics) {
+    console.error(label);
+    try { probe(); console.error('exit 0'); }
+    catch (failure) { console.error(failure.message); }
+  }
+  throw error;
+}
 console.log('PASS: sandboxed headless Chromium produced the synthetic management QR');
 
 await answer(followup);
