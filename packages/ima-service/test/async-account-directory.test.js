@@ -53,6 +53,23 @@ test('failed account operation identifies its stage without leaking data or chan
   await d.recordEvent('synthetic', 'synthetic-ok', 'offline-only');
 });
 
+test('a rejected qualification binding leaves another account writable', async t => {
+  const diagnostics = [];
+  const { directory: d, options } = await fixture(t, { onDiagnostic: row => diagnostics.push(row) });
+  await d.addCapturedAccount({ ...input, id: 'synthetic-other', name: 'synthetic-other',
+    headers: { 'x-ima-cookie': 'IMA-UID=synthetic-other; IMA-TOKEN=fake' } });
+  const expected = d.webQualificationBinding('synthetic');
+  await d.beginWebQualification('synthetic');
+  const before = fs.readFileSync(options.storePath);
+  await assert.rejects(d.commitWebQualification('synthetic', {}, expected), { code: 'qualification_binding_changed' });
+  const failure = diagnostics.find(row => row.component === 'account_store_operation');
+  assert.equal(failure.phase, 'apply_operation');
+  assert.equal(failure.prepared, false);
+  assert.deepEqual(fs.readFileSync(options.storePath), before);
+  await d.setDisabled('synthetic-other', true);
+  assert.equal(d.getAccount('synthetic-other').runtime.disabled, true);
+});
+
 test('duplicate enrollment names return a precise conflict without saving or fencing other accounts', async t => {
   const diagnostics = [];
   const { directory: d, options } = await fixture(t, { onDiagnostic: row => diagnostics.push(row) });
@@ -225,6 +242,185 @@ test('async qualification remains valid across statistics writes and refresh nev
   assert.equal(result.success, true); assert.equal(d.getAccount('synthetic').runtime.disabled, false);
 });
 
+async function waitForState(check) {
+  const { setTimeout } = require('node:timers/promises');
+  for (const deadline = Date.now() + 2500; Date.now() < deadline; await setTimeout(20)) {
+    if (check()) return;
+  }
+  assert.fail('account state did not settle');
+}
+
+test('write failure automatically restores admission to the unchanged store', async t => {
+  const { directory: d } = await fixture(t, { workerFactory: faultFactory('fsync_failure') });
+  await assert.rejects(d.setDisabled('synthetic', true), { code: 'account_store_commit_failed' });
+  assert.equal(d.persistenceReady, false);
+  await waitForState(() => d.persistenceReady);
+  assert.equal(d.getAccount('synthetic').runtime.disabled, false);
+  await d.setDisabled('synthetic', true);
+  assert.equal(d.getAccount('synthetic').runtime.disabled, true);
+});
+
+test('reconciliation republishes a committed account stop and shrinks the live pool', async t => {
+  const { directory: d } = await fixture(t, { commitTimeoutMs: 150, workerFactory: faultFactory('lost_reply') });
+  const pool = new IMAWebAgentPool({ accounts: d.getPoolAccounts() }, { persistenceReady: () => d.persistenceReady });
+  const readiness = new WebReadiness({ directory: d, pool });
+  const { createApp } = require('../src/app');
+  createApp({ accountDirectory: d, imaWebAgentClient: pool, webReadiness: readiness,
+    config: { qaProvider: 'ima-web-agent', security: {}, webAgent: {},
+      concurrency: { maxConcurrentAsk: 1 }, rateLimit: { max: 0 } } });
+  let updates = 0;
+  pool.onAvailability(() => updates++);
+  await assert.rejects(d.setDisabled('synthetic', true), { code: 'account_store_commit_failed' });
+  await waitForState(() => pool.accounts[0].disabled);
+  assert.equal(d.persistenceReady, true);
+  assert.equal(pool.stats().capacity, 0);
+  assert.equal(updates, 1);
+});
+
+test('concurrent statistics flushes persist each round once with the latest counters', async t => {
+  const { directory: d, options } = await fixture(t, { workerFactory: faultFactory('slow',
+    { faultMethod: 'saveStats', delayMs: 200 }) });
+  await d.recordRuntimeState(observation(1, 1));
+  const before = d.metrics.statsCommits;
+  const first = d.flushStatistics();
+  await d.recordRuntimeState(observation(2, 2));
+  const waiting = [d.flushStatistics(), d.flushStatistics(), d.flushStatistics()];
+  await Promise.all([first, ...waiting]);
+  assert.equal(d.metrics.statsCommits, before + 2);
+  const stats = JSON.parse(fs.readFileSync(options.storePath + '.runtime-stats.json'));
+  assert.equal(stats.accounts.find(row => row.id === 'synthetic').totalRequests, 2);
+});
+
+test('automatic reconciliation leaves external contents stopped and unchanged', async t => {
+  let attempts = 0;
+  const { directory: d, options } = await fixture(t, { onDiagnostic(row) {
+    if (row.operation === 'reconcile') attempts++;
+  } });
+  const external = new WebAgentAccountDirectory(options);
+  external.setDisabled('synthetic', true, 'synthetic-external');
+  const expected = fs.readFileSync(options.storePath);
+  await assert.rejects(d.recordEvent('synthetic', 'synthetic', 'synthetic'), { code: 'account_store_generation_conflict' });
+  await waitForState(() => attempts > 0);
+  assert.equal(d.persistenceReady, false);
+  assert.deepEqual(fs.readFileSync(options.storePath), expected);
+});
+
+const changesDuringQualification = {
+  renewal: d => d.updateCredentialsFromClient('synthetic', { refreshed: true,
+    headers: { 'x-ima-cookie': 'IMA-UID=synthetic; IMA-TOKEN=renewed; IMA-REFRESH-TOKEN=renewed' } }),
+  statistics: async d => { await d.recordRuntimeState(observation(1, 1)); await d.flushStatistics(); },
+  event: d => d.recordEvent('synthetic', 'synthetic-event', 'synthetic-note'),
+  'other account': d => d.recordEvent('synthetic-other', 'synthetic-event', 'synthetic-note'),
+  'admin disable': d => d.setDisabled('synthetic', true),
+  identity: async d => {
+    await d.deleteAccount('synthetic');
+    await d.addCapturedAccount({ ...input, headers: { 'x-ima-cookie': 'IMA-UID=replacement; IMA-TOKEN=fake' } });
+  },
+  knowledge: d => d.replaceCapturedAccount('synthetic', { ...input, knowledgeBaseId: '456' }),
+  deletion: d => d.deleteAccount('synthetic'),
+};
+
+async function qualify(t, edition, d, during) {
+  const pool = new IMAWebAgentPool({ accounts: d.getPoolAccounts() });
+  let requests = 0;
+  let result;
+  if (edition === 'Web') {
+    const ready = new WebReadiness({ directory: d, pool, clientFactory: () => ({ async *streamAsk(options) {
+      options.onDispatch(); requests++;
+      await during();
+      yield { type: 'delta', text: 'synthetic' };
+      yield { type: 'sources', sources: [{}], sourceKinds: ['knowledge'] };
+      yield { type: 'done' };
+    } }) });
+    result = await ready.verify('synthetic');
+  } else {
+    const manager = new KnowledgeAgentQualificationManager({ accountDirectory: d, pool,
+      reportStore: new KnowledgeAgentQualificationReportStore({ persist: false }),
+      questionBank: { knowledge: 'Synthetic question' },
+      async basicRunner({ onRequest }) {
+        onRequest(); requests++;
+        await during();
+        return { passed: true, requests: 1, terminals: 1, knowledgeSources: 1, webSources: 0, unknownSources: 0 };
+      } });
+    const run = await manager.startForAccount('synthetic', { mode: 'basic', confirm: true, authorizedRequestCount: 1 });
+    result = await manager.waitFor(run.runId);
+  }
+  assert.equal(requests, 1);
+  return { applied: result.commitApplied, code: result.code || result.failureCategory || 'ok' };
+}
+
+test('a proved answer stops waiting after two unmatched checks and is never submitted later', async t => {
+  let attempts = 0;
+  const { directory: d, options } = await fixture(t, { onDiagnostic(row) {
+    if (row.operation === 'reconcile') attempts++;
+  } });
+  let before;
+  const result = await qualify(t, 'Web', d, async () => {
+    before = fs.readFileSync(options.storePath);
+    const external = new WebAgentAccountDirectory(options);
+    external.recordEvent('synthetic', 'synthetic-external', 'synthetic-note');
+  });
+  assert.deepEqual(result, { applied: false, code: 'answered_not_saved' });
+  assert.equal(attempts, 2);
+  assert.equal(d.persistenceReady, false);
+  fs.writeFileSync(options.storePath, before);
+  await d.reconcile();
+  assert.equal(d.getAccount('synthetic').runtime.webQualification, null);
+  assert.equal(d.getAccount('synthetic').runtime.disabled, true);
+});
+
+for (const edition of ['Web', 'Air']) {
+  for (const [name, change] of Object.entries(changesDuringQualification)) {
+    test(`${edition} qualification with concurrent ${name}`, async t => {
+      const { directory: d } = await fixture(t, { air: edition === 'Air' });
+      await d.addCapturedAccount({ ...input, id: 'synthetic-other', name: 'synthetic-other',
+        headers: { 'x-ima-cookie': 'IMA-UID=synthetic-other; IMA-TOKEN=fake' } });
+      const changedBinding = ['identity', 'knowledge', 'deletion'].includes(name);
+      const result = await qualify(t, edition, d, () => change(d));
+      assert.deepEqual(result, { applied: !changedBinding, code: changedBinding ? 'qualification_binding_changed' : 'ok' });
+      if (!changedBinding) {
+        assert.equal(d.getAccount('synthetic').runtime.disabled, name === 'admin disable');
+        const persisted = new WebAgentAccountDirectory(d.options).getAccount('synthetic').runtime;
+        assert.ok(edition === 'Air' ? persisted.knowledgeAgentQualification : persisted.webQualification);
+      }
+      await d.recordEvent('synthetic-other', 'synthetic-after', 'synthetic-ok');
+    });
+  }
+
+  for (const fault of ['fsync_failure', 'lost_reply']) {
+    test(`${edition} qualification survives ${fault} without a second question or duplicate proof`, async t => {
+      const faultMethod = edition === 'Air' ? 'applyKnowledgeAgentQualification' : 'commitWebQualification';
+      const { directory: d, options } = await fixture(t, { air: edition === 'Air', commitTimeoutMs: 150,
+        workerFactory: faultFactory(fault, { faultMethod }) });
+      let generation;
+      const result = await qualify(t, edition, d, () => { generation = d.load().generation; });
+      assert.deepEqual(result, { applied: true, code: 'ok' });
+      assert.equal(d.load().generation, generation + 1);
+      await d.close();
+      const reopened = await new AsyncAccountDirectory(options).initialize();
+      try {
+        const runtime = reopened.getAccount('synthetic').runtime;
+        assert.equal(runtime.disabled, false);
+        assert.ok(edition === 'Air' ? runtime.knowledgeAgentQualification : runtime.webQualification);
+      } finally { await reopened.close(); }
+    });
+  }
+
+  test(`${edition} qualification reports a proved answer whose commit was refused twice`, async t => {
+    const { directory: d } = await fixture(t, { air: edition === 'Air' });
+    const method = edition === 'Air' ? 'applyKnowledgeAgentQualification' : 'commitWebQualification';
+    const attempts = [];
+    d[method] = async (_id, proof) => {
+      attempts.push(proof);
+      throw Object.assign(new Error('synthetic lock contention'), { code: 'account_store_locked' });
+    };
+    const result = await qualify(t, edition, d, () => {});
+    assert.deepEqual(result, { applied: false, code: 'answered_not_saved' });
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[0], attempts[1]);
+  });
+}
+
 test('fsync failure keeps old committed state and fails admission closed until reconciliation', async t => {
   const { directory: d } = await fixture(t, { workerFactory: faultFactory('fsync_failure') });
   await assert.rejects(d.setDisabled('synthetic', true), { code: 'account_store_commit_failed' });
@@ -267,12 +463,65 @@ test('cross-process generation drift never overwrites newer credentials or silen
   assert.equal(new WebAgentAccountDirectory(options).getAccount('synthetic').runtime.disabled, true);
 });
 
-test('write-lock contention is visible and never blocks the HTTP thread', async t => {
+test('write-lock contention rejects the operation and leaves the account store writable', async t => {
   const { directory: d, options } = await fixture(t);
   const release = await lockfile.lock(options.storePath, { stale: 10000, update: 2000 });
   try { await assert.rejects(d.setDisabled('synthetic', true), { code: 'account_store_locked' }); }
   finally { await release(); }
-  assert.equal(d.persistenceReady, false); await d.reconcile(); assert.equal(d.persistenceReady, true);
+  assert.equal(d.getAccount('synthetic').runtime.disabled, false);
+  await d.recordEvent('synthetic', 'synthetic-after-lock', 'offline-only');
+  assert.equal(d.getAccount('synthetic').runtime.disabled, false);
+});
+
+test('an external edit during lock acquisition with the same generation leaves the store stopped', async t => {
+  const { directory: d, options } = await fixture(t, { workerFactory: faultFactory('external_same_generation') });
+  await assert.rejects(d.setDisabled('synthetic', true), { code: 'account_store_generation_conflict' });
+  assert.equal(d.persistenceReady, false);
+  assert.equal(JSON.parse(fs.readFileSync(options.storePath)).accounts[0].runtime.disabledReason, 'synthetic-external');
+  await assert.rejects(d.reconcile(), { code: 'commit_outcome_unknown' });
+});
+
+test('statistics cannot accept an externally changed account store as the new baseline', async t => {
+  const { directory: d, options } = await fixture(t);
+  await d.recordRuntimeState(observation(1, 1));
+  const store = JSON.parse(fs.readFileSync(options.storePath));
+  store.accounts[0].runtime.disabled = true;
+  store.accounts[0].runtime.disabledReason = 'synthetic-external';
+  fs.writeFileSync(options.storePath, JSON.stringify(store));
+  await assert.rejects(d.flushStatistics(), { code: 'account_store_generation_conflict' });
+  assert.equal(d.persistenceReady, false);
+  await assert.rejects(d.reconcile(), { code: 'commit_outcome_unknown' });
+  assert.equal(JSON.parse(fs.readFileSync(options.storePath)).accounts[0].runtime.disabledReason, 'synthetic-external');
+});
+
+test('a rejected cooldown and quarantine are saved by the statistics timer', async t => {
+  const { directory: d, options } = await fixture(t);
+  const cooldownUntil = Date.now() + 60000;
+  const release = await lockfile.lock(options.storePath, { stale: 10000, update: 2000 });
+  try {
+    await assert.rejects(d.recordRuntimeState({ ...observation(), cooldownUntil, disabled: true,
+      disabledReason: 'auth_failed' }), { code: 'account_store_locked' });
+  } finally { await release(); }
+  const { setTimeout } = require('node:timers/promises');
+  const deadline = Date.now() + 2000;
+  while (!d.getAccount('synthetic').runtime.disabled && Date.now() < deadline) await setTimeout(20);
+  assert.equal(d.getAccount('synthetic').runtime.cooldownUntil, cooldownUntil);
+  assert.equal(d.getAccount('synthetic').runtime.disabledReason, 'auth_failed');
+});
+
+test('retrying a rejected quarantine preserves a subsequent admin enable', async t => {
+  const { directory: d, options } = await fixture(t);
+  const cooldownUntil = Date.now() + 60000;
+  const release = await lockfile.lock(options.storePath, { stale: 10000, update: 2000 });
+  try {
+    await assert.rejects(d.recordRuntimeState({ ...observation(), cooldownUntil, disabled: true,
+      disabledReason: 'auth_failed' }), { code: 'account_store_locked' });
+  } finally { await release(); }
+  await d.setDisabled('synthetic', true, 'disabled_by_admin');
+  await d.setDisabled('synthetic', false);
+  await d.flushStatistics();
+  assert.equal(d.getAccount('synthetic').runtime.cooldownUntil, cooldownUntil);
+  assert.equal(d.getAccount('synthetic').runtime.disabled, false);
 });
 
 test('one inflight transaction and at most 64 waiting operations; overload does not accumulate', async t => {
@@ -357,6 +606,32 @@ test('statistics cannot override credentials, admission or capacity, and unknown
   fs.writeFileSync(file, JSON.stringify(data)); const before = fs.readFileSync(file);
   await assert.rejects(new AsyncAccountDirectory(options).initialize());
   assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('a locked credential commit retries the saved renewal without renewing twice', async t => {
+  const { directory: d, options } = await fixture(t);
+  let requests = 0;
+  const pool = new IMAWebAgentPool({ accounts: d.getPoolAccounts() }, {
+    managedPersistence: true, persistenceReady: () => d.persistenceReady,
+    onAccountCredentialsChange: (id, snapshot) => d.updateCredentialsFromClient(id, snapshot),
+    fetchImpl: async () => {
+      requests++;
+      return Response.json({ code: 0, data: { userId: 'synthetic', token: 'synthetic-refreshed',
+        refreshToken: 'synthetic-refresh', tokenValidTime: 7200 } });
+    },
+  });
+  pool.startAutoRefresh(); t.after(() => pool.stopAutoRefresh());
+  const client = pool.accounts[0].client;
+  client.tokenExpiresAt = 1;
+  const release = await lockfile.lock(options.storePath, { stale: 10000, update: 2000 });
+  try { await assert.rejects(client.maintenance.check(), { code: 'account_store_locked' }); }
+  finally { await release(); }
+  assert.equal(client.pendingCredentialPersistence, true);
+  assert.doesNotMatch(d.getPoolAccounts()[0].headers['x-ima-cookie'], /synthetic-refreshed/u);
+  await client.maintenance.check();
+  assert.equal(requests, 1);
+  assert.equal(client.pendingCredentialPersistence, false);
+  assert.match(d.getPoolAccounts()[0].headers['x-ima-cookie'], /synthetic-refreshed/u);
 });
 
 test('managed automatic refresh commits once and rejects callbacks from a replaced credential generation', async t => {

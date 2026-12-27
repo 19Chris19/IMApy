@@ -81,12 +81,18 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         const context = questionContext(snapshot.id);
         const loginFailed = snapshot.disabledReason === 'auth_failed' && context.taskId &&
           accountHistory.accounts.get(snapshot.id)?.state !== 'needs_login';
+        let healthError;
         if (loginFailed) {
           observeHistory({ accountId: snapshot.id, ...context, ...(context.taskId ? { cause: 'question' } : {}) });
-          await accountDirectory.recordAccountHealth(snapshot.id, { operation: 'question', code: 'auth_rejected', sessionValid: false });
+          try { await accountDirectory.recordAccountHealth(snapshot.id, { operation: 'question', code: 'auth_rejected', sessionValid: false }); }
+          catch (error) { healthError = error; }
         }
         try { return await accountDirectory.recordRuntimeState(snapshot); }
-        finally { observeHistory({ accountId: snapshot.id, ...context }); synchronizeQueueCapacity(); }
+        finally {
+          observeHistory({ accountId: snapshot.id, ...context });
+          synchronizeQueueCapacity();
+          if (healthError) throw healthError;
+        }
       },
       async onAccountHealth(id, outcome) {
         const account = await accountDirectory.recordAccountHealth(id, outcome);

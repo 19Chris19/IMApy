@@ -135,7 +135,7 @@ for (const outcome of ['failure', 'cancel', 'timeout']) {
 }
 
 for (const drift of ['manual-disable', 'credentials', 'scope', 'identity', 'delete-recreate']) {
-  test(`late probe cannot activate after ${drift}`, async t => {
+  test(`probe respects the current account after ${drift}`, async t => {
     const f = fixture(t);
     f.readiness.clientFactory = () => ({ async *streamAsk(options) {
       const other = new WebAgentAccountDirectory({ storePath: f.directory.storePath,
@@ -155,10 +155,16 @@ for (const drift of ['manual-disable', 'credentials', 'scope', 'identity', 'dele
       yield* success(options);
     } });
     const result = await f.readiness.verify('synthetic');
-    assert.equal(result.success, false);
-    assert.equal(result.code, 'account_store_generation_conflict');
-    assertPending(f);
-    if (drift === 'manual-disable') assert.equal(f.directory.getAccount('synthetic').runtime.disabledReason, 'disabled_by_admin');
+    const valid = ['manual-disable', 'credentials'].includes(drift);
+    assert.equal(result.success, valid);
+    assert.equal(result.commitApplied, valid);
+    assert.equal(result.code, valid ? 'ok' : 'qualification_binding_changed');
+    if (!valid) assertPending(f);
+    if (drift === 'manual-disable') {
+      assert.equal(result.activated, false);
+      assert.equal(f.directory.getAccount('synthetic').runtime.disabledReason, 'disabled_by_admin');
+    }
+    if (drift === 'credentials') assert.equal(result.activated, true);
   });
 }
 
@@ -315,7 +321,7 @@ test('deletion during a probe rejects proof and never resurrects the account', a
     yield* success(options);
   } });
   const result = await f.readiness.verify('synthetic');
-  assert.equal(result.code, 'account_store_generation_conflict');
+  assert.equal(result.code, 'qualification_binding_changed');
   assert.equal(f.directory.reload().accounts.length, 0);
   assert.equal(f.pool.accounts.length, 0);
 });

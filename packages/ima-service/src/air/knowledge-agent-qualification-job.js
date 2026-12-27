@@ -5,6 +5,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const { knowledgeScopeDigest } = require('./classic-knowledge-contract-proof');
 const { IMAWebAgentClient } = require('./ima-web-agent-client');
+const { qualificationBinding, assertQualificationBinding, saveQualification } = require('../web-agent-account-directory');
 const { knowledgeAgentContractDigest } = require('../ima-knowledge-agent-contract');
 const {
   qualificationAccountSetDigest,
@@ -31,6 +32,7 @@ const SAFE_FAILURE_CATEGORIES = new Set([
   'knowledge_agent_qualification_batch_invalid',
   'network_failure',
   'local_persistence_failed',
+  'answered_not_saved',
   'local_generation_conflict',
   'process_interrupted',
   'protocol_failure',
@@ -227,6 +229,10 @@ class KnowledgeAgentQualificationManager {
     return Boolean(this.active || this.preflightAccountId);
   }
 
+  isBatchMaintenanceActive() {
+    return Boolean(this.active && this.active.accountId === undefined);
+  }
+
   listReports() {
     this._pruneTerminalResults();
     const reports = new Map(this.reportStore.list().map((report) => [report.id,
@@ -281,18 +287,24 @@ class KnowledgeAgentQualificationManager {
     this.terminalResults.set(run.id, sanitizeReport(run, this.now(), DEFAULT_REPORT_TTL_MS));
     this._pruneTerminalResults();
     if (this.active?.id === run.id) this.active = null;
+    if (run.occupiedAccount) {
+      for (const target of new Set([run.occupiedAccount, ...this.pool.accounts.filter(row => row.id === run.accountId)])) {
+        if (target.maintenanceOperation === 'qualification') target.maintenanceOperation = '';
+      }
+      this.pool._notifyAvailability?.();
+    }
   }
 
   async start(input = {}) {
     return this._start(input);
   }
 
-  _assertIdleDependencies() {
+  _assertIdleDependencies(single = false) {
     if (this.conflictManagers.some((manager) => manager?.isMaintenanceActive?.())) {
       throw new KnowledgeAgentQualificationError('provider_maintenance_conflict', 409);
     }
     const queue = this.askQueue?.stats?.() || {};
-    if (Number(queue.activeRequests || 0) || Number(queue.queuedRequests || 0)) {
+    if (!single && (Number(queue.activeRequests || 0) || Number(queue.queuedRequests || 0))) {
       throw new KnowledgeAgentQualificationError('provider_requests_not_drained', 409);
     }
   }
@@ -301,7 +313,7 @@ class KnowledgeAgentQualificationManager {
     if (this.isMaintenanceActive()) {
       throw new KnowledgeAgentQualificationError('qualification_already_running', 409);
     }
-    this._assertIdleDependencies();
+    this._assertIdleDependencies(accountId !== undefined);
     let snapshot = this._candidateSnapshot(accountId);
     if (!snapshot.targets.length) {
       throw new KnowledgeAgentQualificationError('qualification_no_candidates', 409);
@@ -342,7 +354,7 @@ class KnowledgeAgentQualificationManager {
         } finally {
           this.preflightAccountId = null;
         }
-        this._assertIdleDependencies();
+        this._assertIdleDependencies(true);
         const renewed = this._candidateSnapshot(accountId);
         if (renewed.candidateSetDigest !== snapshot.candidateSetDigest) {
           throw new KnowledgeAgentQualificationError('qualification_binding_changed', 409);
@@ -350,16 +362,16 @@ class KnowledgeAgentQualificationManager {
         snapshot = renewed;
       }
     }
-    let accountBinding;
+    let accountBinding, occupiedAccount;
     if (accountId !== undefined) {
       const account = this.accountDirectory.getAccount(accountId);
-      if (!account || account.id !== accountId) {
-        throw new KnowledgeAgentQualificationError('qualification_binding_changed', 409);
+      accountBinding = { ...qualificationBinding(account), activateEnrollment };
+      occupiedAccount = this.pool?.accounts?.find(row => row.id === accountId);
+      if (occupiedAccount?.activeRequests || occupiedAccount?.maintenanceOperation ||
+          (occupiedAccount && occupiedAccount.cooldownUntil > this.now())) {
+        throw new KnowledgeAgentQualificationError('account_operation_in_progress', 409);
       }
-      accountBinding = { accountId, account, events: account.events,
-        activateEnrollment,
-        disabled: snapshot.targets[0].disabled === true,
-        digest: crypto.createHash('sha256').update(JSON.stringify(account)).digest('hex') };
+      if (occupiedAccount) occupiedAccount.maintenanceOperation = 'qualification';
     }
     const startedAt = this.now();
     const run = {
@@ -387,10 +399,12 @@ class KnowledgeAgentQualificationManager {
       results: [],
       accountId,
       accountBinding,
+      occupiedAccount,
       controller: new AbortController(),
     };
     this.active = run;
     try {
+      if (occupiedAccount) this.pool._notifyAvailability?.();
       this._saveProgress(run);
     } catch (error) {
       run.status = 'failed';
@@ -459,16 +473,10 @@ class KnowledgeAgentQualificationManager {
       for (const [index, account] of targets.entries()) {
         const beforeRequest = () => {
           throwIfCancelled(run.controller.signal);
-          this._assertIdleDependencies();
+          this._assertIdleDependencies(Boolean(run.accountBinding));
           if (run.accountBinding) {
-            const account = this.accountDirectory.getAccount(run.accountId);
-            if (account !== run.accountBinding.account || account?.events !== run.accountBinding.events
-                || crypto.createHash('sha256').update(JSON.stringify(account)).digest('hex')
-                  !== run.accountBinding.digest) {
-              throw new KnowledgeAgentQualificationError('qualification_binding_changed', 409);
-            }
-          }
-          if (this._candidateSnapshot(run.accountId).candidateSetDigest !== run.candidateSetDigest) {
+            assertQualificationBinding(this.accountDirectory.getAccount(run.accountId), run.accountId, run.accountBinding);
+          } else if (this._candidateSnapshot().candidateSetDigest !== run.candidateSetDigest) {
             throw new KnowledgeAgentQualificationError('qualification_binding_changed', 409);
           }
         };
@@ -511,17 +519,17 @@ class KnowledgeAgentQualificationManager {
       }
       run.phase = 'applying';
       throwIfCancelled(run.controller.signal);
-      this._assertIdleDependencies();
-      const current = this._candidateSnapshot(run.accountId);
-      if (current.candidateSetDigest !== run.candidateSetDigest
+      this._assertIdleDependencies(Boolean(run.accountBinding));
+      const current = run.accountBinding ? run : this._candidateSnapshot();
+      if (!run.accountBinding && (current.candidateSetDigest !== run.candidateSetDigest
           || current.accountSetDigest !== run.accountSetDigest
           || current.capabilityDigest !== run.capabilityDigest
           || current.knowledgeScopeRef !== run.knowledgeScopeRef
-          || JSON.stringify(current.targets.map((item) => item.id)) !== JSON.stringify(run.targetIds)) {
+          || JSON.stringify(current.targets.map(item => item.id)) !== JSON.stringify(run.targetIds))) {
         throw new KnowledgeAgentQualificationError('qualification_binding_changed', 409);
       }
       const verifiedAt = new Date(this.now()).toISOString();
-      const entries = current.targets.map((account) => ({
+      const entries = (run.accountBinding ? targets : current.targets).map((account) => ({
         accountId: account.id,
         proof: run.mode === 'basic' ? {
           level: 'basic',
@@ -547,9 +555,9 @@ class KnowledgeAgentQualificationManager {
       }));
       run.failureStage = 'qualification_commit';
       if (run.accountBinding) {
-        await this.accountDirectory.applyKnowledgeAgentQualification(
-          entries[0].accountId, entries[0].proof, run.accountBinding,
-        );
+        await saveQualification(() => this.accountDirectory.applyKnowledgeAgentQualification(
+          entries[0].accountId, entries[0].proof, run.accountBinding),
+        () => assertQualificationBinding(this.accountDirectory.getAccount(run.accountId), run.accountId, run.accountBinding));
       } else {
         await this.accountDirectory.recordKnowledgeAgentQualifications(entries);
       }
@@ -614,11 +622,12 @@ class KnowledgeAgentQualificationManager {
     const health = new Map((single ? [] : this.accountDirectory.listAccounts?.() || []).map(
       (account) => [account.id, account.health?.status],
     ));
-    const scopes = [...new Set(accounts.map((account) => String(account.knowledgeBaseId || '').trim()))];
+    const scopedAccounts = single ? accounts.filter(account => account.id === accountId) : accounts;
+    const scopes = [...new Set(scopedAccounts.map((account) => String(account.knowledgeBaseId || '').trim()))];
     if (scopes.length !== 1 || !scopes[0]) {
       throw new KnowledgeAgentQualificationError('qualification_scope_mismatch', 409);
     }
-    const targets = single ? accounts.filter((account) => account.id === accountId) : accounts
+    const targets = single ? scopedAccounts : accounts
       .filter((account) => account.disabled !== true)
       .filter((account) => !['qualified', 'expiring'].includes(runtimeQualificationState(
         account.knowledgeAgentQualification,
@@ -631,7 +640,7 @@ class KnowledgeAgentQualificationManager {
     if (targets.some((account) => !validPrincipalFingerprint(account.principalFingerprint))) {
       throw new KnowledgeAgentQualificationError('qualification_identity_unverified', 409);
     }
-    const accountSetDigest = qualificationAccountSetDigest(accounts);
+    const accountSetDigest = qualificationAccountSetDigest(scopedAccounts);
     const knowledgeScopeRef = knowledgeScopeDigest(scopes[0]);
     const candidateSetDigest = crypto.createHash('sha256').update(JSON.stringify({
       accountSetDigest,

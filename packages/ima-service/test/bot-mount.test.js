@@ -52,7 +52,7 @@ async function fixture(t, options = {}) {
     concurrency: { maxConcurrentAsk: 1, queueLimit: options.queueLimit ?? 10, requestTimeoutMs: 10000 },
     rateLimit: { windowMs: 0, max: 0 },
     // deep-ask-task-contract.test.js runs this whole file again with the switch on.
-    durableTasks: { deepAsk: process.env.SYNTHETIC_DEEP_ASK_AS_TASK === '1' } };
+    durableTasks: { deepAsk: !options.forceDirect && process.env.SYNTHETIC_DEEP_ASK_AS_TASK === '1' } };
   const pool = {
     now: Date.now,
     canAcquireSlot(args) { routing.push(args); return true; },
@@ -114,13 +114,14 @@ async function qualificationFixture(t) {
     accountDirectory: {
       getAccount: () => account,
       getPoolAccounts: () => [{ ...account, disabled: false }],
-      applyKnowledgeAgentQualification: (...args) => applied.push(args),
+      listAccounts: () => [{ ...account, health: { status: 'ready' } }],
+      recordKnowledgeAgentQualifications: (...args) => applied.push(args),
     },
     pool: { stats: () => ({}), syncAccounts() {} },
     askQueue: f.app.locals.imaQaAskQueue,
     questionBank: { knowledge: 'Synthetic qualification question' },
     reportStore: new KnowledgeAgentQualificationReportStore({ persist: false }),
-    basicRunner: async ({ beforeRequest, onRequest }) => {
+    runner: async ({ beforeRequest, onRequest }) => {
       beforeRequest(); onRequest();
       await paused;
       return { passed: true, requests: 1, terminals: 1, knowledgeSources: 1,
@@ -128,11 +129,60 @@ async function qualificationFixture(t) {
     },
   });
   f.app.locals.knowledgeAgentQualificationManager = manager;
-  const run = await manager.startForAccount(account.id, { mode: 'basic', confirm: true, authorizedRequestCount: 1 });
+  const bootstrap = manager.getBootstrap();
+  const run = await manager.start({ confirm: true, authorizedRequestCount: bootstrap.authorizedRequestCount, candidateSetDigest: bootstrap.candidateSetDigest });
   assert.equal(manager.isMaintenanceActive(), true);
   t.after(async () => { release(); await manager.waitFor(run.runId); });
   return { ...f, manager, release, run, applied };
 }
+
+test('another account can answer continuously while a single-account probe runs', async t => {
+  const rows = ['synthetic-a', 'synthetic-b'].map(id => ({ id, name: id, knowledgeBaseId: 'synthetic-kb',
+    principalFingerprint: hash(id), runtime: { disabled: false }, events: [] }));
+  const calls = [];
+  let firstEntered, releaseFirst, releaseProbe;
+  const entered = new Promise(resolve => { firstEntered = resolve; });
+  const first = new Promise(resolve => { releaseFirst = resolve; });
+  const probe = new Promise(resolve => { releaseProbe = resolve; });
+  t.after(() => { releaseFirst(); releaseProbe(); });
+  const pool = new IMAWebAgentPool({ accounts: rows }, { clientFactory: account => ({
+    async *streamAsk(args) {
+      calls.push(account.id);
+      if (calls.length === 1) { firstEntered(); await first; }
+      args.onSession('synthetic-answer-session');
+      yield { type: 'sources', sources: [{}], sourceKinds: ['knowledge'] };
+      yield { type: 'delta', text: 'Synthetic answer' };
+      yield { type: 'done' };
+    },
+  }) });
+  const f = await fixture(t, { pool });
+  f.store.setUpstream(f.cid, { accountId: 'synthetic-b', sessionId: 'synthetic-answer-session' }, f.owner);
+  const ask = conversationId => f.request('/api/ask', { method: 'POST',
+    body: JSON.stringify({ question: 'Synthetic question', conversationId }) }, 'synthetic-api');
+  const firstReply = ask(f.cid);
+  await entered;
+  const manager = new KnowledgeAgentQualificationManager({
+    accountDirectory: { getAccount: id => rows.find(row => row.id === id), getPoolAccounts: () => rows,
+      applyKnowledgeAgentQualification() {} }, pool, askQueue: f.app.locals.imaQaAskQueue,
+    questionBank: { knowledge: 'Synthetic probe' }, reportStore: new KnowledgeAgentQualificationReportStore({ persist: false }),
+    async basicRunner({ onRequest }) {
+      onRequest(); await probe;
+      return { passed: true, requests: 1, terminals: 1, knowledgeSources: 1, webSources: 0, unknownSources: 0 };
+    },
+  });
+  f.app.locals.knowledgeAgentQualificationManager = manager;
+  const start = id => manager.startForAccount(id, { mode: 'basic', confirm: true, authorizedRequestCount: 1 });
+  await assert.rejects(start('synthetic-b'), { code: 'account_operation_in_progress' });
+  const run = await start('synthetic-a');
+  releaseFirst();
+  assert.equal((await firstReply).status, 200);
+  for (let turn = 0; turn < 3; turn++) assert.equal((await ask()).status, 200);
+  assert.deepEqual(calls, Array(4).fill('synthetic-b'));
+  assert.ok(f.app.locals.lifecycle.maintenance() > 0);
+  releaseProbe();
+  assert.equal((await manager.waitFor(run.runId)).commitApplied, true);
+  assert.equal(f.app.locals.lifecycle.maintenance(), 0);
+});
 
 const qualificationAdmissions = [
   ['ordinary JSON', '/api/ask', 'synthetic-api'],
@@ -179,20 +229,16 @@ for (const [name, route, token, sse = false, bot = false, keyed = true] of quali
   });
 }
 
-test('qualification preflight blocks all QA posts; authentication stays first', async t => {
+test('single-account qualification preflight admits QA posts after authentication', async t => {
   const f = await fixture(t);
-  const manager = { preflightAccountId: 'synthetic-account',
-    isMaintenanceActive() { return Boolean(this.preflightAccountId); } };
-  f.app.locals.knowledgeAgentQualificationManager = manager;
-  for (const route of ['/api/ask', '/internal/provider-a/deep-ask', '/api/tasks', '/internal/provider-a/tasks']) {
-    const init = { method: 'POST', headers: { 'Idempotency-Key': hash('synthetic-preflight') },
-      body: JSON.stringify({ question: 'Synthetic question', conversationId: f.cid }) };
-    assert.equal((await f.request(route, init, 'synthetic-wrong')).status, 401);
-    const response = await f.request(route, init, route.startsWith('/internal') ? 'synthetic-internal' : 'synthetic-api');
-    assert.equal(response.status, 503, await response.text());
-  }
-  assert.equal(f.calls.length, 0);
-  assert.equal(f.leases.length, 0);
+  f.app.locals.knowledgeAgentQualificationManager = {
+    isMaintenanceActive: () => true, isBatchMaintenanceActive: () => false,
+  };
+  const init = { method: 'POST', body: JSON.stringify({ question: 'Synthetic question' }) };
+  assert.equal((await f.request('/api/ask', init, 'synthetic-wrong')).status, 401);
+  assert.equal((await f.request('/api/ask', init, 'synthetic-api')).status, 200);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.app.locals.lifecycle.maintenance(), 1);
 });
 
 test('qualification gate preserves task observation/cancel and rejects POST replay without dispatch', async t => {
@@ -503,6 +549,29 @@ test('protocol failure keeps live observer event shape without leaking raw upstr
   assert.equal((await f.post()).status, 500);
   assert.deepEqual(samples.at(-1), { component: 'provider_a_protocol', stage: 'upstream_stream',
     category: 'upstream_terminal_missing', outcome: 'failure', evidenceClass: 'observed' });
+});
+
+test('direct bot requests count success, failure and cancellation once each', async t => {
+  const f = await fixture(t, { forceDirect: true, async *stream(args) {
+    if (args.originalQuestion === 'Synthetic cancellation') {
+      await new Promise(resolve => args.signal.addEventListener('abort', resolve, { once: true }));
+      args.signal.throwIfAborted();
+    }
+    if (args.originalQuestion === 'Synthetic failure') throw new Error('synthetic upstream failure');
+    yield { type: 'sources', sources: [{}], sourceKinds: ['knowledge'] };
+    yield { type: 'delta', text: 'Synthetic answer' };
+    yield { type: 'done' };
+  } });
+  assert.equal((await f.post()).status, 200);
+  assert.equal((await f.post(undefined, { question: 'Synthetic failure' }, hash('synthetic-failure'))).status, 500);
+  const controller = new AbortController();
+  const cancelled = f.post(undefined, { question: 'Synthetic cancellation' }, hash('synthetic-cancel'), { signal: controller.signal });
+  await until(() => f.calls.length === 3);
+  controller.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  await until(() => f.app.locals.imaQaAskQueue.stats().activeRequests === 0);
+  const { completed, failed, samples } = f.app.locals.operationsMetrics.snapshot();
+  assert.deepEqual({ completed, failed, samples }, { completed: 1, failed: 2, samples: 3 });
 });
 
 for (const policy of ['knowledge_agent', 'group_knowledge', 'auto', 'web', 'mixed']) {

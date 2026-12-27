@@ -98,7 +98,7 @@ test('web-only revalidation removes an old qualification and releases maintenanc
   assert.equal(view.schedulable, false);
 });
 
-test('a concurrent directory change rejects stale probe proof', async t => {
+test('an administrator can disable an account while its answer is being verified', async t => {
   const { readiness, directory } = fixture(t, success);
   readiness.clientFactory = () => ({ async *streamAsk(options) {
     const other = new WebAgentAccountDirectory({ storePath: directory.storePath, keyPath: directory.keyPath });
@@ -106,9 +106,10 @@ test('a concurrent directory change rejects stale probe proof', async t => {
     yield* success(options);
   } });
   const result = await readiness.verify('synthetic');
-  assert.equal(result.success, false);
-  assert.equal(result.code, 'account_store_generation_conflict');
-  assert.equal(directory.reload().accounts[0].runtime.webQualification, null);
+  assert.equal(result.success, true);
+  assert.equal(result.commitApplied, true);
+  assert.equal(result.activated, false);
+  assert.ok(directory.reload().accounts[0].runtime.webQualification);
   assert.equal(readiness.pool.accounts[0].disabled, true);
 });
 
