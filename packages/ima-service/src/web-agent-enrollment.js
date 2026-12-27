@@ -1086,7 +1086,10 @@ class WebAgentEnrollmentManager {
 
 async function launchVisibleBrowserContext(userDataDir, launchOptions = {}, hooks = {}) {
   if (process.platform !== 'darwin') {
-    return chromium.launchPersistentContext(userDataDir, launchOptions).then((context) => {
+    const options = process.platform === 'linux' && launchOptions.headless
+      ? { ...launchOptions, chromiumSandbox: true }
+      : launchOptions;
+    return chromium.launchPersistentContext(userDataDir, options).then((context) => {
       context.__imaEnrollmentBrowserVisible = !launchOptions.headless;
       return context;
     });

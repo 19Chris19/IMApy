@@ -48,6 +48,8 @@ cd package/packages/ima-service
 node bin/imapy-service.js init --state-dir /绝对路径/数据目录 --port 3117 --knowledge-base-id 知识库编号
 ```
 
+无桌面的 Linux 服务器用 Docker 部署核心、网站和网关，见 [Linux Docker 部署](../../docs/LINUX.md)。
+
 知识库编号是知识库网址里 `knowledgeBaseId` 后面那串数字。新装默认不开新内核，调度、换模型和同 Session 追问都要它。在 `数据目录/service.env` 末尾加三行再启动：
 
 ```sh

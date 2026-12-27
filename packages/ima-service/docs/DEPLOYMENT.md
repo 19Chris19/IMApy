@@ -1,5 +1,7 @@
 # Provider A 高级部署与维护
 
+Linux 服务器上的核心、网站与网关部署见 [Linux Docker 部署](../../../docs/LINUX.md)。以下保留既有安装的兼容说明。
+
 本版本 v0.6.0 的新安装统一使用 [Agent 部署与扫码引导](AGENT_DEPLOYMENT.md)，将分享链接解析与扫码通路准备纳入初始化，并包含持久任务能力。先核对实际稳定 Release 及固定镜像清单；旧 v0.5.0-rc.1 tag 保留为历史灰度版，见[升级边界](PRERELEASE_UPGRADES.md)。以下是既有安装/手工 Node/源码 Docker 的高级兼容路径，不是新用户必须追加的步骤，不会自动改动原安装。数字 ID 仅在这些手工路径使用，引导安装从官方分享链接解析。
 
 无账号的容器部署与已复现的初始化注意事项见 [Docker 演练记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/DOCKER_REHEARSAL.md)。这不代替真实 IMA 验收。
