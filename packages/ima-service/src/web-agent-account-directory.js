@@ -6,6 +6,7 @@ const { commitStore, conflict } = require('./generation-store');
 const { buildRuntimeEnvText } = require('./ima-web-agent-client');
 const { healthMessage } = require('./account-health');
 const { knowledgeAgentContractDigest } = require('./ima-knowledge-agent-contract');
+const { validProof } = require('./knowledge-qualification-proof');
 
 const STORE_VERSION = 1;
 const DEFAULT_EVENT_LIMIT = 80;
@@ -300,7 +301,8 @@ class WebAgentAccountDirectory {
         message: `Captured ${name} from browser login`,
       },
       { replace: Boolean(options.replace), requireQualification: options.requireQualification === true,
-        prepareExplicitReactivation: internalOptions.prepareExplicitReactivation === true },
+        prepareExplicitReactivation: internalOptions.prepareExplicitReactivation === true,
+        preserveReauthQualification: internalOptions.preserveReauthQualification === true },
     );
     if (runtimeEnvPath) {
       this.writeRuntimeEnvFile(id);
@@ -386,7 +388,8 @@ class WebAgentAccountDirectory {
       source: options.source || 'admin-qr-reauth',
       requireQualification: options.requireQualification === true,
       replace: true,
-    }, target, { prepareExplicitReactivation: options.prepareExplicitReactivation === true });
+    }, target, { prepareExplicitReactivation: options.prepareExplicitReactivation === true,
+      preserveReauthQualification: options.preserveReauthQualification === true });
   }
 
   setDisabled(accountId, disabled, reason = '') {
@@ -632,6 +635,8 @@ class WebAgentAccountDirectory {
     };
   }
 
+  _validReauthQualification(account) { return validProof(account); }
+
   _upsertAccount(nextAccount, runtimeEnvText, event, options = {}) {
     const store = this.load();
     const now = this.now();
@@ -652,7 +657,31 @@ class WebAgentAccountDirectory {
       error.code = 'duplicate_ima_identity';
       throw error;
     }
-    if (options.requireQualification === true || existing?.runtime.enrollmentQualificationRequired === true) {
+    const previousRuntime = existing?.runtime;
+    const preserveQualification = options.preserveReauthQualification && !options.prepareExplicitReactivation &&
+      existing && existing.id === nextAccount.id && nextAccount.principalFingerprint &&
+      existing.principalFingerprint === nextAccount.principalFingerprint && existing.knowledgeBaseId === nextAccount.knowledgeBaseId &&
+      !previousRuntime.enrollmentQualificationRequired &&
+      ![PENDING_QUALIFICATION, 'migration_verification_required', 'knowledge_base_unavailable'].includes(previousRuntime.disabledReason) &&
+      this._validReauthQualification(existing);
+    if (preserveQualification) {
+      Object.assign(nextAccount.runtime, {
+        webQualification: validProof(existing) ? previousRuntime.webQualification : null,
+        enrollmentQualificationRequired: false,
+        lastCheckAt: now,
+        lastCheckCode: 'ok',
+        lastCheckMessage: healthMessage('ok'),
+        lastSuccessfulCheckAt: now,
+        lastHealthObservation: null,
+        sessionValid: true,
+        knowledgeReady: true,
+        webReady: previousRuntime.webReady,
+        loginFailedAt: null,
+        loginFailedBy: '',
+        disabled: previousRuntime.disabled && previousRuntime.disabledReason !== 'auth_failed',
+        disabledReason: previousRuntime.disabledReason === 'auth_failed' ? '' : previousRuntime.disabledReason,
+      });
+    } else if (options.requireQualification === true || existing?.runtime.enrollmentQualificationRequired === true) {
       nextAccount.runtime.disabled = true;
       nextAccount.runtime.disabledReason = !options.prepareExplicitReactivation && existing?.runtime.disabled === true
         && !['auth_failed', 'knowledge_base_unavailable'].includes(existing.runtime.disabledReason)

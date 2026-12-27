@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const { WebAgentAccountDirectory: BaseDirectory, assertQualificationBinding } = require('../web-agent-account-directory');
-const { normalizeKnowledgeAgentQualification, qualificationState } = require('./knowledge-agent-qualification');
+const { normalizeKnowledgeAgentQualification, qualificationState, runtimeQualificationState } = require('./knowledge-agent-qualification');
 const { knowledgeAgentContractDigest } = require('../ima-knowledge-agent-contract');
 
 const conflict = () => Object.assign(new Error('qualification_binding_changed'), { code: 'qualification_binding_changed', statusCode: 409 });
@@ -36,6 +36,11 @@ class AirAccountDirectory extends BaseDirectory {
         retrievalPolicyQualifications: account.runtime.retrievalPolicyQualifications || {},
         knowledgeAgentQualification: normalizeKnowledgeAgentQualification(account.runtime.knowledgeAgentQualification) };
     });
+  }
+
+  _validReauthQualification(account) {
+    return super._validReauthQualification(account) || runtimeQualificationState(account.runtime.knowledgeAgentQualification,
+      account, knowledgeAgentContractDigest(), Date.parse(this.now())) === 'qualified';
   }
 
   setRoutingLane(accountId, lane) {

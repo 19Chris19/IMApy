@@ -1,4 +1,3 @@
-const { matchesKnowledgeScope } = require('./imapy-kernel');
 const { createHash } = require('node:crypto');
 const { normalizeElasticScheduling, ElasticAccountScheduler } = require('./elastic-account-scheduler');
 const { KERNEL_MODE, accountDescriptor } = require('./elastic-validation');
@@ -11,6 +10,60 @@ const {
 const DEFAULT_ACCOUNT_COOLDOWN_MS = 120 * 1000;
 const DEFAULT_ACCOUNT_MAX_CONSECUTIVE_ERRORS = 2;
 const DEFAULT_ACCOUNT_HEALTH_CHECK_TIMEOUT_MS = 15 * 1000;
+
+function matchesKnowledgeScope(account, scopeRef) {
+  if (scopeRef === undefined) return true;
+  const library = account.knowledgeBaseId || account.client?.knowledgeBaseId;
+  return Boolean(library && createHash('sha256').update(library).digest('hex') === scopeRef);
+}
+
+function accountEligibility(account, purpose, options = {}) {
+  const { ignoreTransient = false, kernel = this.imapyKernel, directory = this.accountDirectory } = options;
+  const mode = options.mode ?? (purpose === 'website' ? 'knowledge_agent' : this.defaultElasticMode);
+  const status = reason => ({ ok: !reason, reason });
+  if (!account || this.persistenceReady?.() === false || directory?.persistenceReady === false ||
+      account.client?.pendingCredentialPersistence || account.client?.credentialWritesSuspended) return status('account_unavailable');
+
+  const runtime = directory?.getAccount?.(account.id)?.runtime;
+  const { lastCheckCode = runtime?.lastCheckCode } = options;
+  const now = (options.now || this.now || Date.now)();
+  const expiry = runtime?.refreshTokenExpiresAt;
+  // A sign-in that can no longer renew still answers until it runs out itself.
+  const refreshExpired = Number(expiry) > 0 && Number(expiry) <= now && !(account.client?.tokenExpiresAt > now);
+  if (this.refreshJournal?.unconfirmed(account.id) || lastCheckCode === 'refresh_unconfirmed') return status('refresh_unconfirmed');
+  if (refreshExpired || account.loginFailed || account.disabledReason === 'auth_failed' ||
+      ['auth_expired', 'auth_rejected'].includes(lastCheckCode)) return status('login_expired');
+  if (account.knowledgeReady === false || account.disabledReason === 'knowledge_base_unavailable' ||
+      !matchesKnowledgeScope(account, options.kernelScopeRef)) return status('knowledge_base_unavailable');
+  const pending = account.disabled && ['pending_enrollment_qualification', 'migration_verification_required'].includes(account.disabledReason);
+  if (account.disabled && !pending) return status('account_disabled');
+  if (!ignoreTransient && (account.cooldownUntil > now || (!options.ignoreElasticRest && this.elastic?.state(account)?.restUntil > now))) return status('account_resting');
+  if (!ignoreTransient && !options.ignoreMaintenance && account.maintenanceOperation) return status('account_unavailable');
+  const qualified = options.qualified ?? this.accountQualification;
+  if (pending || mode === 'knowledge_agent' && (qualified
+    ? !qualified(account) : this.webReadiness && !this.webReadiness(account, { ignoreTransient }))) {
+    if (purpose === 'website' && kernel?.enabled && !kernel.device?.(account)) return status('device_context_missing');
+    return status('qualification_required');
+  }
+  if (purpose === 'knowledge') return status(null);
+  if (kernel?.websiteEligibility) {
+    return kernel.websiteEligibility(account, options);
+  }
+  return status(options.modelSelection && kernel?.supports?.(account, options.modelSelection, options.web, true)
+    ? null : 'account_unavailable');
+}
+
+function websiteCapacity(pool, account, options = {}) {
+  let capacity = 0;
+  accountEligibility.call(pool, account, 'website', {
+    ...options, collectRoutes: routes => {
+      capacity = Math.max(...routes.map(route => pool.accountCapacity?.(account, {
+        modelSelection: { modelRef: route.publicRef, mode: 'quick' }, modelRoute: route,
+      }) ?? account.maxConcurrent ?? 1));
+    },
+  });
+  return capacity;
+}
 
 class NoAvailableWebAgentAccountError extends Error {
   constructor(message = 'IMA 账号池暂时没有可用账号，请稍后再试') {
@@ -331,7 +384,7 @@ class IMAWebAgentPool {
     }
     const account = options.accountLease ? this._consumeTaskLease(options.accountLease, options) : preferredAccountId
       ? await this._waitForPreferredAccount(preferredAccountId, options.signal)
-      : await this._waitForAnyAccount(options.signal, account => this._requestEligible(account, options));
+      : await this._waitForAnyAccount(options.signal, account => this._requestEligible(account, options, undefined, true));
     const generation = account.client.credentialGeneration;
     const taskLease = this.taskLeases.get(options.accountLease);
     const route = taskLease?.modelRoute;
@@ -430,13 +483,17 @@ class IMAWebAgentPool {
     return () => this.availabilityListeners.delete(listener);
   }
 
+  accountEligibility(account, purpose, options) {
+    return accountEligibility.call(this, account, purpose, options);
+  }
+
   _requestEligible(account, options, route, ignoreTransient = false) {
-    return !account.disabled && !account.loginFailed && account.knowledgeReady !== false && matchesKnowledgeScope(account, options.kernelScopeRef) &&
-      (!options.modelSelection || (route ? route.key === this.imapyKernel?.key(account) :
-        this.imapyKernel?.supports(account, options.modelSelection, options.sourceIntent === 'web_requested', true))) &&
-      this.persistenceReady() && !account.client.pendingCredentialPersistence && !account.client.credentialWritesSuspended
-      && !(options.mode === 'knowledge_agent' && this.webReadiness && !this.webReadiness(account, { ignoreTransient }))
-      && !(options.retrievalPolicy && this.policyEligibility && !this.policyEligibility(account, { ...options, ignoreTransient }));
+    const website = Boolean(options.modelSelection);
+    return this.accountEligibility(account, website ? 'website' : 'knowledge', {
+      ...options, mode: website ? 'knowledge_agent' : options.mode || 'classic_knowledge',
+      web: options.sourceIntent === 'web_requested', route, allowExpired: true, ignoreTransient,
+    }).ok && (!route || route.key === this.imapyKernel?.key(account)) &&
+      !(options.retrievalPolicy && this.policyEligibility && !this.policyEligibility(account, { ...options, ignoreTransient }));
   }
 
   dispatchRoutes(options) {
@@ -449,7 +506,7 @@ class IMAWebAgentPool {
       const same = account.id === options.accountId;
       const sessionBusy = this.elastic && same && options.sessionId && this.activeSessions.has(this._sessionKey(account, options));
       const route = byAccount.get(JSON.stringify([account.id, kind === 'backup']));
-      const down = !route || this._outOfService(account) || kernel.resting(account) || account.cooldownUntil > this.now();
+      const down = !route || !this.accountEligibility(account, 'website', { ...options, route, allowExpired: true, ignoreTransient: true }).ok || kernel.resting(account);
       const busy = !down && (account.maintenanceOperation || sessionBusy || !this._slotAvailable(account, false, { ...options, modelRoute: route }));
       return { accountId: account.id, kind, state: down ? 'down' : busy ? 'busy' : 'ready' };
     };
@@ -494,7 +551,7 @@ class IMAWebAgentPool {
         throw new NoAvailableWebAgentAccountError('会话账号暂不可用');
       }
       if (account.maintenanceOperation) return null;
-      if (this.elastic && account.cooldownUntil > this.now()) { this._scheduleAvailability(); return null; }
+      if (this.elastic && (account.cooldownUntil > this.now() || this.elastic.state(account)?.restUntil > this.now())) { this._scheduleAvailability(); return null; }
       if (!eligible(account) || account.cooldownUntil > this.now()) throw new NoAvailableWebAgentAccountError('会话账号暂不可用');
       const available = sessionFree(account) && this._slotAvailable(account, true, options);
       if (!available) this._scheduleAvailability();
@@ -557,7 +614,6 @@ class IMAWebAgentPool {
     const pair = this._parallelPair(options);
     if (!record || record.used || record.released || !this.accounts.includes(account)
         || record.pairLease?.key !== pair?.key || record.pairLease?.leg !== pair?.leg
-        || account.disabled || account.loginFailed || account.maintenanceOperation || account.cooldownUntil > this.now()
         || (this.elastic && record.sessionId !== String(options.sessionId || ''))
         || (record.modelSelection?.modelRef !== options.modelSelection?.modelRef
           || record.modelSelection?.mode !== options.modelSelection?.mode
@@ -906,15 +962,10 @@ class IMAWebAgentPool {
   }
 
   _findAvailableAccount(eligible = () => true, options = {}, routeFor = () => undefined, backupIds = []) {
-    const now = this.now();
     return this.accounts
-      .filter(() => this.persistenceReady())
-      .filter((account) => !this._outOfService(account))
-      .filter((account) => !account.client.pendingCredentialPersistence && !account.client.credentialWritesSuspended)
       .filter(eligible)
-      .filter((account) => !account.maintenanceOperation)
+      .filter((account) => this._requestEligible(account, options, routeFor(account)))
       .filter((account) => this._slotAvailable(account, true, { ...options, modelRoute: routeFor(account) }))
-      .filter((account) => account.cooldownUntil <= now)
       .sort((left, right) => {
         if (routeFor(left)?.backup && routeFor(right)?.backup) return backupIds.indexOf(left.id) - backupIds.indexOf(right.id);
         return this._compareAccounts(left, right, backupIds);
@@ -1417,6 +1468,9 @@ module.exports = {
   DEFAULT_ACCOUNT_HEALTH_CHECK_TIMEOUT_MS,
   DEFAULT_ACCOUNT_MAX_CONSECUTIVE_ERRORS,
   IMAWebAgentPool,
+  accountEligibility,
+  matchesKnowledgeScope,
+  websiteCapacity,
   NoAvailableWebAgentAccountError,
   isAuthError,
   isCooldownError,

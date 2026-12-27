@@ -1,3 +1,4 @@
+const { accountEligibility } = require('./ima-web-agent-pool');
 const crypto = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -50,7 +51,7 @@ class WebAgentEnrollmentManager {
       : launchVisibleBrowserContext);
     this.fetch = options.fetch || globalThis.fetch;
     this.captureAuth = options.captureAuth || captureAuthFromContext;
-    // Present only with IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE=1: sign in through ima-login and keep device information.
+    // A configured device file enables capture unless explicitly disabled.
     this.deviceContexts = options.deviceContexts || null;
     this.deviceCaptureTimeoutMs = options.deviceCaptureTimeoutMs;
     this.membershipVerifier = options.membershipVerifier || verifySharedMembership;
@@ -163,43 +164,43 @@ class WebAgentEnrollmentManager {
     if (!job) {
       throw enrollmentError('接入任务不存在或已过期', 404);
     }
-    return publicJob(job);
+    return this._publicJob(job);
   }
 
   getActive() {
     const job = this.jobs.get(this.activeJobId);
-    return job ? publicJob(job) : null;
+    return job ? this._publicJob(job) : null;
   }
 
   async continueVerification(jobId) {
     const job = this.jobs.get(String(jobId || ''));
-    if (job?.continuing) return publicJob(job);
+    if (job?.continuing) return this._publicJob(job);
     if (!job || !['waiting_for_membership', 'access_unverified'].includes(job.state)) {
       throw enrollmentError('当前任务不在等待知识库授权验证', 409);
     }
     if (this.now() >= job.expiresAt) {
       await this._fail(job, enrollmentError('授权任务已超时，未保存账号', 408, { code: 'enrollment_expired' }));
-      return publicJob(job);
+      return this._publicJob(job);
     }
     job.continuing = true;
     try {
       const auth = job.pendingAuth || await this._capture(job);
-      if (!isPending(job)) return publicJob(job);
+      if (!isPending(job)) return this._publicJob(job);
       if (!auth) {
         job.authorizationStatus = 'login_expired';
         job.detail = '登录态已失效，请取消后重新扫码；尚未保存账号';
-        return publicJob(job);
+        return this._publicJob(job);
       }
       if (await this._verifyMembership(job, auth)) await this._acceptAuth(job, auth);
-      return publicJob(job);
+      return this._publicJob(job);
     } catch (error) {
-      await this._fail(job, error); return publicJob(job);
+      await this._fail(job, error); return this._publicJob(job);
     } finally { job.continuing = false; }
   }
 
   async resolveIdentityConflict(jobId, options = {}) {
     const job = this.jobs.get(String(jobId || ''));
-    if (job?.continuing) return publicJob(job);
+    if (job?.continuing) return this._publicJob(job);
     if (!job || job.state !== 'identity_conflict' || !job.pendingAuth) {
       throw enrollmentError('当前任务没有待处理的身份冲突', 409);
     }
@@ -208,16 +209,16 @@ class WebAgentEnrollmentManager {
     const name = cleanAccountName(options.name);
     job.continuing = true;
     try {
-      if (!await this._checkPending(job)) return publicJob(job);
+      if (!await this._checkPending(job)) return this._publicJob(job);
       job.addIdentity = true;
       job.name = name;
       job.accountId = newEnrollmentAccountId(name);
       const auth = job.pendingAuth;
       if (await this._verifyMembership(job, auth)) await this._acceptAuth(job, auth);
-      return publicJob(job);
+      return this._publicJob(job);
     } catch (error) {
       await this._fail(job, error);
-      return publicJob(job);
+      return this._publicJob(job);
     } finally { job.continuing = false; }
   }
 
@@ -234,7 +235,7 @@ class WebAgentEnrollmentManager {
 
   // The account is already saved. Failing here is reported, and the account honestly has no new device information.
   async _saveDeviceContext(job, auth) {
-    if (!this.deviceContexts) return;
+    if (!this.deviceContexts || !auth.deviceContext) return;
     try { await this.deviceContexts.save(this.accountDirectory.getAccount(job.account.id).principalFingerprint, auth.deviceContext); }
     catch { job.deviceWarning = 'device_context_save_failed'; }
   }
@@ -335,8 +336,10 @@ class WebAgentEnrollmentManager {
     });
     const writeAndSync = async () => {
       job.account = job.addIdentity ? await this.accountDirectory.addCapturedAccount(capturedAccount)
-        : job.reauthAccountId ? await this.accountDirectory.replaceCapturedAccount(job.reauthAccountId, capturedAccount, target)
+        : job.reauthAccountId ? await this.accountDirectory.replaceCapturedAccount(job.reauthAccountId,
+          { ...capturedAccount, preserveReauthQualification: true }, target)
           : await this.accountDirectory.upsertCapturedAccount(capturedAccount, target);
+      if (job.reauthAccountId && !job.addIdentity && job.account.enrollmentQualificationRequired === false) job.knowledge = 'passed';
       await this._saveDeviceContext(job, auth);
       const previousPoolAccount = this.pool.accounts?.find(account => account.id === job.account.id);
       try {
@@ -362,13 +365,15 @@ class WebAgentEnrollmentManager {
         await this.accountDirectory.recordAccountHealth(job.account.id, { operation: 'check', code: 'ok', sessionValid: true, knowledgeReady: true });
       } catch { /* The login itself is saved; its state then reads "unknown". */ }
     }
-    if (this.onEnrolled && !job.withoutQuestion) {
+    if (this.onEnrolled && !job.withoutQuestion && job.knowledge !== 'passed') {
       job.testing = true;
       job.detail = '授权通过，正在执行已声明的一次知识库问答验证'; this._touch(job);
       const result = await this.onEnrolled(job.account.id, job.testQuestion);
       if (!isPending(job)) return;
       job.commitApplied = result.commitApplied === true;
-      if (!result.success && !job.commitApplied) job.probeFailed = true;
+      const answeredNotSaved = result.code === 'answered_not_saved';
+      job.knowledge = answeredNotSaved ? 'answered_not_saved' : result.success || job.commitApplied ? 'passed' : 'failed';
+      if (job.knowledge !== 'passed') job.probeFailed = true;
       job.warning = safeEnrollmentWarning(result.warning);
       try {
         job.account = this.accountDirectory.listAccounts().find(account => account.id === job.account.id) || job.account;
@@ -377,7 +382,10 @@ class WebAgentEnrollmentManager {
         if (!job.commitApplied) throw error;
         job.warning = job.warning || 'post_commit_update_failed';
       }
-      this._setState(job, result.success || job.commitApplied ? 'completed' : 'failed', job.warning === 'pool_sync_failed'
+      await this._readWebsiteCatalog(job);
+      if (!isPending(job)) return;
+      this._setState(job, job.knowledge === 'passed' ? 'completed' : 'failed', answeredNotSaved
+        ? '登录态已保存，试答正确，但资格没有保存；请在账号列表重试，无需重新扫码' : job.warning === 'pool_sync_failed'
         ? job.commitApplied ? '资格已提交，但调度同步失败；账号本机隔离，请先核对状态'
           : '资格未提交，调度同步失败；账号本机隔离，登录态已保存'
         : job.warning === 'post_commit_update_failed'
@@ -385,7 +393,13 @@ class WebAgentEnrollmentManager {
         : result.success
         ? job.account.status === 'disabled' ? '问答资格已验证，账号仍保持停用；登录态已保存' : '账号已接入，可用于知识库问答'
         : '登录态已保存，问答验证未通过，账号保持停用；请在账号列表重试，无需重新扫码');
-    } else this._setState(job, 'completed', '登录态已保存，账号保持停用；请在账号列表验证问答能力');
+    } else {
+      await this._readWebsiteCatalog(job);
+      if (!isPending(job)) return;
+      this._setState(job, 'completed', job.knowledge === 'passed'
+        ? job.account.status === 'disabled' ? '登录态已保存，保留已有问答资格和停用状态' : '登录态已保存，保留已有问答资格'
+        : '登录态已保存，账号保持停用；请在账号列表验证问答能力');
+    }
     this._releaseActive(job); this._scheduleRemoval(job);
   }
 
@@ -418,7 +432,7 @@ class WebAgentEnrollmentManager {
         throw enrollmentError('已保留扫码登录态；请继续验证或取消，不能重新启动登录窗口', 409);
       }
       if (job.relaunchPromise) {
-        return publicJob(job, this.now());
+        return this._publicJob(job, this.now());
       }
       job.detail = '正在打开可见的受控登录窗口作为二维码兜底';
       job.relaunchPromise = this._relaunchVisibleBrowser(job)
@@ -426,7 +440,7 @@ class WebAgentEnrollmentManager {
         .finally(() => {
           job.relaunchPromise = null;
         });
-      return publicJob(job, this.now());
+      return this._publicJob(job, this.now());
     }
     try {
       await job.browserControl?.focus?.();
@@ -437,7 +451,7 @@ class WebAgentEnrollmentManager {
       } else {
         this._touch(job);
       }
-      return publicJob(job, this.now());
+      return this._publicJob(job, this.now());
     } catch {
       throw enrollmentError('无法将受控登录窗口切换到前台，请重新发起接入', 503, {
         code: 'browser_window_focus_failed',
@@ -452,12 +466,13 @@ class WebAgentEnrollmentManager {
       throw enrollmentError('接入任务不存在或已过期', 404);
     }
     if (['completed', 'failed', 'cancelled'].includes(job.state)) {
-      return publicJob(job);
+      return this._publicJob(job);
     }
     const settled = job.account && this.onCancelVerification?.(job.account.id);
     job.commitApplied = settled?.commitApplied === true;
     job.warning = safeEnrollmentWarning(settled?.warning);
     if (settled?.completed) {
+      job.knowledge = 'passed';
       try {
         job.account = this.accountDirectory.listAccounts().find(account => account.id === job.account.id) || job.account;
       } catch (error) {
@@ -478,7 +493,7 @@ class WebAgentEnrollmentManager {
     await this._cleanup(job);
     this._releaseActive(job);
     this._scheduleRemoval(job);
-    return publicJob(job);
+    return this._publicJob(job);
   }
 
   async shutdown() {
@@ -487,6 +502,7 @@ class WebAgentEnrollmentManager {
         const settled = job.account && this.onCancelVerification?.(job.account.id);
         job.commitApplied = settled?.commitApplied === true;
         job.warning = safeEnrollmentWarning(settled?.warning);
+        if (settled?.completed) job.knowledge = 'passed';
         this._setState(job, settled?.completed ? 'completed' : 'cancelled', settled?.completed
           ? job.warning === 'pool_sync_failed' ? '资格已提交，但调度同步失败；服务正在关闭，提交未撤销'
             : job.warning === 'post_commit_update_failed' ? '资格已提交，后续状态更新失败；服务正在关闭，提交未撤销'
@@ -822,6 +838,7 @@ class WebAgentEnrollmentManager {
       return;
     }
     const diagnostic = describeEnrollmentFailure(error, job.state);
+    if (job.testing && !job.knowledge) job.knowledge = 'failed';
     this._recordDiagnostic(job, diagnostic);
     job.observer?.failed(diagnostic.code, error);
     this._setState(job, 'failed', diagnostic.message);
@@ -974,11 +991,31 @@ class WebAgentEnrollmentManager {
         Boolean(job.diagnostics.browserFallbackAvailable);
     }
     this._touch(job, now);
-    job.observer?.state(publicJob(job, now));
+    job.observer?.state(this._publicJob(job, now));
   }
 
   _touch(job, now = this.now()) {
     job.updatedAt = now;
+  }
+
+  async _readWebsiteCatalog(job) {
+    const kernel = this.pool.imapyKernel;
+    const account = this.pool.accounts?.find(row => row.id === job.account?.id);
+    if (!kernel?.enabled || !account || !kernel.device(account)) return;
+    // The shared catalog read owns its 10-second deadline.
+    try { await kernel.catalog(account); }
+    catch { /* A model list failure does not change the saved login or qualification. */ }
+  }
+
+  _publicJob(job, now = this.now()) {
+    const pool = this.pool;
+    const account = pool?.accounts?.find(row => row.id === job.account?.id);
+    let website = 'account_unavailable';
+    try {
+      const result = accountEligibility.call(pool || {}, account, 'website');
+      website = result.ok ? 'available' : result.reason;
+    } catch { /* A status read failure does not change the recorded outcome. */ }
+    return publicJob(job, now, website);
   }
 
   _recordDiagnostic(job, diagnostic) {
@@ -1587,7 +1624,7 @@ const STEP_FAILURE_CODES = new Set([
   'ima_navigation_timeout', 'ima_navigation_network_error', 'knowledge_base_verification_failed',
 ]);
 
-function publicJob(job, now = Date.now()) {
+function publicJob(job, now, website) {
   const diagnostics = job.diagnostics || createEnrollmentDiagnostics(job.createdAt || now);
   const stageDurationsMs = { ...diagnostics.stageDurationsMs };
   if (diagnostics.currentStage) {
@@ -1597,6 +1634,13 @@ function publicJob(job, now = Date.now()) {
     );
   }
   const failureCode = diagnostics.lastFailure?.code;
+  const login = job.account ? 'saved' : 'not_saved';
+  const knowledge = job.knowledge || 'not_tested';
+  const websiteDetail = job.account && !isPending(job) && website !== 'available'
+    ? website === 'device_context_missing'
+      ? job.deviceWarning ? '设备信息没有保存成功，请重新登录该账号' : '网站默认模型缺少本账号的设备信息'
+      : website === 'catalog_unavailable' ? '网站默认模型的目录待读取' : '网站默认模型当前不可用'
+    : '';
   return {
     taskId: job.id,
     name: job.name,
@@ -1606,10 +1650,11 @@ function publicJob(job, now = Date.now()) {
     canContinue: ['waiting_for_membership', 'access_unverified'].includes(job.state) && !job.continuing,
     identityConflict: job.state === 'identity_conflict' ? { actions: job.identityConflictActions || ['add', 'cancel'] } : null,
     state: job.state,
+    result: { login, knowledge, website, complete: login === 'saved' && knowledge === 'passed' && website === 'available' },
     step: enrollmentStep(job),
     qrUpdatedAt: Number.isFinite(job.qrUpdatedAt) ? new Date(job.qrUpdatedAt).toISOString() : null,
     failure: job.state === 'failed' ? {
-      code: job.probeFailed || job.testing ? 'qualification_failed' :
+      code: knowledge === 'answered_not_saved' ? knowledge : job.probeFailed || job.testing ? 'qualification_failed' :
         STEP_FAILURE_CODES.has(failureCode) ? failureCode : 'enrollment_failed',
       canRetryInPlace: false,
       canRestart: !job.account && diagnostics.lastFailure?.retryable === true,
@@ -1620,8 +1665,7 @@ function publicJob(job, now = Date.now()) {
     updatedAt: new Date(job.updatedAt || job.createdAt).toISOString(),
     expiresAt: new Date(job.expiresAt).toISOString(),
     qrAvailable: Boolean(job.qr),
-    detail: job.deviceWarning && !isPending(job)
-      ? `${job.detail}；设备信息没有保存成功，请重新登录该账号` : job.detail || null,
+    detail: [job.detail, websiteDetail].filter(Boolean).join('；') || null,
     error: job.error || null,
     diagnostics: {
       loginMode: 'qr_only',

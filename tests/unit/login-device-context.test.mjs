@@ -2,13 +2,38 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { chromiumLoginDriver } from '../../packages/ima-login/src/browser-login.mjs';
+import { createLoginCapture } from '../../packages/ima-login/src/login-capture.mjs';
 import { credentialHeaders, normalizeCredentials } from '../../packages/ima-login/src/credentials.mjs';
 import { assertDeviceModuleURL, observedClientCarrier } from '../../packages/ima-login/src/login-device-context.mjs';
 import { createPersonalAuth } from '../../packages/ima-runtime/src/personal-auth.mjs';
 import { createPersonalClient } from '../../packages/ima-runtime/src/personal-client.mjs';
 import { fixture } from '../helpers/auth-fixture.mjs';
 import { makeUpstream, kb } from '../helpers/sdk-fixture.mjs';
-import { loginBrowserMock, clientIdentity, deviceInfo, userAgent } from '../helpers/login-browser.mjs';
+import { loginBrowserMock, accountInfo, clientIdentity, deviceInfo, userAgent } from '../helpers/login-browser.mjs';
+
+test('opt-in device timeout returns login only after rechecking the same identity', async () => {
+  const origin = 'https://ima.qq.com';
+  for (const change of ['none', 'identity', 'origin', 'unexpected-question']) {
+    let snapshot = { origin, userAgent, accountInfo, modules: [] };
+    const capture = createLoginCapture({ evaluate: async () => snapshot, cookies: async () => [],
+      deviceCaptureTimeoutMs: 0, allowDeviceTimeout: true });
+    assert.deepEqual(await capture.next(), { retry: true });
+    if (change === 'identity') snapshot = { ...snapshot, accountInfo: { ...accountInfo, userId: 'SYNTHETIC_OTHER' } };
+    if (change === 'origin') snapshot = { ...snapshot, origin: 'https://other.invalid' };
+    if (change === 'unexpected-question') capture.observeRequest(`${origin}/cgi-bin/assistant/qa`, {});
+    if (change === 'none') {
+      const { credentials, deviceContextMissing } = await capture.next();
+      assert.equal(deviceContextMissing, true);
+      assert.deepEqual(credentials.accountInfo, { ...accountInfo, tokenExpiresAt: null, refreshTokenExpiresAt: null });
+      assert.equal(credentials.deviceInfo, null);
+      assert.equal(credentials.clientIdentity, undefined);
+    } else {
+      const code = { identity: 'login_capture_conflict', origin: 'login_device_origin_changed',
+        'unexpected-question': 'login_unexpected_qa' }[change];
+      await assert.rejects(capture.next(), { code });
+    }
+  }
+});
 
 const driver = (mock, extra = {}) => chromiumLoginDriver({ temporaryDirectory: '/synthetic-login', signal: new AbortController().signal,
   resolveBrowser: async () => '/synthetic-browser', spawnImpl: () => mock.child, pollMs: 1, deviceCaptureTimeoutMs: 1000, ...extra });

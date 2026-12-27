@@ -12,6 +12,14 @@
 
 ## 扫码与预览
 
-管理员发起 `POST /api/admin/enrollments`，轮询任务并从 `…/:id/qr` 取图。关注 `preparing → scan → confirm → library → test → done`；也可能结束为 `failed` 或 `cancelled`。`qrUpdatedAt` 表示观察到图像变化。上游自动换码未做真实验证。任务过期时按 `failure.canRestart` 重新发起。可选设备采集需配置 `IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE=1` 和私有 `IMA_IMAPY_DEVICE_CONTEXT_PATH`。
+管理员发起 `POST /api/admin/enrollments`，轮询任务并从 `…/:id/qr` 取图。关注 `preparing → scan → confirm → library → test → done`，任务也可能结束为 `failed` 或 `cancelled`。`qrUpdatedAt` 表示观察到图像变化。上游自动换码未做真实验证。任务过期时按 `failure.canRestart` 重新发起。配置私有 `IMA_IMAPY_DEVICE_CONTEXT_PATH` 即启用设备采集，可用 `IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE=0` 关闭。
+
+轮询结果的 `result` 分别记录三项。
+
+- `login` 为 `saved` 或 `not_saved`，表示本次是否保存了登录态。
+- `knowledge` 为 `passed`、`failed`、`answered_not_saved` 或 `not_tested`。`answered_not_saved` 表示试答通过但资格未存上，任务结束为 `failed`，已保存的登录仍可用于重试资格。重新登录同一账号时，保留下来的有效资格也显示 `passed`。
+- `website` 为 `available`、`device_context_missing`、`catalog_unavailable` 或其他固定的不可用原因码。
+
+只有 `login=saved`、`knowledge=passed`、`website=available` 同时成立时，`result.complete` 才为 `true`。`state=completed` 表示本次接入流程已结束，具体完成项以 `result` 为准。
 
 在服务目录运行 `node test-support/admin-board-preview.mjs`，仅监听回环地址 3318。`?scene=ok|one|all|setup|slow|error` 切换场景，`?enroll=expired|failed` 切换扫码失败场景，`?enroll=ok` 恢复正常。数据、流程和二维码均为模拟。

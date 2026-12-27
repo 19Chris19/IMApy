@@ -30,10 +30,12 @@ function readiness({ lifecycle, webReadiness, accountDirectory, pool, now = Date
     if (accountDirectory && accountDirectory.persistenceReady === false) stored = false;
     const rows = accountDirectory.listAccounts(), logins = accountLogins(rows, now);
     const unconfirmedRefresh = rows.filter(row => row.health?.last_check_code === 'refresh_unconfirmed').length;
-    const states = webReadiness?.snapshot().accounts;
+    const snapshot = webReadiness?.snapshot();
+    const states = snapshot?.accounts;
     accounts = {
       total: rows.length,
-      usable: states ? states.filter(row => ['ready', 'busy'].includes(row.state) && !logins.expiredIds.has(row.id)).length : UNKNOWN,
+      usable: snapshot?.scopes?.knowledge.accounts ?? (states ? states.filter(row =>
+        ['ready', 'busy'].includes(row.state) && !logins.expiredIds.has(row.id)).length : UNKNOWN),
       // One unchecked account is enough to make the total unknown; the confirmed part is still given.
       expired: logins.unchecked ? UNKNOWN : logins.expired,
       confirmedExpired: logins.expired,

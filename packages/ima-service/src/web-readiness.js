@@ -3,17 +3,14 @@ const { IMAWebAgentClient } = require('./ima-web-agent-client');
 const { knowledgeAgentContractDigest } = require('./ima-knowledge-agent-contract');
 const { classifyAccountHealthError } = require('./account-health');
 const { assertQualificationBinding, saveQualification } = require('./web-agent-account-directory');
+const { accountEligibility, websiteCapacity } = require('./ima-web-agent-pool');
+const { validProof } = require('./knowledge-qualification-proof');
 
 const DEFAULT_QUESTION = '请根据当前知识库概括主要主题，并引用相关资料';
 const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
 const warningFor = job => job?.code === 'pool_sync_failed' ? 'pool_sync_failed'
   : job?.warning === 'post_commit_update_failed' ? 'post_commit_update_failed' : null;
-const validProof = account => {
-  const proof = account.webQualification || account.runtime?.webQualification;
-  return Boolean(account.principalFingerprint && account.knowledgeBaseId && proof && proof.contract === knowledgeAgentContractDigest() &&
-    proof.principalFingerprint === account.principalFingerprint &&
-    proof.scope === hash(account.knowledgeBaseId) && proof.requests === 1 && proof.terminals === 1);
-};
+
 
 async function runOneQuestionProbe({ controller, timeoutMs, stream, onSent, onEvent }) {
   const { signal } = controller;
@@ -57,10 +54,10 @@ class WebReadiness {
       store.settings.webMode = mode || (directory.wasExisting ? 'classic_knowledge' : 'knowledge_agent');
       directory._writeStore();
     }
-    this.pool.webReadiness = (account, { ignoreTransient = false } = {}) => !account.disabled && account.knowledgeReady !== false &&
-      !this.pool.refreshJournal?.unconfirmed(account.id) &&
-      (ignoreTransient || (!account.maintenanceOperation && account.cooldownUntil <= this.pool.now())) && validProof(account) &&
-      !['auth_expired', 'auth_rejected'].includes(this.directory.getAccount(account.id)?.runtime?.lastCheckCode);
+    this.pool.accountDirectory = directory;
+    this.pool.accountQualification = account => this.qualified(account);
+    this.pool.webReadiness = (account, options) =>
+      accountEligibility.call(this.pool, account, 'knowledge', { ...options, mode: 'knowledge_agent' }).ok;
     this.sync();
   }
 
@@ -83,11 +80,19 @@ class WebReadiness {
     return this.snapshot();
   }
 
-  accountState(account, eligible, schedulable) {
-    const now = this.pool.now();
-    if (account?.cooldownUntil > now) return 'cooling';
+  qualified(account) { return validProof(account); }
+
+  verifiedAt(account) { return account?.webQualification?.verifiedAt || null; }
+
+  eligibility(account, purpose, options) {
+    return accountEligibility.call(this.pool, account, purpose, { directory: this.directory,
+      qualified: candidate => this.qualified(candidate), ...options });
+  }
+
+  accountState(account, eligible, schedulable, reason) {
+    if (reason === 'account_resting') return 'cooling';
     if (!eligible) return 'pending';
-    if (this.pool.elastic?.state(account)?.restUntil > now) return 'cooling';
+    const now = this.pool.now();
     const waitingForGap = !schedulable && this.pool.elastic?.state(account)?.nextStartAt > now &&
       (this.pool.availableCapacity?.(1) ?? 1) > 0;
     if (account.activeRequests || waitingForGap) return 'busy';
@@ -102,47 +107,60 @@ class WebReadiness {
       poolById.size === rows.length && rowIds.size === rows.length &&
       rows.every(row => typeof row.id === 'string' && row.id && poolById.has(row.id) && row.health?.last_check_code);
     let expiredAccounts = 0;
+    const healthById = new Map(rows.map(row => [row.id, row.health?.last_check_code]));
+    const knowledge = [], native = [], knowledgeStatus = new Map();
+    const website = { accounts: 0, capacity: 0 };
+    const mode = this.mode;
+    const slotsFor = (account, mode) => this.pool.accountCapacity?.(account, { mode }) ?? account.maxConcurrent ?? 1;
+    const cap = value => this.pool.capCapacity?.(value) ?? value;
+    for (const account of this.pool.accounts) {
+      const lastCheckCode = healthById.get(account.id);
+      const status = this.eligibility(account, 'knowledge', { mode, lastCheckCode });
+      knowledgeStatus.set(account.id, status);
+      if (status.ok) knowledge.push(account);
+      const slots = websiteCapacity(this.pool, account, { directory: this.directory, lastCheckCode,
+        qualified: candidate => this.qualified(candidate) });
+      if (slots > 0) { website.accounts++; website.capacity += slots; }
+      if ((mode === 'knowledge_agent' ? status
+        : this.eligibility(account, 'knowledge', { mode: 'knowledge_agent', lastCheckCode })).ok) native.push(account);
+    }
+    website.capacity = cap(website.capacity);
+    const scopes = { knowledge: { accounts: knowledge.length,
+      capacity: cap(knowledge.reduce((sum, account) => sum + slotsFor(account, mode), 0)) }, website };
     const states = rows.map(row => {
       const account = poolById.get(row.id);
       const job = this.jobs.get(row.id);
-      const qualified = account && validProof(account);
-      const needsLogin = Boolean(account?.loginFailed && !account.disabled) || row.status === 'needs_login' || (!account?.disabled && ['auth_expired', 'auth_rejected', 'refresh_unconfirmed'].includes(row.health?.last_check_code));
+      const qualified = account && this.qualified(account);
+      const { ok: eligible, reason } = knowledgeStatus.get(row.id) || { ok: false, reason: 'account_unavailable' };
+      const needsLogin = ['login_expired', 'refresh_unconfirmed'].includes(reason);
       if (complete && row.health.last_check_code === 'auth_expired' && !job?.running &&
           !account.disabled && !account.maintenanceOperation && !account.activeRequests &&
           !(account.cooldownUntil > this.pool.now()) && row.status !== 'disabled') {
         expiredAccounts++;
       }
       const maxConcurrent = account ? (this.pool.accountCapacity?.(account, { mode: this.mode }) ?? account.maxConcurrent ?? 1) : 1;
-      const eligible = Boolean(this.directory.persistenceReady !== false && account && !account.disabled && account.knowledgeReady !== false &&
-        !account.maintenanceOperation && !needsLogin && !this.pool.refreshJournal?.unconfirmed(account.id) &&
-        !account.client?.pendingCredentialPersistence && !account.client?.credentialWritesSuspended &&
-        (this.mode === 'classic_knowledge' || qualified));
-      const schedulable = eligible && account.activeRequests < maxConcurrent && account.cooldownUntil <= this.pool.now() &&
+      const schedulable = eligible && account.activeRequests < maxConcurrent &&
         (!this.pool.elastic || this.pool._slotAvailable(account, false, { mode: this.mode }));
       return { id: row.id, qualified: Boolean(qualified), schedulable, maxConcurrent,
         availableSlots: schedulable ? Math.max(0, maxConcurrent - account.activeRequests) : 0,
         commitApplied: job?.commitApplied === true,
         warning: warningFor(job),
-        verifiedAt: account?.webQualification?.verifiedAt || null,
+        verifiedAt: this.verifiedAt(account),
         state: job?.running ? 'verifying' : needsLogin ? 'needs_login' : account?.disabled
           ? account.disabledReason === 'pending_enrollment_qualification' ? 'pending' : 'disabled'
-          : this.accountState(account, eligible, schedulable),
-        reason: needsLogin ? row.health.last_check_code : job?.code || (qualified ? 'ok' : 'qualification_required') };
+          : this.accountState(account, eligible, schedulable, reason),
+        reason: needsLogin ? row.health?.last_check_code : job?.code || (qualified ? 'ok' : 'qualification_required') };
     });
-    const eligible = this.pool.accounts.filter(account => this.directory.persistenceReady !== false && !account.disabled && account.knowledgeReady !== false && !account.maintenanceOperation &&
-      states.find(state => state.id === account.id)?.state !== 'needs_login' &&
-      account.cooldownUntil <= this.pool.now() && (this.mode === 'classic_knowledge' || validProof(account)));
     const totalCapacity = account => Math.max(this.pool.accountCapacity?.(account, { mode: this.mode }) ?? account.maxConcurrent ?? 1,
       this.pool.kernelAccountCapacity?.(account) ?? 0);
-    const capacity = eligible.reduce((sum, account) => sum + totalCapacity(account), 0);
-    const knowledgeAgentCapacity = this.pool.accounts.filter(account => this.directory.persistenceReady !== false && !account.disabled && account.knowledgeReady !== false && !account.maintenanceOperation &&
-      states.find(state => state.id === account.id)?.state !== 'needs_login' &&
-      account.cooldownUntil <= this.pool.now() && validProof(account)).reduce((sum, account) => sum + (this.pool.accountCapacity?.(account, { mode: 'knowledge_agent' }) ?? account.maxConcurrent ?? 1), 0);
+    const capacity = knowledge.reduce((sum, account) => sum + totalCapacity(account), 0);
+    const knowledgeAgentCapacity = native.reduce((sum, account) => sum + (this.pool.accountCapacity?.(account, { mode: 'knowledge_agent' }) ?? account.maxConcurrent ?? 1), 0);
     return { mode: this.mode, generation: this.appliedGeneration, capacity: this.pool.capCapacity?.(capacity) ?? capacity, knowledgeAgentCapacity: this.pool.capCapacity?.(knowledgeAgentCapacity) ?? knowledgeAgentCapacity,
       persistenceReady: this.directory.persistenceReady !== false,
       basicHealthy: rows.filter(a => a.health?.session_valid && a.health?.knowledge_ready && a.health?.web_ready).length,
       schedulable: this.pool.availableCapacity?.(states.reduce((sum, state) => sum + state.availableSlots, 0)) ?? states.reduce((sum, state) => sum + state.availableSlots, 0),
-      eligibleAccounts: eligible.length, schedulableAccounts: states.filter(a => a.schedulable).length,
+      scopes,
+      eligibleAccounts: knowledge.length, schedulableAccounts: states.filter(a => a.schedulable).length,
       totalAccounts: this.pool.accounts.length,
       ...(complete ? { expiredAccounts } : {}),
       totalSlots: this.pool.capCapacity?.(this.pool.accounts.reduce((sum, account) => sum + totalCapacity(account), 0)) ?? this.pool.accounts.reduce((sum, account) => sum + (account.maxConcurrent || 1), 0),
