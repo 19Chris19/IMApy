@@ -63,14 +63,6 @@ class AirAccountDirectory extends BaseDirectory {
     return { policy: 'knowledge_agent', qualified: true };
   }
 
-  recordKnowledgeAgentQualifications(entries) {
-    if (!Array.isArray(entries) || !entries.length || new Set(entries.map(row => row.accountId)).size !== entries.length) throw conflict();
-    const rows = entries.map(({ accountId, proof }) => ({ account: this._requireAccount(accountId), proof }));
-    if (rows.some(row => row.account.runtime.disabled)) throw conflict();
-    this.commitQualifications(rows);
-    return { policy: 'knowledge_agent', qualified: rows.length };
-  }
-
   commitQualifications(rows) {
     const checked = rows.map(row => {
       const proof = normalizeKnowledgeAgentQualification(row.proof);

@@ -39,6 +39,7 @@ function buildProviderAEnv(options = {}) {
     `IMA_WEB_AGENT_ACCOUNT_STORE_PATH=${state('ima-web-agent-accounts.json')}`,
     `IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH=${state('ima-web-agent-accounts.key')}`,
     `IMA_QA_CONVERSATION_STORE_PATH=${state('ima-qa-conversations.json')}`,
+    '# 仅为回退到旧版保留。当前版问答服务不使用此设置。',
     `IMA_QA_EXERCISE_REPORT_STORE_PATH=${state('ima-qa-account-pool-exercises.json')}`,
     'IMA_QA_CONVERSATION_TTL_MS=604800000',
     '',

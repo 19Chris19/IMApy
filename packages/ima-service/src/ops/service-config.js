@@ -12,6 +12,7 @@ const FORMER_DEFAULTS = Object.freeze({
   IMA_WEB_AGENT_ACCOUNT_STORE_PATH: 'ima-web-agent-accounts.json',
   IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH: 'ima-web-agent-accounts.key',
   IMA_QA_CONVERSATION_STORE_PATH: 'ima-qa-conversations.json',
+  // Kept for rollback. The current QA service does not use the report path.
   IMA_QA_EXERCISE_REPORT_STORE_PATH: 'ima-qa-account-pool-exercises.json',
 });
 const PATH_SETTINGS = Object.freeze([...Object.keys(FORMER_DEFAULTS), 'IMA_WEB_AGENT_RUNTIME_ENV_PATH',

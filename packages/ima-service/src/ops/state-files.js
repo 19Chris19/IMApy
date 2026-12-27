@@ -53,6 +53,7 @@ function stateFiles(env) {
     { role: 'requestReceipts', file: `${conversations}.internal-idempotency.json` },
     ...setting('modelPolicy', 'IMA_IMAPY_MODEL_POLICY_PATH', `${conversations}.model-policy.json`),
     ...setting('deviceContext', 'IMA_IMAPY_DEVICE_CONTEXT_PATH', '', { secret: true }),
+    // Legacy report is an opaque optional file carried through rollback backups.
     ...setting('exerciseReports', 'IMA_QA_EXERCISE_REPORT_STORE_PATH', ''),
     ...setting('runtimeEnv', 'IMA_WEB_AGENT_RUNTIME_ENV_PATH', '', { secret: true }),
   ];

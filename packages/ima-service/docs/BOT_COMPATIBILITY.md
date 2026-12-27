@@ -46,10 +46,10 @@ Root-repository history anchors (not interchangeable with the live snapshot):
 | `POST /api/ask` | Ordinary auth policy stays distinct. Reject internal retrieval fields and raw KB identifiers. Do not allow caller-controlled fields to elevate identity. |
 | `POST/GET /api/conversations`, `GET/DELETE /api/conversations/:id` | Preserve caller ownership, original question/history and upstream-session continuity. A native expired session must not be silently recreated. |
 | `GET /healthz` | Live exposes recent-context contract versions, knowledge-agent qualification capability, policy capacity and optional qualification monitor. Advertise these only after their implementation is mounted. |
-| `POST /api/admin/accounts/:accountId/qualification` | Admin-only qualification start; maintenance admission and account eligibility must be honored. |
-| `/api/admin/qualifications/{bootstrap,active,reports,reports/:reportId}` | GET surfaces plus POST `/api/admin/qualifications`; sanitized reports and qualification lifecycle. |
+| `POST /api/admin/accounts/:accountId/qualification` | Admin-only qualification start; the target account is reserved during a one-question trial. |
+| `/api/admin/qualifications/{bootstrap,active,reports,reports/:reportId}` | GET surfaces for qualification status and sanitized reports. |
 | `GET /api/admin/v2/accounts/eligibility`, `GET /api/admin/bootstrap` | Preserve eligibility and qualification bootstrap metadata if deployed management clients depend on them. |
-| Enrollment/account/exercise routes | Existing admin auth and enrollment identity/preflight/continue/cancel controls must remain. Do not replace them with public bot routes. |
+| Enrollment/account routes | Existing admin auth and enrollment identity/preflight/continue/cancel controls must remain. Do not replace them with public bot routes. |
 
 The historical bot at `657b5f19` accepts capacity schemas
 `provider.a.capacity.v1` through `.v4`. For v4 it validates positive generation,
@@ -173,10 +173,10 @@ Do not load them from the live release path in candidate code.
 const bot = createBotServerDependencies({ config, constructors });
 // Add ...bot.poolOptions to the SECOND IMAWebAgentPool constructor argument.
 // Add ...bot.appOptions to createApp options (same observation object for queue).
-// After app and exercise manager construction, before enrollment/admin:
+// After app construction, before enrollment/admin:
 const qualification = createBotQualificationDependencies({
   config, app, accountDirectory, pool: imaWebAgentClient,
-  accountPoolExerciseManager, synchronizeQueueCapacity, constructors,
+  synchronizeQueueCapacity, constructors,
 });
 // Add ...qualification.enrollmentOptions to WebAgentEnrollmentManager options.
 // Add ...qualification.adminOptions to registerAdminRoutes options.
@@ -196,9 +196,9 @@ source equivalence claim. No live dependency is imported by these tests.
 | `server.js` observation transport/exporter construction and start | Glue preserves shared exporter and explicit transport lifecycle; overlay supplies classes. |
 | `server.js` client context injection into pool options | Glue supplies provider; pool/client owner must consume it. |
 | `server.js` recent-context injection into createApp | New bounded consumer, same one-use binding contract; app mounting required. |
-| `server.js` qualification store/manager, app.locals, enrollment/admin injection | Glue preserves one shared manager, exercise conflict manager, queue and sync callback. |
+| `server.js` qualification store/manager, app.locals, enrollment/admin injection | Glue preserves one shared manager and sync callback. |
 | `app.js:52`, `app.js:60`, `app.js:882` | Queue/capacity observations and sanitized protocol failure samples; never fail QA on telemetry. |
-| `app.js:89`, `app.js:97`, `app.js:171` | Health capability/monitor and qualification maintenance admission guard. |
+| `app.js:89`, `app.js:97`, `app.js:171` | Health capability, monitor and qualification lifecycle. |
 | `app.js:304`, `app.js:640`, `app.js:647` | Pass policy/binding/pair options, consume once inside execution, preserve trusted mode/lease. |
 | `app.js:703`, `app.js:714`, `app.js:735`, `app.js:752` | Actual L0/source evidence, enforce policy before success, persist original question and evidence. |
 | `app.js:917`, `app.js:968`, `app.js:1468`, `app.js:1488` | Internal field validation, stable fingerprint, replay/history metadata. New binding intentionally includes all five fields. |

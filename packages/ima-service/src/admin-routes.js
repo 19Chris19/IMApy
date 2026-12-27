@@ -15,7 +15,6 @@ const {
 function registerAdminRoutes(app, options = {}) {
   const accountDirectory = options.accountDirectory;
   const enrollmentManager = options.enrollmentManager;
-  const accountPoolExerciseManager = options.accountPoolExerciseManager;
   const webReadiness = options.webReadiness;
   if (!accountDirectory) {
     return;
@@ -33,8 +32,7 @@ function registerAdminRoutes(app, options = {}) {
     askQueue: options.askQueue, kernel: app.locals?.imapyKernel, durableTasks: app.locals?.durableQATasks,
     sharedKnowledgeBaseId, enrollmentManager, accountHistory: options.accountHistory, healthHistory: options.healthHistory,
     accountEvidence: options.accountEvidence, now: options.now,
-    maintenance: () => Boolean(accountPoolExerciseManager?.isMaintenanceActive?.()
-      || app.locals?.knowledgeAgentQualificationManager?.isMaintenanceActive?.()) });
+    maintenance: () => Boolean(app.locals?.knowledgeAgentQualificationManager?.isMaintenanceActive?.()) });
   const noStore = (_req, res, next) => { res.set('Cache-Control', 'no-store, private'); next(); };
   app.get('/api/admin/board', noStore, auth, (req, res) => {
     const utcOffset = parseUtcOffset(req.query.utcOffset);
@@ -150,8 +148,7 @@ function registerAdminRoutes(app, options = {}) {
   app.get('/api/admin/overview', auth, (_req, res) => {
     const pool = options.imaWebAgentClient;
     const readiness = operationsReadiness(webReadiness?.snapshot() || null,pool,app.locals.imapyKernel);
-    const maintenance = Boolean(accountPoolExerciseManager?.isMaintenanceActive?.()
-      || app.locals.knowledgeAgentQualificationManager?.isMaintenanceActive?.());
+    const maintenance = Boolean(app.locals.knowledgeAgentQualificationManager?.isMaintenanceActive?.());
     const limits = (pool?.accounts || []).map(account => ({ id: account.id,
       ...pool.elastic?.snapshot(account, { mode: readiness?.mode }) }));
     const management = buildManagementSnapshot({ accountDirectory, pool, readiness, includeEvents: false });
@@ -226,91 +223,8 @@ function registerAdminRoutes(app, options = {}) {
         timeoutSeconds: Math.round(Number(options.config?.webAgent?.enrollmentTimeoutMs || 0) / 1000) || 300,
         activeEnrollment: enrollmentManager?.getActive?.() || null,
       },
-      exercise: accountPoolExerciseManager?.getBootstrap?.() || null,
     });
   });
-
-  if (accountPoolExerciseManager) {
-    app.get('/api/admin/exercises/templates', auth, (req, res) => {
-      try {
-        res.json({
-          success: true,
-          clients: accountPoolExerciseManager.getTemplates(req.query.count),
-          exercise: accountPoolExerciseManager.getBootstrap(),
-        });
-      } catch (error) {
-        sendAdminError(res, error);
-      }
-    });
-
-    app.get('/api/admin/exercises/active', auth, (_req, res) => {
-      res.json({ success: true, run: accountPoolExerciseManager.getActive() });
-    });
-
-    app.post('/api/admin/exercises', auth, async (req, res) => {
-      try {
-        const run = await accountPoolExerciseManager.start(req.body || {});
-        res.status(201).json({ success: true, run });
-      } catch (error) {
-        sendAdminError(res, error);
-      }
-    });
-
-    app.post('/api/admin/exercises/:runId/cancel', auth, (req, res) => {
-      try {
-        res.json({ success: true, run: accountPoolExerciseManager.cancel(req.params.runId) });
-      } catch (error) {
-        sendAdminError(res, error);
-      }
-    });
-
-    app.get('/api/admin/exercises/reports', auth, (_req, res) => {
-      res.json({ success: true, reports: accountPoolExerciseManager.listReports() });
-    });
-
-    app.get('/api/admin/exercises/reports/:reportId', auth, (req, res) => {
-      try {
-        res.json({ success: true, report: accountPoolExerciseManager.getReport(req.params.reportId) });
-      } catch (error) {
-        sendAdminError(res, error);
-      }
-    });
-
-    app.get('/api/admin/exercises/reports/:reportId/export', auth, (req, res) => {
-      try {
-        const report = accountPoolExerciseManager.getReport(req.params.reportId);
-        res.set({
-          'Content-Type': 'application/json; charset=utf-8',
-          'Content-Disposition': `attachment; filename="ima-account-pool-exercise-${report.id}.json"`,
-          'Cache-Control': 'no-store, private',
-          'X-Content-Type-Options': 'nosniff',
-        });
-        res.json(report);
-      } catch (error) {
-        sendAdminError(res, error);
-      }
-    });
-
-    app.put('/api/admin/exercises/reports/:reportId/reviews/:clientIndex', auth, (req, res) => {
-      try {
-        res.json({
-          success: true,
-          report: accountPoolExerciseManager.score(req.params.reportId, req.params.clientIndex, req.body || {}),
-        });
-      } catch (error) {
-        sendAdminError(res, error);
-      }
-    });
-
-    app.delete('/api/admin/exercises/reports/:reportId', auth, (req, res) => {
-      try {
-        accountPoolExerciseManager.deleteReport(req.params.reportId);
-        res.json({ success: true });
-      } catch (error) {
-        sendAdminError(res, error);
-      }
-    });
-  }
 
   if (enrollmentManager) {
     app.post('/api/admin/enrollment-preflight', auth, async (_req, res) => {

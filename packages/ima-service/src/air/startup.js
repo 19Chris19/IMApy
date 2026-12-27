@@ -43,12 +43,12 @@ function createAirRuntime({ config, constructors = {} }) {
       this.appOptions.qualificationMonitor = monitor;
       return policies;
     },
-    attachApp({ app, accountDirectory, pool, accountPoolExerciseManager, synchronizeQueueCapacity }) {
+    attachApp({ app, accountDirectory, pool, synchronizeQueueCapacity }) {
       const facade = { stats: (...args) => pool.stats(...args), syncAccounts: accounts => pool.syncAccounts(accounts),
         policyCapacitySnapshot: () => policies.policyCapacitySnapshot(),
         ...(pool.renewQuarantinedCredentials ? { renewQuarantinedCredentials: (...args) => pool.renewQuarantinedCredentials(...args) } : {}) };
       const qualification = createBotQualificationDependencies({ config: merged, app, accountDirectory,
-        pool: facade, accountPoolExerciseManager, synchronizeQueueCapacity, constructors: types });
+        pool: facade, synchronizeQueueCapacity, constructors: types });
       registerAirAdminRoutes(app, { config, accountDirectory, policies,
         manager: qualification.adminOptions.knowledgeAgentQualificationManager, sync: synchronizeQueueCapacity });
       return qualification;

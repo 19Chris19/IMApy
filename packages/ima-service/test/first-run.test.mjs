@@ -117,7 +117,7 @@ test('without a knowledge base ID a new installation runs, refuses every questio
       }
     }
     // An account could otherwise be added for whatever library the caller names, and be tested with a question.
-    for (const route of ['accounts', 'accounts/import-runtime', 'enrollments', 'exercises', 'accounts/any/verify']) {
+    for (const route of ['accounts', 'accounts/import-runtime', 'enrollments', 'accounts/any/verify']) {
       const refused = await service.api(`/api/admin/${route}`, { token: admin, body: { name: 'x', knowledgeBaseId: ID, headers: { a: 'b' }, runtimeEnvText: 'A=1' } });
       assert.deepEqual([refused.status, refused.value.code], [503, 'setup_required'], route);
     }

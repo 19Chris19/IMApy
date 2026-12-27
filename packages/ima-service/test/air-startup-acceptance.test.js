@@ -235,7 +235,6 @@ for (const [layout, locate] of [['real Air entrypoint', () => root], ['Docker CO
     assert.equal(capacity.answer_profile_ready, false);
     const bootstrap = await json(base, '/api/admin/bootstrap', { token: 'your-synthetic-admin' });
     assert.equal(bootstrap.qualification.totalAccounts, 0);
-    assert.equal(bootstrap.qualification.authorizedRequestCount, 0);
     assert.ok(bootstrap.enrollment);
     assert.deepEqual(bootstrap.enrollment.qualification,
       { required: true, automatic: true, requestsPerTarget: 1 });

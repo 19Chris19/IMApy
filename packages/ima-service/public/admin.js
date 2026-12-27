@@ -35,34 +35,10 @@
   const focusEnrollmentWindowButton = document.querySelector('#focusEnrollmentWindowButton');
   const cancelEnrollmentButton = document.querySelector('#cancelEnrollmentButton');
   const enrollmentDialogFeedback = document.querySelector('#enrollmentDialogFeedback');
-  const exercisePanel = document.querySelector('#exercisePanel');
-  const exerciseCapacityLabel = document.querySelector('#exerciseCapacityLabel');
-  const exerciseProfile = document.querySelector('#exerciseProfile');
-  const exerciseClientCount = document.querySelector('#exerciseClientCount');
-  const loadExerciseTemplatesButton = document.querySelector('#loadExerciseTemplatesButton');
-  const expandExerciseScriptButton = document.querySelector('#expandExerciseScriptButton');
-  const collapseExerciseScriptButton = document.querySelector('#collapseExerciseScriptButton');
-  const exerciseScript = document.querySelector('#exerciseScript');
-  const startExerciseButton = document.querySelector('#startExerciseButton');
-  const cancelExerciseButton = document.querySelector('#cancelExerciseButton');
-  const exerciseConfirmDialog = document.querySelector('#exerciseConfirmDialog');
-  const exerciseConfirmText = document.querySelector('#exerciseConfirmText');
-  const confirmExerciseButton = document.querySelector('#confirmExerciseButton');
-  const cancelExerciseConfirmButton = document.querySelector('#cancelExerciseConfirmButton');
-  const exerciseLive = document.querySelector('#exerciseLive');
-  const exerciseLiveState = document.querySelector('#exerciseLiveState');
-  const exerciseLiveElapsed = document.querySelector('#exerciseLiveElapsed');
-  const exerciseLiveDetail = document.querySelector('#exerciseLiveDetail');
-  const exerciseLiveMetrics = document.querySelector('#exerciseLiveMetrics');
-  const exerciseFeedback = document.querySelector('#exerciseFeedback');
-  const exerciseReportsPanel = document.querySelector('#exerciseReportsPanel');
-  const exerciseReportList = document.querySelector('#exerciseReportList');
-  const exerciseReportDetail = document.querySelector('#exerciseReportDetail');
   const accountFeedback = document.querySelector('#accountFeedback');
   const adminSummaryNote = document.querySelector('#adminSummaryNote');
   const qualificationPanel = document.querySelector('#qualificationPanel');
   const qualificationCapacityLabel = document.querySelector('#qualificationCapacityLabel');
-  const startQualificationButton = document.querySelector('#startQualificationButton');
   const qualificationConfirmDialog = document.querySelector('#qualificationConfirmDialog');
   const qualificationConfirmText = document.querySelector('#qualificationConfirmText');
   const confirmQualificationButton = document.querySelector('#confirmQualificationButton');
@@ -89,10 +65,6 @@
   let enrollmentQrUrl = '';
   let completedEnrollmentTaskId = '';
   let enrollmentReauthAccountId = '';
-  let exercise = null;
-  let activeExercise = null;
-  let exerciseReports = [];
-  let exercisePollTimer = null;
   let qualification = null;
   let activeQualification = null;
   let qualificationPollTimer = null;
@@ -193,15 +165,6 @@
   enrollmentForm.addEventListener('submit', startEnrollment);
   focusEnrollmentWindowButton.addEventListener('click', focusEnrollmentWindow);
   cancelEnrollmentButton.addEventListener('click', cancelEnrollment);
-  exerciseProfile.addEventListener('change', () => void loadExerciseTemplates());
-  loadExerciseTemplatesButton.addEventListener('click', () => void loadExerciseTemplates());
-  expandExerciseScriptButton.addEventListener('click', () => setDisclosureState(exerciseScript, true));
-  collapseExerciseScriptButton.addEventListener('click', () => setDisclosureState(exerciseScript, false));
-  startExerciseButton.addEventListener('click', () => void startExercise());
-  cancelExerciseButton.addEventListener('click', () => void cancelExercise());
-  confirmExerciseButton.addEventListener('click', () => void confirmExerciseStart());
-  cancelExerciseConfirmButton.addEventListener('click', () => dismissExerciseConfirmation());
-  startQualificationButton.addEventListener('click', () => openQualificationConfirmation());
   confirmQualificationButton.addEventListener('click', () => void confirmQualificationStart());
   cancelQualificationConfirmButton.addEventListener('click', () => qualificationConfirmDialog.close());
   enrollmentDialog.addEventListener('cancel', (event) => {
@@ -296,20 +259,6 @@
       activeQualification = qualification?.active || null;
       renderQualification();
       if (activeQualification) pollQualification();
-      exercise = bootstrap?.exercise || null;
-      document.querySelector('#exerciseNav').hidden = !exercise;
-      document.querySelector('#reportsNav').hidden = !exercise;
-      renderExerciseShell();
-      if (exercise) {
-        await refreshExerciseReports();
-        activeExercise = exercise.active || null;
-        renderActiveExercise();
-        if (activeExercise) {
-          pollExercise();
-        } else if (!exerciseScript.childElementCount) {
-          await loadExerciseTemplates();
-        }
-      }
     } catch (error) {
       if (error.statusCode !== 401 && error.statusCode !== 403) {
         document.querySelector('#refreshStatus').textContent = '状态暂时无法确认；保留当前操作，稍后重试';
@@ -322,7 +271,6 @@
       panel.hidden = true;
       document.querySelector('#adminNavigation').hidden = true;
       if (accountDrawer.open) accountDrawer.close();
-      stopExercisePolling();
       stopQualificationPolling();
       setFeedback(loginFeedback, error.message || '无法读取账号状态', true);
     } finally {
@@ -502,34 +450,26 @@
   function renderQualification() {
     qualificationPanel.hidden = !qualification;
     if (!qualification) return;
-    const targets = Number(qualification.targetAccountCount || 0);
-    const budget = Number(qualification.authorizedRequestCount || 0);
     const knowledgeAgentCapacity = Number(eligibilitySnapshot?.summary?.strategies?.knowledge_agent?.capacity
       ?? qualification.knowledgeAgentAvailable ?? 0);
     const currentProfileCapacity = Number(eligibilitySnapshot?.summary?.active_profile_capacity
       ?? qualification.generalAutoAvailable ?? 0);
     const selectedProfile = profileLabel(eligibilitySnapshot?.active_profile?.name || 'ima_agent_auto');
-    qualificationCapacityLabel.textContent = `网站当前容量 ${operations?.capacity ?? "待确认"} 路；历史资格折算 ${knowledgeAgentCapacity} 路（可含过期账号）；当前「${selectedProfile}」模式容量 ${currentProfileCapacity} 路；待认证 ${targets} 个账号`;
-    startQualificationButton.disabled = Boolean(activeQualification) || targets < 1;
-    startQualificationButton.textContent = targets > 0
-      ? `认证 ${targets} 个账号（最多 ${budget} 次）`
-      : '没有待认证账号';
+    qualificationCapacityLabel.textContent = `网站当前容量 ${operations?.capacity ?? "待确认"} 路；历史资格折算 ${knowledgeAgentCapacity} 路（可含过期账号）；当前「${selectedProfile}」模式容量 ${currentProfileCapacity} 路`;
     document.querySelector('#cancelQualificationButton').hidden = !activeQualification;
     qualificationLive.hidden = !activeQualification;
     if (!activeQualification) return;
     const phase = {
-      smoke: '正在执行冒烟检查',
-      matrix: '正在执行六模式认证',
+      smoke: '正在试答',
       applying: '正在原子写入资格',
       completed: '认证任务已结束',
     }[activeQualification.phase] || '正在认证';
     qualificationLiveState.textContent = phase;
     qualificationLiveElapsed.textContent = `已运行 ${formatDuration(Date.now() - Number(activeQualification.startedAt || Date.now()))}`;
-    qualificationLiveDetail.textContent = `普通 Provider 问答已暂停；不会调用 Bot、Android 或微信发送。${qualificationOutcomeNote(activeQualification)}`;
+    qualificationLiveDetail.textContent = `该账号正在验证，其他账号继续回答。${qualificationOutcomeNote(activeQualification)}`;
     qualificationLiveMetrics.replaceChildren(
       createMetric('已用额度', Number(activeQualification.usedRequests || 0)),
       createMetric('授权额度', Number(activeQualification.authorizedRequests || 0)),
-      createMetric('模式通过', Number(activeQualification.completedModes || 0)),
       createMetric('账号通过', Number(activeQualification.passedTargets || 0)),
       createMetric('账号失败', Number(activeQualification.failedTargets || 0)),
     );
@@ -542,55 +482,42 @@
       ? contract.requestsPerTarget : null;
   }
 
-  function openQualificationConfirmation(account = null) {
-    if (qualificationStarting || activeQualification) return;
-    qualificationTarget = null;
-    if (account?.id) {
-      const webVerify = !enrollmentQualificationBudget() && bootstrap?.webVerification?.available === true;
-      const budget = enrollmentQualificationBudget() || (webVerify ? 1 : null);
-      if (!budget) return;
-      qualificationTarget = { id: account.id, budget, webVerify };
-      qualificationConfirmText.textContent = `仅验证账号 ${account.name}，授权最多 ${budget} 次真实问答验证；不会复验其他账号。只有服务端确认成功后，待接入资格账号才会自动启用。`;
-      qualificationConfirmDialog.showModal();
-      return;
-    }
-    if (!qualification || activeQualification || Number(qualification.targetAccountCount || 0) < 1) return;
-    qualificationConfirmText.textContent = `本次将认证 ${qualification.targetAccountCount} 个账号，授权最多 ${qualification.authorizedRequestCount} 次真实 3DGS 问答。只有整批通过才会生效。`;
+  function openQualificationConfirmation(account) {
+    if (!account?.id || qualificationStarting || activeQualification) return;
+    const webVerify = !enrollmentQualificationBudget() && bootstrap?.webVerification?.available === true;
+    const budget = enrollmentQualificationBudget() || (webVerify ? 1 : null);
+    if (!budget) return;
+    qualificationTarget = { id: account.id, budget, webVerify };
+    qualificationConfirmText.textContent = `仅验证账号 ${account.name}，授权最多 ${budget} 次真实问答验证。只有服务端确认成功后，待接入资格账号才会自动启用。`;
     qualificationConfirmDialog.showModal();
   }
 
   async function confirmQualificationStart() {
-    if (qualificationStarting || activeQualification || (!qualificationTarget && !qualification)) return;
     const target = qualificationTarget;
-    if (target && target.budget !== (enrollmentQualificationBudget() || (target.webVerify && bootstrap?.webVerification?.available ? 1 : null))) return;
+    if (!target || qualificationStarting || activeQualification) return;
+    if (target.budget !== (enrollmentQualificationBudget() || (target.webVerify && bootstrap?.webVerification?.available ? 1 : null))) return;
     qualificationStarting = true;
     qualificationConfirmDialog.close();
     confirmQualificationButton.disabled = true;
-    startQualificationButton.disabled = true;
     setFeedback(qualificationFeedback, '正在启动真实知识问答资格认证…');
     try {
-      const payload = await request(target ? `/api/admin/accounts/${encodeURIComponent(target.id)}/${target.webVerify ? 'verify' : 'qualification'}` : '/api/admin/qualifications', {
+      const payload = await request(`/api/admin/accounts/${encodeURIComponent(target.id)}/${target.webVerify ? 'verify' : 'qualification'}`, {
         method: 'POST',
-        body: JSON.stringify(target ? { confirm: true, authorizedRequestCount: target.budget } : {
-          confirm: true,
-          authorizedRequestCount: qualification.authorizedRequestCount,
-          candidateSetDigest: qualification.candidateSetDigest,
-        }),
+        body: JSON.stringify({ confirm: true, authorizedRequestCount: target.budget }),
       });
-      if (target?.webVerify) {
+      if (target.webVerify) {
         setFeedback(accountFeedback, payload.success ? '本账号资格验证完成；请核对保存与派发状态' : '本账号资格验证未通过；未自动重试', !payload.success);
         await loadAdminState(); return;
       }
-      activeQualification = target ? payload.qualification : payload.run;
+      activeQualification = payload.qualification;
       observedQualificationRunId = activeQualification?.runId || activeQualification?.id || '';
       observedQualificationResult = activeQualification;
-      if (target && enrollmentDialog.open && !isActiveEnrollment()) dismissEnrollmentDialog();
+      if (enrollmentDialog.open && !isActiveEnrollment()) dismissEnrollmentDialog();
       renderQualification();
       pollQualification();
     } catch (error) {
       setFeedback(qualificationFeedback, qualificationErrorText(error), true);
-      if (target && enrollmentDialog.open) setFeedback(enrollmentDialogFeedback, qualificationErrorText(error), true);
-      startQualificationButton.disabled = false;
+      if (enrollmentDialog.open) setFeedback(enrollmentDialogFeedback, qualificationErrorText(error), true);
     } finally {
       qualificationStarting = false;
       qualificationTarget = null;
@@ -638,8 +565,7 @@
 
   function qualificationErrorText(error) {
     return {
-      qualification_authorization_invalid: '账号集合或授权额度已变化，请刷新后重新确认。',
-      provider_requests_not_drained: '仍有 Provider 问答在处理，请等待归零后重试。',
+      qualification_authorization_invalid: '账号或授权额度已变化，请刷新后重新确认。',
       provider_maintenance_conflict: '另一个维护任务正在运行，请等待完成。',
       qualification_no_candidates: '当前没有需要认证的账号。',
     }[error?.message] || error?.message || '资格认证失败';
@@ -1234,651 +1160,6 @@
   function formatDuration(value) {
     const seconds = Math.max(0, Math.round(Number(value || 0) / 1000));
     return seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
-  }
-
-  function renderExerciseShell() {
-    const enabled = Boolean(exercise);
-    exercisePanel.hidden = !enabled;
-    exerciseReportsPanel.hidden = !enabled;
-    if (!enabled) {
-      return;
-    }
-    const available = Number(exercise.availableAccountCount || 0);
-    const retention = Number(exercise.reportRetentionDays || 7);
-    const questionBankCount = Number(exercise.questionBankCount || 0);
-    const baseline = Number(exercise.profiles?.baseline || available || 0);
-    const queue = Number(exercise.profiles?.queue || 0);
-    exerciseCapacityLabel.textContent = available
-      ? `当前 ${available} 个独立可用账号：基线 ${baseline} 路，排队压力 ${queue} 路；题库 ${questionBankCount || '未读取'} 道，单次最多 ${exercise.maxClients || 30} 位，自动分配不重复；报告保留 ${retention} 天`
-      : '当前没有可用独立账号。接入并检查账号后才能启动真实演练。';
-    const target = profileClientCount(exerciseProfile.value);
-    exerciseClientCount.max = String(Number(exercise.maxClients || 30));
-    exerciseClientCount.value = String(target);
-    exerciseClientCount.disabled = exerciseProfile.value !== 'custom' || Boolean(activeExercise);
-    exerciseProfile.disabled = Boolean(activeExercise);
-    loadExerciseTemplatesButton.disabled = Boolean(activeExercise) || !available;
-    startExerciseButton.disabled = Boolean(activeExercise) || !available;
-    const hasScript = Boolean(exerciseScript.childElementCount);
-    expandExerciseScriptButton.disabled = Boolean(activeExercise) || !hasScript;
-    collapseExerciseScriptButton.disabled = Boolean(activeExercise) || !hasScript;
-    cancelExerciseButton.hidden = !activeExercise;
-  }
-
-  function profileClientCount(profile) {
-    const available = Number(exercise?.availableAccountCount || 0);
-    if (profile === 'queue') {
-      return Number(exercise?.profiles?.queue || Math.min(30, available * 2) || 1);
-    }
-    if (profile === 'custom') {
-      const value = Number(exerciseClientCount.value || available || 1);
-      return Math.max(1, Math.min(Number(exercise?.maxClients || 30), Math.trunc(value) || 1));
-    }
-    return Number(exercise?.profiles?.baseline || available || 1);
-  }
-
-  async function loadExerciseTemplates() {
-    if (!exercise || activeExercise) {
-      return;
-    }
-    const count = profileClientCount(exerciseProfile.value);
-    exerciseClientCount.value = String(count);
-    loadExerciseTemplatesButton.disabled = true;
-    setFeedback(exerciseFeedback, '正在加载知识库相关的 3DGS 演练题目…');
-    try {
-      const payload = await request(`/api/admin/exercises/templates?count=${encodeURIComponent(count)}`);
-      exercise = payload.exercise || exercise;
-      renderExerciseScript(payload.clients || []);
-      renderExerciseShell();
-      const manualCount = (payload.clients || []).filter((client) => client.requiresManualQuestion).length;
-      setFeedback(
-        exerciseFeedback,
-        manualCount
-          ? `已分配 ${(payload.clients || []).length - manualCount} 道不重复题目；${manualCount} 位模拟用户需要手写首问。`
-          : `已生成 ${(payload.clients || []).length} 道不重复的可编辑题目。`,
-      );
-    } catch (error) {
-      setFeedback(exerciseFeedback, error.message || '无法生成演练题目', true);
-    } finally {
-      loadExerciseTemplatesButton.disabled = false;
-    }
-  }
-
-  function renderExerciseScript(clients) {
-    exerciseScript.replaceChildren();
-    for (const [index, client] of clients.entries()) {
-      const row = document.createElement('details');
-      row.className = 'admin-exercise-script-row';
-      row.dataset.exerciseClientIndex = String(index);
-      row.open = index === 0;
-      const summary = document.createElement('summary');
-      summary.className = 'admin-exercise-script-summary';
-      const summaryIdentity = document.createElement('span');
-      summaryIdentity.className = 'admin-exercise-script-summary-identity';
-      const summaryTitle = document.createElement('strong');
-      const summaryCategory = document.createElement('span');
-      summaryIdentity.append(summaryTitle, summaryCategory);
-      const summaryQuestion = document.createElement('span');
-      summaryQuestion.className = 'admin-exercise-script-summary-question';
-      summary.append(summaryIdentity, summaryQuestion);
-      const content = document.createElement('div');
-      content.className = 'admin-exercise-script-content';
-      const header = document.createElement('div');
-      header.className = 'admin-exercise-script-heading';
-      const title = document.createElement('strong');
-      title.textContent = `模拟用户 ${index + 1}`;
-      const category = document.createElement('span');
-      category.textContent = categoryLabel(client.category);
-      header.append(title, category);
-
-      const label = document.createElement('input');
-      label.className = 'admin-exercise-label';
-      label.maxLength = 80;
-      label.value = client.label || `模拟用户 ${index + 1}`;
-      label.setAttribute('aria-label', `模拟用户 ${index + 1} 名称`);
-      const clientLabel = document.createElement('label');
-      clientLabel.className = 'admin-exercise-client-label';
-      clientLabel.textContent = '客户显示名';
-      clientLabel.append(label);
-      const question = createExerciseTextarea(client.question, `模拟用户 ${index + 1} 首问`);
-      const followUp = createExerciseTextarea(client.followUp, `模拟用户 ${index + 1} 追问`);
-      followUp.dataset.turn = 'followUp';
-      question.dataset.turn = 'initial';
-      if (client.requiresManualQuestion) {
-        question.placeholder = '题库没有剩余未重复题目，请手写与共享知识库相关的首问';
-      }
-      const initialTurn = createExerciseScriptTurn('首问', question, index === 0);
-      const followUpTurn = createExerciseScriptTurn('追问', followUp, false);
-      const updateSummary = () => {
-        const clientName = label.value.trim() || `模拟用户 ${index + 1}`;
-        summaryTitle.textContent = clientName;
-        summaryCategory.textContent = client.requiresManualQuestion ? '需手写首问' : categoryLabel(client.category);
-        summaryQuestion.textContent = question.value.trim()
-          ? shortenText(question.value, 72)
-          : '首问待填写';
-        initialTurn.preview.textContent = question.value.trim() ? shortenText(question.value, 54) : '首问待填写';
-        followUpTurn.preview.textContent = followUp.value.trim() ? shortenText(followUp.value, 54) : '未设置追问';
-      };
-      label.addEventListener('input', updateSummary);
-      question.addEventListener('input', updateSummary);
-      followUp.addEventListener('input', updateSummary);
-      updateSummary();
-      content.append(header, clientLabel, initialTurn.details, followUpTurn.details);
-      row.append(summary, content);
-      exerciseScript.appendChild(row);
-    }
-  }
-
-  function createExerciseScriptTurn(label, textarea, open) {
-    const details = document.createElement('details');
-    details.className = 'admin-exercise-script-turn';
-    details.open = open;
-    const summary = document.createElement('summary');
-    summary.className = 'admin-exercise-script-turn-summary';
-    const title = document.createElement('strong');
-    title.textContent = label;
-    const preview = document.createElement('span');
-    summary.append(title, preview);
-    const content = document.createElement('div');
-    content.className = 'admin-exercise-script-turn-content';
-    content.appendChild(textarea);
-    details.append(summary, content);
-    return { details, preview };
-  }
-
-  function createExerciseTextarea(value, label) {
-    const textarea = document.createElement('textarea');
-    textarea.maxLength = 2000;
-    textarea.rows = 3;
-    textarea.value = value || '';
-    textarea.setAttribute('aria-label', label);
-    return textarea;
-  }
-
-  function collectExerciseClients() {
-    return [...exerciseScript.querySelectorAll('[data-exercise-client-index]')].map((row, index) => ({
-      label: row.querySelector('.admin-exercise-label')?.value.trim() || `模拟用户 ${index + 1}`,
-      question: row.querySelector('[data-turn="initial"]')?.value.trim() || '',
-      followUp: row.querySelector('[data-turn="followUp"]')?.value.trim() || '',
-    }));
-  }
-
-  async function startExercise() {
-    if (!exercise || activeExercise) {
-      return;
-    }
-    const clients = collectExerciseClients();
-    if (!clients.length || clients.some((client) => !client.question)) {
-      setFeedback(exerciseFeedback, '每位模拟用户都需要填写首问。', true);
-      return;
-    }
-    exerciseConfirmText.textContent = `将使用 ${clients.length} 位模拟用户，向真实 IMA 共享知识库发起首问与追问。请确认脚本无误后开始。`;
-    if (exerciseConfirmDialog.open) {
-      return;
-    }
-    exerciseConfirmDialog.showModal();
-  }
-
-  async function confirmExerciseStart() {
-    if (!exercise || activeExercise) {
-      dismissExerciseConfirmation();
-      return;
-    }
-    const clients = collectExerciseClients();
-    if (!clients.length || clients.some((client) => !client.question)) {
-      dismissExerciseConfirmation();
-      setFeedback(exerciseFeedback, '每位模拟用户都需要填写首问。', true);
-      return;
-    }
-    const profile = exerciseProfile.value;
-    confirmExerciseButton.disabled = true;
-    cancelExerciseConfirmButton.disabled = true;
-    dismissExerciseConfirmation();
-    startExerciseButton.disabled = true;
-    setFeedback(exerciseFeedback, '正在启动真实 IMA 账号池演练…');
-    try {
-      const payload = await request('/api/admin/exercises', {
-        method: 'POST',
-        body: JSON.stringify({ profile, confirm: true, clients }),
-      });
-      activeExercise = payload.run;
-      renderExerciseShell();
-      renderActiveExercise();
-      pollExercise();
-    } catch (error) {
-      setFeedback(exerciseFeedback, error.message || '无法启动演练', true);
-    } finally {
-      confirmExerciseButton.disabled = false;
-      cancelExerciseConfirmButton.disabled = false;
-      if (!activeExercise) {
-        startExerciseButton.disabled = false;
-      }
-    }
-  }
-
-  function dismissExerciseConfirmation() {
-    if (exerciseConfirmDialog.open) {
-      exerciseConfirmDialog.close();
-    }
-  }
-
-  async function cancelExercise() {
-    if (!activeExercise?.runId) {
-      return;
-    }
-    cancelExerciseButton.disabled = true;
-    try {
-      const payload = await request(`/api/admin/exercises/${encodeURIComponent(activeExercise.runId)}/cancel`, { method: 'POST' });
-      activeExercise = payload.run;
-      renderActiveExercise();
-      setFeedback(exerciseFeedback, '正在取消剩余请求，完成部分报告后会恢复普通问答。');
-    } catch (error) {
-      setFeedback(exerciseFeedback, error.message || '无法取消演练', true);
-    } finally {
-      cancelExerciseButton.disabled = false;
-    }
-  }
-
-  async function pollExercise() {
-    stopExercisePolling();
-    if (document.hidden) { exercisePollTimer = window.setTimeout(() => void pollExercise(), 5000); return; }
-    try {
-      const payload = await request('/api/admin/exercises/active');
-      activeExercise = payload.run || null;
-      renderExerciseShell();
-      renderActiveExercise();
-      if (activeExercise) {
-        exercisePollTimer = window.setTimeout(() => void pollExercise(), 900);
-        return;
-      }
-      await refreshExerciseReports();
-      setFeedback(exerciseFeedback, '演练已结束，普通问答已恢复。请在下方按模拟用户逐题复核。');
-    } catch (error) {
-      setFeedback(exerciseFeedback, error.message || '无法读取演练状态', true);
-    }
-  }
-
-  function stopExercisePolling() {
-    if (exercisePollTimer) {
-      window.clearTimeout(exercisePollTimer);
-      exercisePollTimer = null;
-    }
-  }
-
-  function renderActiveExercise() {
-    exerciseLive.hidden = !activeExercise;
-    if (!activeExercise) {
-      return;
-    }
-    const phase = activeExercise.phase === 'follow_up' ? '正在发送追问' : '正在发送首问';
-    const state = activeExercise.status === 'cancelling' ? '正在取消演练' : phase;
-    exerciseLiveState.textContent = state;
-    exerciseLiveElapsed.textContent = `已运行 ${formatDuration(Date.now() - Number(activeExercise.startedAt || Date.now()))}`;
-    const progress = activeExercise.progress || {};
-    const queue = activeExercise.queue || {};
-    const pool = activeExercise.pool || {};
-    exerciseLiveDetail.textContent = `模拟客户 ${activeExercise.requestedClients || 0} 位；普通问答已暂停，演练完成后自动恢复。`;
-    exerciseLiveMetrics.replaceChildren(
-      createMetric('已提交', Number(progress.submitted || 0)),
-      createMetric('处理中', Number(progress.processing || 0)),
-      createMetric('演练排队', Number(progress.queued || 0)),
-      createMetric('完成', Number(progress.completed || 0)),
-      createMetric('失败', Number(progress.failed || 0)),
-      createMetric('服务排队', Number(queue.queuedRequests || 0)),
-      createMetric('账号忙碌', Number(pool.busyAccounts || 0)),
-      createMetric('可用账号', Number(pool.availableAccounts || 0)),
-    );
-  }
-
-  async function refreshExerciseReports() {
-    if (!exercise) {
-      return;
-    }
-    try {
-      const payload = await request('/api/admin/exercises/reports');
-      exerciseReports = Array.isArray(payload.reports) ? payload.reports : [];
-      renderExerciseReports();
-    } catch (error) {
-      setFeedback(exerciseFeedback, error.message || '无法读取演练报告', true);
-    }
-  }
-
-  function renderExerciseReports() {
-    exerciseReportList.replaceChildren();
-    if (!exerciseReports.length) {
-      const empty = document.createElement('p');
-      empty.className = 'admin-empty';
-      empty.textContent = '暂无已完成的演练报告';
-      exerciseReportList.appendChild(empty);
-      return;
-    }
-    for (const report of exerciseReports) {
-      const row = document.createElement('article');
-      row.className = 'admin-exercise-report-row';
-      const body = document.createElement('div');
-      const title = document.createElement('strong');
-      title.textContent = `${exerciseProfileLabel(report.profile)} · ${formatDate(report.startedAt)}`;
-      const meta = document.createElement('p');
-      meta.textContent = reportSummaryText(report);
-      body.append(title, meta);
-      const actions = document.createElement('div');
-      actions.className = 'admin-account-actions';
-      actions.append(
-        createAction('复核', () => void openExerciseReport(report.id)),
-        createAction('下载 JSON', () => void downloadExerciseReport(report.id)),
-        createAction('删除', () => void deleteExerciseReport(report)),
-      );
-      row.append(body, actions);
-      exerciseReportList.appendChild(row);
-    }
-  }
-
-  async function openExerciseReport(reportId) {
-    try {
-      const payload = await request(`/api/admin/exercises/reports/${encodeURIComponent(reportId)}`);
-      renderExerciseReportDetail(payload.report);
-    } catch (error) {
-      setFeedback(exerciseFeedback, error.message || '无法打开演练报告', true);
-    }
-  }
-
-  function renderExerciseReportDetail(report) {
-    const disclosureStates = captureDisclosureStates(exerciseReportDetail);
-    exerciseReportDetail.replaceChildren();
-    if (!report) {
-      return;
-    }
-    const heading = document.createElement('div');
-    heading.className = 'admin-exercise-report-detail-heading';
-    const title = document.createElement('h3');
-    title.textContent = `${exerciseProfileLabel(report.profile)}复核`;
-    const meta = document.createElement('p');
-    meta.textContent = detailedReportSummaryText(report);
-    const actions = document.createElement('div');
-    actions.className = 'admin-disclosure-actions';
-    actions.append(
-      createAction('全部展开', () => setDisclosureState(exerciseReportDetail, true)),
-      createAction('全部收起', () => setDisclosureState(exerciseReportDetail, false)),
-      createAction('收起复核', () => exerciseReportDetail.replaceChildren()),
-    );
-    heading.append(title, meta, actions);
-    exerciseReportDetail.appendChild(heading);
-    for (const client of report.clients || []) {
-      exerciseReportDetail.appendChild(renderExerciseClientReview(report, client, disclosureStates));
-    }
-  }
-
-  function renderExerciseClientReview(report, client, disclosureStates = new Map()) {
-    const article = document.createElement('details');
-    article.className = 'admin-exercise-client-review';
-    const disclosureKey = `report-client-${client.index}`;
-    article.dataset.disclosureKey = disclosureKey;
-    article.open = disclosureStates.has(disclosureKey) ? disclosureStates.get(disclosureKey) : client.index === 0;
-    const summary = document.createElement('summary');
-    summary.className = 'admin-exercise-client-summary';
-    const title = document.createElement('strong');
-    title.textContent = client.label || `模拟用户 ${Number(client.index || 0) + 1}`;
-    const checks = document.createElement('span');
-    checks.className = 'admin-account-meta';
-    checks.textContent = clientChecksText(client);
-    summary.append(title, checks);
-    const content = document.createElement('div');
-    content.className = 'admin-exercise-client-review-content';
-    content.append(renderExerciseTurn('首问', client.initial, `report-client-${client.index}-initial`, disclosureStates, true));
-    if (client.followUp?.question) {
-      content.append(renderExerciseTurn('追问', client.followUp, `report-client-${client.index}-follow-up`, disclosureStates, false));
-    }
-    const review = document.createElement('section');
-    review.className = 'admin-exercise-review';
-    const reviewTitle = document.createElement('strong');
-    reviewTitle.textContent = '人工质量复核';
-    const scores = document.createElement('div');
-    scores.className = 'admin-exercise-score-grid';
-    const keys = [
-      ['relevance', '知识库相关性'],
-      ['completeness', '回答完整性'],
-      ['sourceTrust', '来源可信度'],
-      ['followUpContinuity', '追问连贯性'],
-    ];
-    for (const [key, label] of keys) {
-      scores.append(createScoreControl(key, label, client.review?.[key]));
-    }
-    const note = document.createElement('textarea');
-    note.rows = 3;
-    note.maxLength = 2000;
-    note.placeholder = '复核备注（可选）';
-    note.value = client.review?.note || '';
-    note.dataset.reviewNote = 'true';
-    const save = createAction('保存评分', () => void saveExerciseReview(report.id, client.index, review));
-    review.append(reviewTitle, scores, note, save);
-    content.appendChild(review);
-    article.append(summary, content);
-    return article;
-  }
-
-  function renderExerciseTurn(label, turn = {}, disclosureKey, disclosureStates = new Map(), defaultOpen = false) {
-    const section = document.createElement('details');
-    section.className = 'admin-exercise-turn';
-    section.dataset.disclosureKey = disclosureKey;
-    section.open = disclosureStates.has(disclosureKey) ? disclosureStates.get(disclosureKey) : defaultOpen;
-    const heading = document.createElement('summary');
-    heading.className = 'admin-exercise-turn-summary';
-    const title = document.createElement('strong');
-    title.textContent = label;
-    const status = document.createElement('span');
-    status.className = `admin-account-status ${turn.ok ? 'available' : 'disabled'}`;
-    status.textContent = turn.ok ? '完成' : turn.status === 'cancelled' ? '已取消' : '失败';
-    const questionPreview = document.createElement('span');
-    questionPreview.textContent = shortenText(turn.question, 72);
-    heading.append(title, status, questionPreview);
-    const content = document.createElement('div');
-    content.className = 'admin-exercise-turn-content';
-    const question = document.createElement('p');
-    question.className = 'admin-exercise-question';
-    question.textContent = turn.question || '';
-    const performance = document.createElement('p');
-    performance.className = 'admin-account-meta';
-    performance.textContent = turnPerformanceText(turn);
-    content.append(question, performance);
-    if (turn.answer) {
-      const answer = document.createElement('div');
-      answer.className = 'answer-markdown admin-exercise-answer';
-      answer.innerHTML = window.ImaAnswerMarkdown?.formatAnswerHtml
-        ? window.ImaAnswerMarkdown.formatAnswerHtml(turn.answer)
-        : escapeHtml(turn.answer).replace(/\n/g, '<br>');
-      content.appendChild(answer);
-    }
-    if (turn.sources?.length) {
-      const sources = document.createElement('div');
-      sources.className = 'admin-exercise-sources';
-      const sourceTitle = document.createElement('strong');
-      sourceTitle.textContent = turn.searchSummary || `找到 ${turn.sources.length} 篇知识库资料`;
-      sources.appendChild(sourceTitle);
-      for (const source of turn.sources) {
-        const item = document.createElement('p');
-        item.textContent = `[${source.index || 1}] ${source.title || '知识库资料'}${source.snippet ? `：${source.snippet}` : ''}`;
-        sources.appendChild(item);
-      }
-      content.appendChild(sources);
-    }
-    if (turn.error) {
-      const error = document.createElement('p');
-      error.className = 'admin-feedback error';
-      error.textContent = `${failureLabel(turn.failureReason)}：${turn.error}`;
-      content.appendChild(error);
-    }
-    section.append(heading, content);
-    return section;
-  }
-
-  function setDisclosureState(container, open) {
-    for (const details of container.querySelectorAll('details')) {
-      details.open = open;
-    }
-  }
-
-  function captureDisclosureStates(container) {
-    const states = new Map();
-    for (const details of container.querySelectorAll('details[data-disclosure-key]')) {
-      states.set(details.dataset.disclosureKey, details.open);
-    }
-    return states;
-  }
-
-  function shortenText(value, maxLength) {
-    const text = String(value || '').replace(/\s+/g, ' ').trim();
-    return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
-  }
-
-  function createScoreControl(key, label, value) {
-    const wrapper = document.createElement('label');
-    wrapper.textContent = label;
-    const select = document.createElement('select');
-    select.dataset.scoreKey = key;
-    for (const [score, text] of [['', '未评分'], ['0', '0 不合格'], ['1', '1 部分满足'], ['2', '2 合格']]) {
-      const option = document.createElement('option');
-      option.value = score;
-      option.textContent = text;
-      option.selected = String(value ?? '') === score;
-      select.appendChild(option);
-    }
-    wrapper.appendChild(select);
-    return wrapper;
-  }
-
-  async function saveExerciseReview(reportId, clientIndex, container) {
-    const review = { note: container.querySelector('[data-review-note]')?.value || '' };
-    for (const select of container.querySelectorAll('[data-score-key]')) {
-      review[select.dataset.scoreKey] = select.value === '' ? null : Number(select.value);
-    }
-    try {
-      const payload = await request(`/api/admin/exercises/reports/${encodeURIComponent(reportId)}/reviews/${encodeURIComponent(clientIndex)}`, {
-        method: 'PUT',
-        body: JSON.stringify(review),
-      });
-      renderExerciseReportDetail(payload.report);
-      await refreshExerciseReports();
-      setFeedback(exerciseFeedback, '人工复核已保存。');
-    } catch (error) {
-      setFeedback(exerciseFeedback, error.message || '无法保存评分', true);
-    }
-  }
-
-  async function downloadExerciseReport(reportId) {
-    try {
-      const response = await fetch(`/api/admin/exercises/reports/${encodeURIComponent(reportId)}/export`, {
-        headers: token ? { 'X-IMA-Admin-Token': token } : {},
-        cache: 'no-store',
-      });
-      if (!response.ok) {
-        const payload = await response.json().catch(() => ({}));
-        throw new Error(payload.error || `下载失败 (${response.status})`);
-      }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `ima-account-pool-exercise-${reportId}.json`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
-    } catch (error) {
-      setFeedback(exerciseFeedback, error.message || '无法下载报告', true);
-    }
-  }
-
-  async function deleteExerciseReport(report) {
-    if (!window.confirm(`删除 ${formatDate(report.startedAt)} 的演练报告？此操作不可恢复。`)) {
-      return;
-    }
-    try {
-      await request(`/api/admin/exercises/reports/${encodeURIComponent(report.id)}`, { method: 'DELETE' });
-      exerciseReportDetail.replaceChildren();
-      await refreshExerciseReports();
-      setFeedback(exerciseFeedback, '演练报告已删除。');
-    } catch (error) {
-      setFeedback(exerciseFeedback, error.message || '无法删除报告', true);
-    }
-  }
-
-  function exerciseProfileLabel(profile) {
-    return { baseline: '基线并发', queue: '排队压力', custom: '自定义演练' }[profile] || '账号池演练';
-  }
-
-  function categoryLabel(category) {
-    return {
-      basic_principles: '基础原理',
-      capture_devices: '采集与设备',
-      training_workflow: '训练流程',
-      advanced_troubleshooting: '高阶排障',
-      rendering_application: '渲染与应用',
-    }[category] || '3DGS 题库';
-  }
-
-  function reportSummaryText(report) {
-    const initial = report.initial || {};
-    const followUp = report.followUp || {};
-    const review = report.reviewSummary || {};
-    return `首问 ${initial.ok || 0}/${initial.total || 0}，追问 ${followUp.ok || 0}/${followUp.total || 0}，已复核 ${review.reviewedClients || 0}/${(initial.total || 0)}，总分 ${review.totalScore || 0}/${review.maxScore || 0}`;
-  }
-
-  function detailedReportSummaryText(report) {
-    const summary = report.summary || {};
-    const coverage = summary.accountCoverage || {};
-    const isolation = summary.isolation || {};
-    return [
-      `首问 ${summary.initial?.ok || 0}/${summary.initial?.total || 0}`,
-      `追问 ${summary.followUp?.ok || 0}/${summary.followUp?.total || 0}`,
-      `峰值并发 ${summary.peakActiveRequests || 0}`,
-      `峰值排队 ${summary.peakQueuedRequests || 0}`,
-      coverage.passed ? '账号覆盖通过' : '账号覆盖未完整',
-      isolation.sessionIsolationPassed ? '会话隔离通过' : '会话隔离异常',
-      isolation.followUpContinuityPassed ? '追问连续性通过' : '追问连续性异常',
-      summary.scenario?.passed == null ? '自定义演练' : summary.scenario.passed ? '演练结论通过' : '演练结论未通过',
-    ].join(' · ');
-  }
-
-  function clientChecksText(client) {
-    const checks = client.checks || {};
-    return [
-      checks.initialSessionCreated ? '首问已建立独立会话' : '首问未建立会话',
-      checks.followUpSameAccount == null ? '未配置追问' : checks.followUpSameAccount ? '追问回到原账号' : '追问账号切换异常',
-      checks.followUpSameSession == null ? '未配置追问' : checks.followUpSameSession ? '追问回到同一会话' : '追问连续性异常',
-    ].join(' · ');
-  }
-
-  function turnPerformanceText(turn) {
-    const items = [];
-    if (turn.accountName) items.push(`账号 ${turn.accountName}`);
-    if (turn.queueMs != null) items.push(`排队 ${formatMilliseconds(turn.queueMs)}`);
-    if (turn.firstResponseMs != null) items.push(`首段 ${formatMilliseconds(turn.firstResponseMs)}`);
-    if (turn.totalMs != null) items.push(`完成 ${formatMilliseconds(turn.totalMs)}`);
-    if (turn.failureReason) items.push(failureLabel(turn.failureReason));
-    return items.join(' · ') || '暂无性能数据';
-  }
-
-  function failureLabel(reason) {
-    return {
-      auth_failure: '登录失效',
-      rate_limited: '上游限流',
-      timeout: '超时',
-      network_failure: '网络失败',
-      account_unavailable: '账号不可用',
-      upstream_failure: '上游失败',
-      cancelled: '已取消',
-    }[reason] || reason || '请求失败';
-  }
-
-  function formatMilliseconds(value) {
-    const milliseconds = Math.max(0, Number(value || 0));
-    return milliseconds >= 1000 ? `${(milliseconds / 1000).toFixed(1)} 秒` : `${Math.round(milliseconds)} 毫秒`;
-  }
-
-  function escapeHtml(value) {
-    return String(value || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
   }
 
   function rowTone(r) {return r?.ready?'normal':r?.state==='storage'?'outage':r?.state==='unknown'?'unknown':'degraded';}

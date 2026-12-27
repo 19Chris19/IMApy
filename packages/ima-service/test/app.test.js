@@ -17,7 +17,6 @@ const {
 const { registerAdminRoutes } = require('../src/admin-routes');
 const { IMAOpenAPIQuotaExceededError } = require('../src/openapi-quota-error');
 const { IMAWebAgentPool } = require('../src/ima-web-agent-pool');
-const { AccountPoolExerciseManager, AccountPoolExerciseReportStore } = require('../src/account-pool-exercise');
 const { WebAgentAccountDirectory } = require('../src/web-agent-account-directory');
 const { ConversationStore } = require('../src/conversation-store');
 
@@ -115,151 +114,36 @@ function makeApp(overrides = {}) {
     conversationStore: overrides.conversationStore,
     webReadiness: overrides.webReadiness,
   });
-  if (typeof overrides.createExerciseManager === 'function') {
-    app.locals.accountPoolExerciseManager = overrides.createExerciseManager({
-      askQueue: app.locals.imaQaAskQueue,
-    });
-  }
   if (overrides.accountDirectory) {
     registerAdminRoutes(app, {
       config: overrides.config || baseConfig,
       accountDirectory: overrides.accountDirectory,
       imaWebAgentClient: overrides.imaWebAgentClient,
       enrollmentManager: overrides.enrollmentManager,
-      accountPoolExerciseManager: app.locals.accountPoolExerciseManager,
     });
   }
   return app;
 }
 
-test('account pool exercise routes lock ordinary asks and expose only sanitized reports to administrators', async () => {
-  const tempDir = await fsMkdtemp();
-  const accountDirectory = new WebAgentAccountDirectory({
-    storePath: path.join(tempDir, 'accounts.json'),
-    keyPath: path.join(tempDir, 'accounts.key'),
-  });
-  for (const [id, name] of [['account-a', '账号 A'], ['account-b', '账号 B']]) {
-    accountDirectory.upsertCapturedAccount({
-      id,
-      name,
-      knowledgeBaseId: 'web-kb-id',
-      headers: { 'x-ima-cookie': `IMA-UID=${id}; IMA-TOKEN=t; IMA-REFRESH-TOKEN=r`, 'x-ima-bkn': '123' },
-    });
-  }
-  let accountIndex = 0;
-  let sessionIndex = 0;
-  let initialStartedCount = 0;
-  let resolveInitialStarted;
-  let releaseInitialTurns;
-  const initialStarted = new Promise((resolve) => {
-    resolveInitialStarted = resolve;
-  });
-  const initialTurnsReleased = new Promise((resolve) => {
-    releaseInitialTurns = resolve;
-  });
-  const imaWebAgentClient = {
-    syncAccounts() {},
-    stats() {
-      return { totalAccounts: 2, availableAccounts: 2, unavailableAccounts: 0, busyAccounts: 0, coolingDownAccounts: 0 };
-    },
-    async *streamAsk(options) {
-      const accountId = options.accountId || ['account-a', 'account-b'][accountIndex++ % 2];
-      const sessionId = options.sessionId || `internal-session-${++sessionIndex}`;
-      yield { type: 'route', accountId };
-      yield { type: 'session', sessionId };
-      if (!options.sessionId) {
-        initialStartedCount += 1;
-        if (initialStartedCount === 2) {
-          resolveInitialStarted();
-        }
-      }
-      if (!options.sessionId) {
-        await initialTurnsReleased;
-      }
-      yield { type: 'sources', sources: [{ index: 1, title: '知识库资料', snippet: '群聊摘录' }], searchSummary: '找到 1 篇资料' };
-      yield { type: 'delta', text: '真实演练回答' };
-    },
-  };
+test('retired account pool exercise endpoints return 404', async () => {
   const app = makeApp({
-    config: {
-      ...baseConfig,
-      qaProvider: 'ima-web-agent',
-      security: { ...baseConfig.security, adminToken: 'admin-token' },
-      webAgent: { sharedKnowledgeBaseId: 'web-kb-id' },
-    },
-    accountDirectory,
-    imaWebAgentClient,
-    createExerciseManager({ askQueue }) {
-      return new AccountPoolExerciseManager({
-        askQueue,
-        accountDirectory,
-        pool: imaWebAgentClient,
-        reportStore: new AccountPoolExerciseReportStore({ persist: false }),
-      });
-    },
+    config: { ...baseConfig, security: { ...baseConfig.security, adminToken: 'admin-token' } },
+    accountDirectory: {},
   });
-
   await withServer(app, async (baseUrl) => {
-    const headers = { Authorization: 'Bearer admin-token', 'Content-Type': 'application/json' };
-    const started = await fetch(`${baseUrl}/api/admin/exercises`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        profile: 'baseline',
-        confirm: true,
-        clients: [
-          { label: '模拟用户 1', question: '无人机航拍重叠率怎么设置？', followUp: '补充一个注意事项。' },
-          { label: '模拟用户 2', question: '显存不足怎么排查？', followUp: '补充一个设置建议。' },
-        ],
-      }),
-    });
-    assert.equal(started.status, 201);
-    const startData = await started.json();
-    await initialStarted;
-
-    const blocked = await fetch(`${baseUrl}/api/ask`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: '普通用户问题' }),
-    });
-    assert.equal(blocked.status, 503);
-    assert.match((await blocked.json()).error, /容量演练/);
-    releaseInitialTurns();
-
-    await waitFor(async () => {
-      const reports = await fetch(`${baseUrl}/api/admin/exercises/reports`, { headers });
-      return (await reports.json()).reports?.length === 1;
-    }, { timeoutMs: 3000 });
-    const reportResponse = await fetch(`${baseUrl}/api/admin/exercises/reports/${startData.run.runId}`, { headers });
-    const report = await reportResponse.json();
-    assert.equal(reportResponse.status, 200);
-    assert.equal(report.report.summary.initial.ok, 2);
-    assert.equal(report.report.summary.followUp.ok, 2);
-    assert.equal(JSON.stringify(report).includes('account-a'), false);
-    assert.equal(JSON.stringify(report).includes('internal-session-'), false);
-
-    const scored = await fetch(
-      `${baseUrl}/api/admin/exercises/reports/${startData.run.runId}/reviews/0`,
-      {
-        method: 'PUT',
-        headers,
-        body: JSON.stringify({ relevance: 2, completeness: 2, sourceTrust: 1, followUpContinuity: 2, note: '可复核' }),
-      },
-    );
-    assert.equal(scored.status, 200);
-    assert.equal((await scored.json()).report.reviewSummary.reviewedClients, 1);
-
-    const exported = await fetch(`${baseUrl}/api/admin/exercises/reports/${startData.run.runId}/export`, { headers });
-    assert.equal(exported.status, 200);
-    assert.match(exported.headers.get('content-disposition'), /ima-account-pool-exercise-[0-9a-f-]+\.json/);
-    assert.equal(JSON.stringify(await exported.json()).includes('account-a'), false);
-
-    const deleted = await fetch(`${baseUrl}/api/admin/exercises/reports/${startData.run.runId}`, {
-      method: 'DELETE',
-      headers,
-    });
-    assert.equal(deleted.status, 200);
-    assert.equal((await deleted.json()).success, true);
+    const endpoints = [
+      ['GET', '/reports'], ['GET', '/active'], ['GET', '/templates'],
+      ['POST', ''], ['POST', '/synthetic/cancel'], ['GET', '/reports/synthetic'],
+      ['GET', '/reports/synthetic/export'], ['PUT', '/reports/synthetic/reviews/0'],
+      ['DELETE', '/reports/synthetic'],
+    ];
+    for (const [method, suffix] of endpoints) {
+      const response = await fetch(`${baseUrl}/api/admin/exercises${suffix}`, {
+        method, headers: { Authorization: 'Bearer admin-token' },
+      });
+      await response.text();
+      assert.equal(response.status, 404, `${method} /api/admin/exercises${suffix}`);
+    }
   });
 });
 
@@ -716,18 +600,12 @@ test('security headers keep admin and main pages same-origin while allowing conf
     const admin = await fetch(`${baseUrl}/admin.html`);
     assert.equal(admin.headers.get('cache-control'), 'no-store');
     assert.equal(admin.headers.get('x-frame-options'), 'SAMEORIGIN');
-    assert.match(await admin.text(), /id="exerciseConfirmDialog"/);
+    assert.match(await admin.text(), /id="qualificationConfirmDialog"/);
 
     const adminScript = await fetch(`${baseUrl}/admin.js`);
     assert.equal(adminScript.status, 200);
     assert.equal(adminScript.headers.get('cache-control'), 'no-store');
-    const adminScriptText = await adminScript.text();
-    const startExerciseSource = adminScriptText.slice(
-      adminScriptText.indexOf('async function startExercise()'),
-      adminScriptText.indexOf('async function cancelExercise()'),
-    );
-    assert.match(startExerciseSource, /function confirmExerciseStart\(/);
-    assert.doesNotMatch(startExerciseSource, /window\.confirm\(/);
+    await adminScript.text();
   });
 });
 

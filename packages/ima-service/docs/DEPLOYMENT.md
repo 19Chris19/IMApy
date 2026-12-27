@@ -6,7 +6,7 @@ Linux 服务器上的核心、网站与网关部署见 [Linux Docker 部署](../
 
 无账号的容器部署与已复现的初始化注意事项见 [Docker 演练记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/DOCKER_REHEARSAL.md)。这不代替真实 IMA 验收。
 
-首次部署或升级版本后的检查、真实 IMA 单账号验收和可选并发演练见[部署与真实验收指南](./ACCEPTANCE_TESTING.md)。请先在独立目录和端口验证，不要让测试实例与生产实例共用 `runtime/`。
+首次部署或升级版本后的检查、真实 IMA 单账号验收见[部署与真实验收指南](./ACCEPTANCE_TESTING.md)。请先在独立目录和端口验证，不要让测试实例与生产实例共用 `runtime/`。
 
 ## 运行模型
 
@@ -63,6 +63,7 @@ Provider A 有两种支持的首次接入方式。它们使用同一套加密账
 IMA_WEB_AGENT_ACCOUNT_STORE_PATH=/app/runtime/ima-web-agent-accounts.json
 IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH=/app/runtime/ima-web-agent-accounts.key
 IMA_QA_CONVERSATION_STORE_PATH=/app/runtime/ima-qa-conversations.json
+# 仅为回退到旧版保留。当前版问答服务不使用此设置。
 IMA_QA_EXERCISE_REPORT_STORE_PATH=/app/runtime/ima-qa-account-pool-exercises.json
 ```
 
@@ -250,29 +251,6 @@ npm run admin:seal-runtime -- --apply
 IMA_QA_ACCOUNT_POOL_CAPACITY_MODE=fixed
 IMA_QA_MAX_CONCURRENT_ASK=5
 ```
-
-## 账号池并发演练
-
-`/admin.html` 提供仅管理员可用的真实 IMA 演练。它不是本地 mock：演练脚本会经过当前的账号池、全局队列、IMA session 粘滞和共享知识库问答链路，用于验证新增账号是否带来独立稳定并发、排队是否正常，以及追问是否仍回到原账号和原上游 session。
-
-启动前，普通问答队列必须为空。启动后服务进入短时维护演练状态，公开 `/api/ask` 返回 `503` 和 `maintenance_exercise`，不进入普通队列；内部 内部服务 深查入口不受此锁影响。完成、取消或进程重启都会释放维护状态。演练不会触发管理页“刷新”、不会重试失败请求、不会自动停用账号，也不会读取、导出或覆盖凭证。
-
-建议每次新增账号后按以下顺序验收：
-
-1. 在账号池对新账号执行“检查”，确认身份独立且有目标共享库权限。
-2. 执行“基线并发”，客户数等于可用独立账号数；确认账号覆盖、会话隔离和追问连续性均通过。
-3. 执行“排队压力”，客户数等于可用账号数两倍；确认出现预期排队、最终清空且失败分类可解释。
-4. 在报告里按相关性、完整性、来源可信度和追问连贯性各评 `0-2` 分；不要将系统指标当作质量评分。
-
-报告位于 `IMA_QA_EXERCISE_REPORT_STORE_PATH`，必须写明绝对路径，原子写入并尝试设置为 `0600`；默认保留 7 天，最多保留 30 份。可通过以下私有配置调整：
-
-```env
-IMA_QA_EXERCISE_REPORT_STORE_PATH=/app/runtime/ima-qa-account-pool-exercises.json
-IMA_QA_EXERCISE_REPORT_TTL_MS=604800000
-IMA_QA_EXERCISE_REPORT_MAX_COUNT=30
-```
-
-报告只保存模拟用户脚本、回答、最多 10 条精选来源、性能指标、脱敏错误文本和人工评分；不会保存内部账号 ID、IMA session、cookie、token、二维码或真实客户身份。`runtime/` 必须保持 Git 忽略。
 
 ## Nginx
 

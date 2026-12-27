@@ -5,7 +5,6 @@ const { IMAWebAgentPool } = require('./src/ima-web-agent-pool');
 const { WebAgentEnrollmentManager } = require('./src/web-agent-enrollment');
 const { AsyncAccountDirectory } = require('./src/async-account-directory');
 const { CapacityEvidence } = require('./src/capacity-evidence');
-const { AccountPoolExerciseManager, AccountPoolExerciseReportStore } = require('./src/account-pool-exercise');
 const { ConversationStore } = require('./src/conversation-store');
 const { synchronizeProviderAQueueCapacity } = require('./src/provider-a-capacity');
 const { loadRuntimeEnv } = require('./src/runtime-env');
@@ -185,20 +184,8 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     healthChanged();
   });
   synchronizeQueueCapacity();
-  const accountPoolExerciseManager = new AccountPoolExerciseManager({
-    askQueue: app.locals.imaQaAskQueue,
-    accountDirectory,
-    pool: imaWebAgentClient,
-    requestTimeoutMs: config.concurrency.requestTimeoutMs,
-    reportStore: new AccountPoolExerciseReportStore({
-      storePath: config.exercises.reportStorePath,
-      ttlMs: config.exercises.reportTtlMs,
-      maxCount: config.exercises.reportMaxCount,
-    }),
-  });
-  app.locals.accountPoolExerciseManager = accountPoolExerciseManager;
   const airQualification = airRuntime?.attachApp({ app, accountDirectory, pool: imaWebAgentClient,
-    accountPoolExerciseManager, synchronizeQueueCapacity });
+    synchronizeQueueCapacity });
   const airQualificationManager = airQualification?.adminOptions.knowledgeAgentQualificationManager;
   if (airQualificationManager) airQualificationManager.onQualification = recordQualification;
   const deviceContexts = config.webAgent.enrollmentDeviceCapture ? new DeviceContextStore({ file: config.imapy.deviceContextPath,
@@ -234,7 +221,6 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     onAccountsSynced: () => { observeHistory(); synchronizeQueueCapacity(); healthChanged(); },
     enrollmentManager,
     deviceContexts,
-    accountPoolExerciseManager,
     webReadiness,
   });
   // For the program that runs this as a local module on the same machine; otherwise these routes do not exist.

@@ -54,16 +54,6 @@ const DEFAULT_CONVERSATION_STORE_PATH = path.resolve(
 const DEFAULT_CONVERSATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_CONVERSATION_MAX_TURNS = 12;
 const DEFAULT_CONVERSATION_MAX_COUNT = 5000;
-const DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_MAX_COUNT = 30;
-const DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_STORE_PATH = path.resolve(
-  __dirname,
-  '..',
-  '..',
-  '..',
-  'runtime',
-  'ima-qa-account-pool-exercises.json',
-);
 const DEFAULT_WEB_AGENT_BROWSER_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const DEFAULT_IMA_OPENAPI_REQUEST_TIMEOUT_MS = 15 * 1000;
 const DEFAULT_IMA_OPENAPI_MAX_RETRIES = 2;
@@ -519,22 +509,6 @@ function getConfig(env = process.env) {
         { min: 1 },
       ),
     },
-    exercises: {
-      reportStorePath:
-        readEnv(env, 'IMA_QA_EXERCISE_REPORT_STORE_PATH') || DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_STORE_PATH,
-      reportTtlMs: parseIntegerWithDefault(
-        readEnv(env, 'IMA_QA_EXERCISE_REPORT_TTL_MS'),
-        'IMA_QA_EXERCISE_REPORT_TTL_MS',
-        DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_TTL_MS,
-        { min: 1 },
-      ),
-      reportMaxCount: parseIntegerWithDefault(
-        readEnv(env, 'IMA_QA_EXERCISE_REPORT_MAX_COUNT'),
-        'IMA_QA_EXERCISE_REPORT_MAX_COUNT',
-        DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_MAX_COUNT,
-        { min: 1 },
-      ),
-    },
     ima: {
       clientId: readEnv(env, 'IMA_OPENAPI_CLIENTID'),
       apiKey: readEnv(env, 'IMA_OPENAPI_APIKEY'),
@@ -737,9 +711,6 @@ module.exports = {
   DEFAULT_CONVERSATION_TTL_MS,
   DEFAULT_CONVERSATION_MAX_TURNS,
   DEFAULT_CONVERSATION_MAX_COUNT,
-  DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_STORE_PATH,
-  DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_TTL_MS,
-  DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_MAX_COUNT,
   DEFAULT_WEB_AGENT_ACCOUNT_STORE_KEY_PATH,
   DEFAULT_WEB_AGENT_BROWSER_PATH,
   DEFAULT_IMA_OPENAPI_REQUEST_TIMEOUT_MS,

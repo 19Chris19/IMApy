@@ -16,7 +16,7 @@ const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.
 const mutations = new Set(['beginWebQualification', 'commitWebQualification', 'setMaxConcurrent',
   'upsertFromRuntimeEnv', 'upsertCapturedAccount', 'addCapturedAccount', 'replaceCapturedAccount', 'setDisabled',
   'deleteAccount', 'recordEvent', 'recordAccountHealth', 'updateCredentialsFromClient', 'writeRuntimeEnvFile',
-  'disableRuntimeEnvExport', 'setRoutingLane', 'applyKnowledgeAgentQualification', 'recordKnowledgeAgentQualifications']);
+  'disableRuntimeEnvExport', 'setRoutingLane', 'applyKnowledgeAgentQualification']);
 let directory, stats = new Map(), revision = 0;
 let prepared;
 let phase = 'dispatch';

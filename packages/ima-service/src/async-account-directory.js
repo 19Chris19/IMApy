@@ -319,8 +319,7 @@ class AsyncAccountDirectory extends WebAgentAccountDirectory {
 }
 for (const method of ['beginWebQualification', 'commitWebQualification', 'setMaxConcurrent', 'upsertFromRuntimeEnv',
   'upsertCapturedAccount', 'addCapturedAccount', 'replaceCapturedAccount', 'setDisabled', 'deleteAccount', 'recordEvent',
-  'recordAccountHealth', 'updateCredentialsFromClient', 'writeRuntimeEnvFile', 'disableRuntimeEnvExport', 'setRoutingLane',
-  'recordKnowledgeAgentQualifications']) {
+  'recordAccountHealth', 'updateCredentialsFromClient', 'writeRuntimeEnvFile', 'disableRuntimeEnvExport', 'setRoutingLane']) {
   AsyncAccountDirectory.prototype[method] = function (...args) { return this._call(method, args); };
 }
 module.exports = { AsyncAccountDirectory };

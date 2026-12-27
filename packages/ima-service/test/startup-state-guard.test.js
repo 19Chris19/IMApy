@@ -10,7 +10,7 @@ const { assertStartupState, authorizeNewInstall, completeNewInstall } = require(
 
 const root = path.resolve(__dirname, '..');
 const REQUIRED = ['IMA_WEB_AGENT_ACCOUNT_STORE_PATH', 'IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH',
-  'IMA_QA_CONVERSATION_STORE_PATH', 'IMA_QA_EXERCISE_REPORT_STORE_PATH'];
+  'IMA_QA_CONVERSATION_STORE_PATH'];
 // Any outbound connection ends the process, even if application code catches the error.
 const BLOCK = `data:text/javascript,${encodeURIComponent(`import net from 'node:net';
   const stop = () => { process.stderr.write('OUTBOUND_BLOCKED'); process.exit(86); };
@@ -61,6 +61,19 @@ for (const name of REQUIRED) test(`real entrypoint refuses to start without an a
     assert.equal(fs.existsSync(path.join(f.directory, 'runtime')), false);
   }
 });
+
+for (const value of [undefined, './retired-report.json']) {
+  test(`real entrypoint ignores retired exercise path ${value ?? 'when absent'}`, async t => {
+    const f = setup(t);
+    authorizeNewInstall(f.env);
+    if (value === undefined) delete f.env.IMA_QA_EXERCISE_REPORT_STORE_PATH;
+    else f.env.IMA_QA_EXERCISE_REPORT_STORE_PATH = value;
+    const run = await start(t, f);
+    assert.equal(run.result, 'listening', run.output);
+    await run.stop();
+    assert.equal(fs.existsSync(path.join(f.directory, 'retired-report.json')), false);
+  });
+}
 
 test('real entrypoint refuses a missing account store and creates nothing', async t => {
   const f = setup(t);

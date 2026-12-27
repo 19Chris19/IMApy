@@ -54,7 +54,6 @@ function createApp({
   localRagClient,
   accountDirectory,
   conversationStore,
-  accountPoolExerciseManager,
   webReadiness,
   recentContextConsumer = null,
   botCompatibility = null,
@@ -135,11 +134,6 @@ function createApp({
   }
 
   app.locals.askLimits = config.limits;
-  app.locals.accountPoolExerciseManager = accountPoolExerciseManager || null;
-  const qualificationMaintenanceActive = () => {
-    const manager = app.locals.knowledgeAgentQualificationManager;
-    return Boolean(manager?.isBatchMaintenanceActive ? manager.isBatchMaintenanceActive() : manager?.isMaintenanceActive?.());
-  };
   const rateLimiter = createRateLimiter(config.rateLimit);
   const internalIdempotency = config.conversations?.storePath
     ? new InternalAskIdempotency({ storePath: `${config.conversations.storePath}.internal-idempotency.json` }) : null;
@@ -223,7 +217,6 @@ function createApp({
   lifecycle.tasks = durableTasks;
   lifecycle.tasksConfigured = durableTasksConfigured;
   lifecycle.maintenance = () => Number(Boolean(app.locals.knowledgeAgentQualificationManager?.isMaintenanceActive?.()))
-    + Number(Boolean(app.locals.accountPoolExerciseManager?.isMaintenanceActive?.()))
     + Number(Boolean(app.locals.enrollmentManager?.getActive?.()))
     // A renewed login that is not saved yet would be lost with the process.
     + (imaWebAgentClient?.accounts || []).filter(account => account.maintenanceOperation || account.client?.refreshPromise
@@ -239,10 +232,8 @@ function createApp({
     lifecycle, ordinaryAuth, internalAuth, getConversationOwnerKey, validateAskRequest, botCompatibility, assertBotPolicy, assertBotMode, observeAskRequest,
     checkMaintenance() {
       if (lifecycle.setupRequired) throw taskFault('setup_required', 503);
-      if (qualificationMaintenanceActive()) throw taskFault('maintenance_exercise', 503);
     },
     admit(req, res, scope) {
-      if (scope === 'ordinary' && app.locals.accountPoolExerciseManager?.isMaintenanceActive?.()) throw taskFault('maintenance_exercise', 503);
       const limit = rateLimiter.consume(getClientIp(req));
       if (!limit.ok) { res.setHeader('Retry-After', String(limit.retryAfterSeconds)); throw taskFault('rate_limited', 429); }
       if (scope === 'ordinary') app.locals.capacityTest?.interrupt();
@@ -254,8 +245,7 @@ function createApp({
       const queue = askQueue.stats();
       const state = webReadiness?.snapshot();
       return queue.queuedRequests > 0 || queue.activeRequests >= queue.maxConcurrent
-        || (state && Number(state.schedulable) <= 0) || qualificationMaintenanceActive()
-        || Boolean(app.locals.accountPoolExerciseManager?.isMaintenanceActive?.());
+        || (state && Number(state.schedulable) <= 0);
     },
   });
 
@@ -413,19 +403,6 @@ function createApp({
     const requestId = req.askRequestId;
     const askTrace = req.askTrace;
     const isSse = wantsSse(req);
-    const qualificationMaintenance = qualificationMaintenanceActive();
-    if (qualificationMaintenance ||
-        (!req.isInternalProviderADeepAsk && app.locals.accountPoolExerciseManager?.isMaintenanceActive?.())) {
-      operationsMetrics.failAsk(askTrace, 'maintenance_exercise');
-      return rejectAskRequest({
-        req,
-        res,
-        requestId,
-        statusCode: 503,
-        message: qualificationMaintenance ? '管理员正在进行账号池维护，请稍后重试' : '管理员正在进行账号池容量演练，请稍后重试',
-        failureReason: 'maintenance_exercise',
-      });
-    }
     const rateLimit = rateLimiter.consume(getClientIp(req));
     if (!rateLimit.ok) {
       res.setHeader('Retry-After', String(rateLimit.retryAfterSeconds));
@@ -615,13 +592,6 @@ function createApp({
     markInternalProviderADeepAsk,
     observeAskRequest('/internal/provider-a/deep-ask'),
     admitWhileServing,
-    (req, res, next) => {
-      // Reject before claiming a key; askHandler rechecks after async ledger I/O.
-      if (!qualificationMaintenanceActive()) return next();
-      operationsMetrics.failAsk(req.askTrace, 'maintenance_exercise');
-      return rejectAskRequest({ req, res, requestId: req.askRequestId, statusCode: 503,
-        message: '管理员正在进行账号池维护，请稍后重试', failureReason: 'maintenance_exercise' });
-    },
     ...(botCompatibility ? [(req, res, next) => isExtendedBotRequest(req.body) ? requireProviderAIdempotencyKey(req, res, next) : next()] : []),
     createInternalIdempotencyMiddleware({ ledger: internalIdempotency, conversations, config, webReadiness, botCompatibility }),
     trackedAskHandler,

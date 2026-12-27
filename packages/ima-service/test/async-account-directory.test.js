@@ -136,10 +136,10 @@ test('Air compatibility activates the explicitly restored account only after one
   const qualification = new KnowledgeAgentQualificationManager({ accountDirectory: d, pool,
     askQueue: { stats: () => ({ activeRequests: 0, queuedRequests: 0 }) },
     questionBank: { knowledge: 'Synthetic only' }, reportStore: new KnowledgeAgentQualificationReportStore({ persist: false }),
-    basicRunner: async ({ beforeRequest, onRequest, onObservation }) => {
+    basicRunner: async ({ beforeRequest, onRequest }) => {
       assert.equal(d.getAccount('synthetic').runtime.disabled, true);
       assert.equal(d.getAccount('synthetic').runtime.disabledReason, 'pending_enrollment_qualification');
-      beforeRequest(); onRequest(); used++; onObservation({ phase: 'smoke', passed: true });
+      beforeRequest(); onRequest(); used++;
       return { passed: true, requests: 1, terminals: 1, passedModes: 1,
         knowledgeSources: 1, webSources: 0, unknownSources: 0, totalMs: 1 };
     },

@@ -18,20 +18,26 @@ async function fixture(t){
   w.eval(fs.readFileSync(path.join(__dirname,'../../public/admin.js'),'utf8'));
   t.after(async()=>{w.dispatchEvent(new w.Event('pagehide'));w.close();server.closeAllConnections();await new Promise(r=>server.close(r));});
   await waitFor(()=>!w.document.querySelector('#reloadButton').disabled &&
-    w.document.querySelector('#capacityAllocation').textContent.includes('路') &&
-    w.document.querySelector('#exerciseScript textarea'),'admin data loaded');
+    w.document.querySelector('#capacityAllocation').textContent.includes('路'),'admin data loaded');
   return {...preview,w,d:w.document};
 }
-test('new overview is runtime-derived; refresh reads only and leaves filters, drawer and exercise drafts intact',async t=>{
+test('administrator has no account pool exercise entry or report requests', async t => {
+  const { d, calls } = await fixture(t);
+  const links = [...d.querySelectorAll('nav a')].map(link => link.textContent.trim());
+  assert.ok(links.every(label => !label.includes('演练')), links.join(' | '));
+  assert.equal(d.querySelector('#exercisePanel, #exerciseReportsPanel'), null);
+  assert.ok(calls.every(call => !call.path.startsWith('/api/admin/exercises')));
+});
+
+test('new overview is runtime-derived; refresh reads only and leaves filters and drawer intact',async t=>{
   const {d,w,calls}=await fixture(t);assert.match(d.querySelector('#adminSummary').textContent,/2 \/ 4/);assert.match(d.querySelector('#adminSummary').textContent,/6/);
   assert.ok(calls.every(c=>c.method==='GET'));
   assert.match(d.querySelector('#qualificationCapacityLabel').textContent,/网站当前容量 6 路.*历史资格折算 16 路/);
   d.querySelector('#accountFilter').value='ready';d.querySelector('#accountFilter').dispatchEvent(new w.Event('change'));assert.equal(d.querySelectorAll('#accountList tbody tr').length,2);
   d.querySelector('.account-name-button').click();assert.equal(d.querySelector('#accountDrawer').open,true);assert.match(d.querySelector('#accountDrawerContent').textContent,/试运行|默认限制/);
-  const draft=d.querySelector('#exerciseScript textarea');assert.ok(draft);draft.value='keep this exact draft';
   d.querySelector('#reloadButton').click();
   await waitFor(()=>!d.querySelector('#reloadButton').disabled,'admin refresh finished');
-  assert.equal(d.querySelector('#accountFilter').value,'ready');assert.equal(d.querySelector('#accountDrawer').open,true);assert.equal(draft.value,'keep this exact draft');assert.ok(calls.every(c=>c.method==='GET'));
+  assert.equal(d.querySelector('#accountFilter').value,'ready');assert.equal(d.querySelector('#accountDrawer').open,true);assert.ok(calls.every(c=>c.method==='GET'));
 });
 test('arbitrary existing-account recovery has no name and requires explicit optional single-question consent',async t=>{
   const {d,w,calls}=await fixture(t);d.querySelector('#restoreAnyAccountButton').click();assert.equal(d.querySelector('#enrollmentDialog').open,true);assert.equal(d.querySelector('#enrollmentName').required,false);assert.equal(d.querySelector('#enrollmentName').hidden,true);
@@ -42,17 +48,31 @@ test('arbitrary existing-account recovery has no name and requires explicit opti
   await waitFor(()=>d.querySelector('#cancelEnrollmentButton').hidden && !d.querySelector('#cancelEnrollmentButton').disabled,'enrollment cancellation finished');
   assert.equal(calls.filter(c=>c.path.includes('/enrollments/')&&c.method==='DELETE').length,1);
 });
-test('qualification budget, stage-specific commit failure and cancel are separate from real upstream success',async t=>{
-  const {d,w,calls}=await fixture(t);d.querySelector('#startQualificationButton').click();assert.equal(d.querySelector('#qualificationConfirmDialog').open,true);assert.ok(calls.every(c=>c.method==='GET'));
-  d.querySelector('#confirmQualificationButton').click();await tick();assert.equal(calls.filter(c=>c.path==='/api/admin/qualifications'&&c.method==='POST').length,1);
-  assert.equal(d.querySelector('#cancelQualificationButton').hidden,false);d.querySelector('#cancelQualificationButton').click();await tick();assert.equal(calls.filter(c=>c.path.startsWith('/api/admin/qualifications/')&&c.method==='DELETE').length,1);
+test('qualification navigation offers no bulk start action', async t => {
+  const { d, calls } = await fixture(t);
+  assert.equal(d.querySelector('#startQualificationButton')?.textContent, undefined);
+  assert.ok(calls.every(call => call.method === 'GET'));
 });
-test('exercise script editing, confirmation and cancel preserve explicit request boundaries',async t=>{
-  const {d,w,calls}=await fixture(t);const text=d.querySelector('#exerciseScript textarea');assert.ok(text);text.value='modified synthetic question';text.dispatchEvent(new w.Event('input'));
-  d.querySelector('#startExerciseButton').click();assert.equal(d.querySelector('#exerciseConfirmDialog').open,true);assert.ok(calls.every(c=>c.method==='GET'));
-  d.querySelector('#confirmExerciseButton').click();await tick();await tick();assert.equal(calls.filter(c=>c.path==='/api/admin/exercises'&&c.method==='POST').length,1);
-  d.querySelector('#cancelExerciseButton').click();await tick();assert.equal(calls.filter(c=>c.path.endsWith('/cancel')&&c.method==='POST').length,1);
+
+test('qualification report screen opens a stored seven-request result', async t => {
+  const { d, w } = await fixture(t);
+  const fetch = w.fetch;
+  const report = { id: 'synthetic-old-qualification', mode: 'advanced',
+    status: 'succeeded', authorizedRequests: 7, usedRequests: 7 };
+  w.fetch = (url, options) => {
+    if (url === '/api/admin/qualifications/reports') return Promise.resolve(Response.json({ reports: [report] }));
+    if (url === `/api/admin/qualifications/reports/${report.id}`) return Promise.resolve(Response.json({ report }));
+    return fetch(url, options);
+  };
+  d.querySelector('#qualificationNav').click();
+  const reports = d.querySelector('#qualificationReports');
+  await waitFor(() => reports.querySelector('button'), 'old qualification report listed');
+  assert.match(reports.textContent, /已用 7 \/ 7 次/);
+  reports.querySelector('button').click();
+  await waitFor(() => reports.querySelector('pre'), 'old qualification report detail displayed');
+  assert.deepEqual(JSON.parse(reports.querySelector('pre').textContent), report);
 });
+
 test('read-only status payload cannot carry full private overview even with extra fields',()=>{
   const {composeStatus}=require('../../src/operations/status');const now=Date.now();const o=overviewFixture(now);o.privateToken='synthetic-token';
   const p=JSON.stringify(composeStatus({overview:o,now}));assert.doesNotMatch(p,/privateToken|synthetic-token|演示账号|synthetic-/);

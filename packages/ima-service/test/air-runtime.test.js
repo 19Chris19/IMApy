@@ -108,6 +108,19 @@ test('five existing basic native proofs remain eligible without rewriting proof,
   assert.equal(JSON.stringify(source), beforeStorageFailure);
 });
 
+test('stored six-question proof still counts for bot policy capacity only with its original binding', () => {
+  const row = account('synthetic-six');
+  const { level, knowledgeSourceCount, ...stored } = row.knowledgeAgentQualification;
+  row.knowledgeAgentQualification = { ...stored, requests: 6, terminalCount: 6, passedModes: 6 };
+  const before = JSON.stringify(row.knowledgeAgentQualification);
+  const pool = new IMAWebAgentPool({ accounts: [row] }, { clientFactory: () => ({ streamAsk() { assert.fail('unexpected upstream probe'); } }), now: () => now });
+  const policies = new AirPolicyCapacity({ directory: { persistenceReady: true, getPoolAccounts: () => [row] }, pool, now: () => now });
+  assert.equal(policies.policyCapacitySnapshot().knowledge_agent, 1);
+  assert.equal(JSON.stringify(row.knowledgeAgentQualification), before);
+  assert.equal(policies.nativeQualified({ ...row, knowledgeBaseId: 'another-synthetic-kb' }), false);
+  assert.equal(policies.nativeQualified({ ...row, principalFingerprint: hash('another-synthetic-account') }), false);
+});
+
 test('source policies retain proof, lane, active profile and distinct-account pair requirements', () => {
   const accounts = [account('a'), account('b')];
   for (const row of accounts) row.retrievalPolicyQualifications = {
@@ -168,16 +181,16 @@ test('Air admin routes retain auth, exact run budget, eligibility and sanitized 
   const app = express(); app.use(express.json());
   let starts = 0;
   registerAirAdminRoutes(app, { config: { security: { adminToken: 'synthetic-admin-token' } },
-    accountDirectory: { getAccount: () => null, listAccounts: () => [] }, policies: { eligibilitySnapshot: () => ({ accounts: [] }) },
-    manager: { getBootstrap: () => ({ authorizedRequestCount: 7 }), getActive: () => null,
+    accountDirectory: { getAccount: () => ({ id: 'synthetic' }), listAccounts: () => [] }, policies: { eligibilitySnapshot: () => ({ accounts: [] }) },
+    manager: { getBootstrap: () => ({ totalAccounts: 1 }), getActive: () => null,
       listReports: () => [], getReport() { throw new Error('synthetic-private-upstream-text'); },
-      async start(input) { starts++; assert.equal(input.confirm, true); return { runId: 'synthetic' }; } } });
+      async startForAccount(id, input) { starts++; assert.equal(id, 'synthetic'); assert.equal(input.authorizedRequestCount, 1); assert.equal(input.confirm, true); return { runId: 'synthetic' }; } } });
   const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
   t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
   const base = `http://127.0.0.1:${server.address().port}`;
-  assert.equal((await fetch(`${base}/api/admin/qualifications` , { method: 'POST' })).status, 401);
+  assert.equal((await fetch(`${base}/api/admin/accounts/synthetic/qualification`, { method: 'POST' })).status, 401);
   const headers = { Authorization: 'Bearer synthetic-admin-token', 'Content-Type': 'application/json' };
-  assert.equal((await fetch(`${base}/api/admin/qualifications`, { method: 'POST', headers, body: JSON.stringify({ confirm: true }) })).status, 201);
+  assert.equal((await fetch(`${base}/api/admin/accounts/synthetic/qualification`, { method: 'POST', headers, body: JSON.stringify({ confirm: true, authorizedRequestCount: 1 }) })).status, 202);
   assert.equal(starts, 1);
   assert.deepEqual((await (await fetch(`${base}/api/admin/v2/accounts/eligibility`, { headers })).json()).accounts, []);
   const error = await (await fetch(`${base}/api/admin/qualifications/reports/missing`, { headers })).text();

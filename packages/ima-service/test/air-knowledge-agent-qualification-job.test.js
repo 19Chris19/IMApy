@@ -1,171 +1,78 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const { knowledgeScopeDigest } = require('../src/air/classic-knowledge-contract-proof');
 const { knowledgeAgentContractDigest } = require('../src/ima-knowledge-agent-contract');
 const {
   KnowledgeAgentQualificationManager,
   KnowledgeAgentQualificationReportStore,
-  REQUESTS_PER_TARGET,
-  runAccountQualification,
+  runBasicAccountQualification,
 } = require('../src/air/knowledge-agent-qualification-job');
 
 const KNOWLEDGE_BASE_ID = 'synthetic-3dgs-knowledge';
 
-test('qualification bootstrap derives candidates and quota from a dynamic account pool', () => {
-  for (const count of [0, 1, 3, 7]) {
-    const fixture = createFixture({ accountCount: count, qualifiedCount: Math.min(1, count) });
-    const bootstrap = fixture.manager.getBootstrap();
-    const expectedTargets = Math.max(0, count - 1);
-    assert.equal(bootstrap.totalAccounts, count);
-    assert.equal(bootstrap.targetAccountCount, expectedTargets);
-    assert.equal(bootstrap.authorizedRequestCount, expectedTargets * REQUESTS_PER_TARGET);
-    assert.match(bootstrap.candidateSetDigest, /^[a-f0-9]{64}$/);
-  }
-});
-
-test('an empty pool keeps the admin bootstrap usable but cannot start qualification', async () => {
-  const fixture = createFixture({ accountCount: 0, qualifiedCount: 0 });
-  const bootstrap = fixture.manager.getBootstrap();
-  assert.equal(bootstrap.totalAccounts, 0);
-  assert.equal(bootstrap.targetAccountCount, 0);
-  assert.equal(bootstrap.authorizedRequestCount, 0);
-  await assert.rejects(fixture.manager.start({
-    confirm: true,
-    candidateSetDigest: bootstrap.candidateSetDigest,
-    authorizedRequestCount: 0,
-  }), { code: 'qualification_no_candidates' });
-});
-
-test('qualification requires the exact current candidate digest and real request quota', async () => {
-  const fixture = createFixture({ accountCount: 4, qualifiedCount: 2 });
-  const bootstrap = fixture.manager.getBootstrap();
-  await assert.rejects(
-    fixture.manager.start({
-      confirm: true,
-      candidateSetDigest: bootstrap.candidateSetDigest,
-      authorizedRequestCount: bootstrap.authorizedRequestCount - 1,
-    }),
-    { code: 'qualification_authorization_invalid' },
-  );
-  await assert.rejects(
-    fixture.manager.start({
-      confirm: true,
-      candidateSetDigest: '0'.repeat(64),
-      authorizedRequestCount: bootstrap.authorizedRequestCount,
-    }),
-    { code: 'qualification_authorization_invalid' },
-  );
-  assert.equal(fixture.directory.applied.length, 0);
-});
-
-test('a passing batch atomically qualifies every target and updates knowledge-agent capacity', async () => {
-  const fixture = createFixture({ accountCount: 4, qualifiedCount: 2 });
-  const bootstrap = fixture.manager.getBootstrap();
-  const run = await fixture.manager.start({
-    confirm: true,
-    candidateSetDigest: bootstrap.candidateSetDigest,
-    authorizedRequestCount: bootstrap.authorizedRequestCount,
-  });
-  const report = await fixture.manager.waitFor(run.runId);
-  assert.equal(report.status, 'succeeded');
-  assert.equal(report.authorizedRequests, 14);
-  assert.equal(report.usedRequests, 14);
-  assert.equal(report.passedTargets, 2);
-  assert.equal(fixture.directory.applied.length, 2);
-  assert.equal(fixture.pool.policyCapacitySnapshot().knowledge_agent, 4);
-  assert.equal(fixture.syncCount(), 1);
-});
-
-test('one failed target leaves the whole account directory unchanged', async () => {
-  let target = 0;
-  const fixture = createFixture({
-    accountCount: 4,
-    qualifiedCount: 2,
-    runner: async ({ onObservation }) => {
-      target += 1;
-      const passed = target === 1;
-      const calls = passed ? 7 : 2;
-      for (let index = 0; index < calls; index += 1) {
-        onObservation({ phase: index === 0 ? 'smoke' : 'matrix', passed: passed || index === 0 });
-      }
-      return {
-        passed,
-        requests: calls,
-        terminals: calls,
-        passedModes: passed ? 6 : 0,
-        unknownSources: 0,
-        knowledgeSources: calls,
-        webSources: 0,
-        totalMs: calls * 10,
-        failureCategory: passed ? '' : 'source_contract_unsatisfied',
-      };
-    },
-  });
-  const bootstrap = fixture.manager.getBootstrap();
-  const run = await fixture.manager.start({
-    confirm: true,
-    candidateSetDigest: bootstrap.candidateSetDigest,
-    authorizedRequestCount: bootstrap.authorizedRequestCount,
-  });
-  const report = await fixture.manager.waitFor(run.runId);
-  assert.equal(report.status, 'failed');
-  assert.equal(report.failureCategory, 'source_contract_unsatisfied');
-  assert.equal(fixture.directory.applied.length, 0);
-  assert.equal(fixture.pool.policyCapacitySnapshot().knowledge_agent, 2);
-});
-
 test('qualification reports retain only anonymous counters and fixed categories', async () => {
   const fixture = createFixture({ accountCount: 2, qualifiedCount: 1 });
-  const bootstrap = fixture.manager.getBootstrap();
-  const run = await fixture.manager.start({
-    confirm: true,
-    candidateSetDigest: bootstrap.candidateSetDigest,
-    authorizedRequestCount: bootstrap.authorizedRequestCount,
-  });
+  const run = await fixture.start('account-2');
   const report = await fixture.manager.waitFor(run.runId);
   const serialized = JSON.stringify(report);
   assert.doesNotMatch(serialized, /question|answer|knowledgeBaseId|account-2|token|cookie/i);
   assert.equal(report.results[0].slot, 1);
-  assert.equal(report.results[0].requests, 7);
+  assert.equal(report.results[0].requests, 1);
 });
 
-test('resident qualification runner executes one smoke plus six modes and reuses only the final pair session', async () => {
-  const seenSessions = [];
-  let call = 0;
-  const sourceKinds = [
-    ['knowledge'],
-    ['knowledge'],
-    ['web'],
-    ['knowledge', 'web'],
-    ['knowledge'],
-    ['web'],
-    ['knowledge'],
-  ];
-  const result = await runAccountQualification({
-    account: { id: 'synthetic', knowledgeBaseId: KNOWLEDGE_BASE_ID },
-    questions: syntheticQuestions(),
-    requestTimeoutMs: 1000,
-    requestSpacingMs: 0,
-    clientFactory: () => ({
-      async *streamAsk(options) {
-        seenSessions.push(options.sessionId || '');
-        const session = `session-${call + 1}`;
-        options.onSession?.(session);
-        yield { type: 'sources', sourceKinds: sourceKinds[call] };
-        yield { type: 'delta', text: 'synthetic answer' };
-        yield { type: 'done' };
-        call += 1;
-      },
-    }),
-  });
-  assert.equal(result.passed, true);
-  assert.equal(result.requests, 7);
-  assert.deepEqual(seenSessions.slice(0, 6), ['', '', '', '', '', '']);
-  assert.equal(seenSessions[6], 'session-6');
+test('one trial starts a fresh session and accepts only knowledge evidence', async () => {
+  for (const sourceKinds of [['knowledge'], ['knowledge', 'web'], ['unknown']]) {
+    const sessions = [];
+    const result = await runBasicAccountQualification({
+      account: { id: 'synthetic', knowledgeBaseId: KNOWLEDGE_BASE_ID },
+      questions: { knowledge: 'synthetic knowledge question' },
+      clientFactory: () => ({
+        async *streamAsk(options) {
+          sessions.push(options.sessionId || '');
+          yield { type: 'sources', sourceKinds };
+          yield { type: 'delta', text: 'synthetic answer' };
+          yield { type: 'done' };
+        },
+      }),
+    });
+    assert.deepEqual(sessions, ['']);
+    assert.equal(result.requests, 1);
+    assert.equal(result.passed, sourceKinds.length === 1 && sourceKinds[0] === 'knowledge');
+  }
 });
 
-function createFixture({ accountCount, qualifiedCount, runner = passingRunner } = {}) {
+test('the report store retains old advanced results alongside new one-question reports', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-qualification-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const storePath = path.join(directory, 'qualification-reports.json');
+  const startedAt = Date.now() - 1_000;
+  const old = { id: 'synthetic-old-report', mode: 'advanced', status: 'succeeded', startedAt,
+    finishedAt: startedAt, expiresAt: startedAt + 60_000, authorizedRequests: 7, usedRequests: 7,
+    completedModes: 6, passedTargets: 1, targetCount: 1, results: [{ slot: 1, passed: true, requests: 7 }] };
+  fs.writeFileSync(storePath, JSON.stringify({ version: 1, reports: [old] }));
+  const reportStore = new KnowledgeAgentQualificationReportStore({ storePath });
+  const fixture = createFixture({ accountCount: 1, qualifiedCount: 0, reportStore });
+  const run = await fixture.start('account-1');
+  await fixture.manager.waitFor(run.runId);
+  const reopened = new KnowledgeAgentQualificationReportStore({ storePath });
+  assert.deepEqual(reopened.list().map(row => [row.mode, row.usedRequests]), [['basic', 1], ['advanced', 7]]);
+  assert.equal(reopened.get(old.id).results[0].requests, 7);
+});
+
+test('valid six-question evidence remains eligible without starting another trial', async () => {
+  const fixture = createFixture({ accountCount: 2, qualifiedCount: 1, runner: () => assert.fail('unexpected trial') });
+  const before = JSON.stringify(fixture.directory.getPoolAccounts());
+  assert.equal(fixture.manager.getBootstrap().knowledgeAgentAvailable, 1);
+  await assert.rejects(fixture.start('account-1'), { code: 'qualification_no_candidates' });
+  assert.equal(JSON.stringify(fixture.directory.getPoolAccounts()), before);
+  assert.deepEqual(fixture.directory.applied, []);
+});
+
+function createFixture({ accountCount, qualifiedCount, runner = passingRunner, reportStore = new KnowledgeAgentQualificationReportStore({ persist: false }) } = {}) {
   const now = Date.now();
   const accounts = Array.from({ length: accountCount }, (_value, index) => ({
     id: `account-${index + 1}`,
@@ -181,17 +88,12 @@ function createFixture({ accountCount, qualifiedCount, runner = passingRunner } 
     getPoolAccounts() {
       return accounts.map((account) => ({ ...account }));
     },
-    listAccounts() {
-      return accounts.map((account) => ({ id: account.id, health: { status: 'ready' } }));
+    getAccount(id) {
+      return accounts.find(account => account.id === id);
     },
-    recordKnowledgeAgentQualifications(entries) {
-      this.applied.push(...entries.map((entry) => entry.accountId));
-      for (const entry of entries) {
-        accounts.find((account) => account.id === entry.accountId).knowledgeAgentQualification = {
-          ...entry.proof,
-        };
-      }
-      return { qualified: entries.length };
+    applyKnowledgeAgentQualification(id, proof) {
+      this.applied.push(id);
+      this.getAccount(id).knowledgeAgentQualification = proof;
     },
   };
   const pool = {
@@ -212,31 +114,20 @@ function createFixture({ accountCount, qualifiedCount, runner = passingRunner } 
   const manager = new KnowledgeAgentQualificationManager({
     accountDirectory: directory,
     pool,
-    askQueue: { stats: () => ({ activeRequests: 0, queuedRequests: 0 }) },
-    runner,
-    questionBank: syntheticQuestions(),
-    reportStore: new KnowledgeAgentQualificationReportStore({ persist: false }),
+    basicRunner: runner,
+    questionBank: { knowledge: 'synthetic knowledge question' },
+    reportStore,
     onAccountsSynced() { syncCalls += 1; },
     now: () => now,
   });
-  return { directory, pool, manager, syncCount: () => syncCalls };
+  return { directory, pool, manager, syncCount: () => syncCalls,
+    start: id => manager.startForAccount(id, { mode: 'basic', confirm: true, authorizedRequestCount: 1 }) };
 }
 
-async function passingRunner({ onObservation }) {
-  for (let index = 0; index < 7; index += 1) {
-    onObservation({ phase: index === 0 ? 'smoke' : 'matrix', passed: true });
-  }
-  return {
-    passed: true,
-    requests: 7,
-    terminals: 7,
-    passedModes: 6,
-    unknownSources: 0,
-    knowledgeSources: 8,
-    webSources: 4,
-    totalMs: 70,
-    failureCategory: '',
-  };
+async function passingRunner({ onRequest }) {
+  onRequest();
+  return { passed: true, requests: 1, terminals: 1, passedModes: 1, unknownSources: 0,
+    knowledgeSources: 1, webSources: 0, totalMs: 1 };
 }
 
 function validProof(index, now) {
@@ -252,25 +143,12 @@ function validProof(index, now) {
   };
 }
 
-function syntheticQuestions() {
-  return {
-    knowledge: 'synthetic knowledge question',
-    web: 'synthetic web question',
-    mixed: 'synthetic mixed question',
-    noWeb: 'synthetic no web question',
-    sessionWeb: 'synthetic session web question',
-    sessionNormal: 'synthetic session normal question',
-  };
-}
-
 test('qualification cancellation preserves no proof and releases maintenance without another request', async () => {
   const fixture = createFixture({ accountCount: 1, qualifiedCount: 0,
     runner: ({ signal }) => new Promise((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     }) });
-  const bootstrap = fixture.manager.getBootstrap();
-  const run = await fixture.manager.start({ confirm: true, candidateSetDigest: bootstrap.candidateSetDigest,
-    authorizedRequestCount: bootstrap.authorizedRequestCount });
+  const run = await fixture.start('account-1');
   assert.equal(fixture.manager.isMaintenanceActive(), true);
   fixture.manager.cancel(run.runId);
   assert.equal((await fixture.manager.waitFor(run.runId)).status, 'cancelled');
@@ -278,23 +156,17 @@ test('qualification cancellation preserves no proof and releases maintenance wit
   assert.equal(fixture.directory.applied.length, 0);
 });
 
-test('qualification rejects non-drained queue before invoking any runner', async () => {
-  let calls = 0;
-  const fixture = createFixture({ accountCount: 1, qualifiedCount: 0, runner: () => { calls++; } });
-  fixture.manager.askQueue = { stats: () => ({ activeRequests: 1, queuedRequests: 0 }) };
-  const bootstrap = fixture.manager.getBootstrap();
-  await assert.rejects(fixture.manager.start({ confirm: true, candidateSetDigest: bootstrap.candidateSetDigest,
-    authorizedRequestCount: bootstrap.authorizedRequestCount }), { code: 'provider_requests_not_drained' });
-  assert.equal(calls, 0);
+test('an answered trial whose proof cannot be saved reports the commit failure', async () => {
+  const fixture = createFixture({ accountCount: 1, qualifiedCount: 0 });
+  fixture.directory.applyKnowledgeAgentQualification = () => {
+    throw Object.assign(new Error('synthetic disk failure'), { code: 'ENOSPC' });
+  };
+  const run = await fixture.start('account-1');
+  const report = await fixture.manager.waitFor(run.runId);
+  assert.equal(report.status, 'failed');
+  assert.equal(report.usedRequests, 1);
+  assert.equal(report.commitApplied, false);
+  assert.equal(report.failureCategory, 'answered_not_saved');
+  assert.equal(report.failureStage, 'qualification_commit');
+  assert.deepEqual(fixture.directory.applied, []);
 });
-
-for (const [code, category] of [['account_store_operation_failed','local_persistence_failed'],['account_store_generation_conflict','local_generation_conflict'],['ENOSPC','local_persistence_failed']]) {
-  test(`successful synthetic answers followed by ${code} report local commit failure, not upstream rejection`,async()=>{
-    const fixture=createFixture({accountCount:1,qualifiedCount:0});
-    fixture.directory.recordKnowledgeAgentQualifications=()=>{throw Object.assign(new Error('synthetic storage fault'),{code});};
-    const b=fixture.manager.getBootstrap();const run=await fixture.manager.start({confirm:true,candidateSetDigest:b.candidateSetDigest,authorizedRequestCount:b.authorizedRequestCount});
-    const report=await fixture.manager.waitFor(run.runId);
-    assert.equal(report.status,'failed');assert.equal(report.usedRequests,7);assert.equal(report.commitApplied,false);
-    assert.equal(report.failureCategory,category);assert.equal(report.failureStage,'qualification_commit');assert.equal(fixture.directory.applied.length,0);
-  });
-}

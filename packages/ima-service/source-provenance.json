@@ -12,15 +12,15 @@
    "path": ".env.example",
    "sourceSha256": "5e18f53e20256c33dbd7bbc547115351b978a6bdcf57983b9e49bfcfe65eb469",
    "changed": true,
-   "sha256": "18637b505047d1e2bc20033678e09db17086d54e869b83c539b3c9fa1dbed2a9",
-   "reason": "数据路径改为绝对路径，去掉内部项目名；登记登录时保存设备信息的开关；登记 deep-ask 转任务的开关；登记续期先记录再发出的开关；配置设备文件即默认保存，显式 0 关闭"
+   "sha256": "bec7a41bec7ea13ebad229a1595773198ba5e537b19e5e2d4556bbfd584a6b1e",
+   "reason": "数据路径改为绝对路径，去掉内部项目名；登记登录时保存设备信息的开关；登记 deep-ask 转任务的开关；登记续期先记录再发出的开关；配置设备文件即默认保存，显式 0 关闭；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": ".env.provider-a.example",
    "sourceSha256": "e048c432ec759f8fb688e5668590c9c629ee4e977101058078725693b74e602a",
    "changed": true,
-   "sha256": "933d67a481927d8e5121289db689c829f13b57594d47873a7fa9bffa581995e9",
-   "reason": "数据路径改为绝对路径，去掉内部项目名；模型范围调度、登录拒绝停派及账号健康证据；同步容量实测后的弹性调度默认行为"
+   "sha256": "e024abf5524b278104be2ad2da27a4096933ec88f0f89c9b926960d8764e61f4",
+   "reason": "数据路径改为绝对路径，去掉内部项目名；模型范围调度、登录拒绝停派及账号健康证据；同步容量实测后的弹性调度默认行为；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": ".github/workflows/images.yml",
@@ -37,8 +37,8 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "3b7645d29cc46de1f7d3c2632172a8ea890b169743c05bffce106532184ddfbf",
-   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口；版本号改为 0.9.0-alpha.3；记录跟随官方模型的变更和离线验证范围；记录只读管理看板；模型范围调度、登录拒绝停派及账号健康证据；登记核心更新器；账号和任务双向查询及收据清理；记录调度层、兜底账号和性能测量；记录网站续接和调度兼容；记录 scoped Agent 文件卡片和断线答案恢复"
+   "sha256": "2308859e59abf059b33d0408cd3d47f5f26f368368a6f5082ce0973f344c95d6",
+   "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口；版本号改为 0.9.0-alpha.3；记录跟随官方模型的变更和离线验证范围；记录只读管理看板；模型范围调度、登录拒绝停派及账号健康证据；登记核心更新器；账号和任务双向查询及收据清理；记录调度层、兜底账号和性能测量；记录网站续接和调度兼容；记录 scoped Agent 文件卡片和断线答案恢复；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "Dockerfile",
@@ -128,8 +128,8 @@
    "path": "docs/ACCEPTANCE_TESTING.md",
    "sourceSha256": "083f43cd2f8b9faa175ec9187870a7c8c5348ae2ab1ca23b469df25738345eed",
    "changed": true,
-   "sha256": "7dce2f23f2c831dde8a7c2601818a241079c550c8279d940bae26d69c8f75375",
-   "reason": "更新 Node 安装命令；打包命令更新"
+   "sha256": "3bf63a6d8f27139fe2dec128792e6d73956f24fef90d23f917036cf3911d6ffb",
+   "reason": "更新 Node 安装命令；打包命令更新；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "docs/ACCOUNT_ENROLLMENT.md",
@@ -158,7 +158,10 @@
   },
   {
    "path": "docs/ADMIN_EXPERIENCE.md",
-   "sourceSha256": "c86f9668b6e25bbdbd3a8446db518f2345051370bffd235aa79c68ba861da2a5"
+   "sourceSha256": "c86f9668b6e25bbdbd3a8446db518f2345051370bffd235aa79c68ba861da2a5",
+   "sha256": "c6b01cd504cfc6397b1bb5817694affab6998fb03a8174e7a1313c805c92cd98",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "docs/ADMIN_OPERATIONS.md",
@@ -173,7 +176,10 @@
   },
   {
    "path": "docs/AIR_BOT_OVERLAY.md",
-   "sourceSha256": "81360123a8ca02d18b57440e124a1ddd29aa1f4712f2f280c4aaff0e165f96ac"
+   "sourceSha256": "81360123a8ca02d18b57440e124a1ddd29aa1f4712f2f280c4aaff0e165f96ac",
+   "sha256": "09da954ade5a783227141d909c20b7819dae5e7f5309400d36bea11dc4c2ee57",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "docs/AIR_QUEUE_CAPACITY.md",
@@ -189,7 +195,10 @@
   },
   {
    "path": "docs/BOT_COMPATIBILITY.md",
-   "sourceSha256": "63e688ef474b84924d6a7deec8421193d65ffba8a5f1e5224f786b6910f11772"
+   "sourceSha256": "63e688ef474b84924d6a7deec8421193d65ffba8a5f1e5224f786b6910f11772",
+   "sha256": "534376e660bfe3aee275104a559b20b38d5f9de1565643fbc0ece634b268b429",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "docs/BOT_MOUNTING.md",
@@ -203,8 +212,8 @@
    "path": "docs/DEPLOYMENT.md",
    "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
    "changed": true,
-   "sha256": "ff4ca1a95746e31693da706d2cf3b03ad26f75ade577f427280bd30c4054008a",
-   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌；说明监听地址；说明默认设备保存、独立接入结果和重新登录；指向 Linux 三容器部署说明"
+   "sha256": "ebaf01ea991b03adae6f2959dfa77e6e610e0147fece242f65d32897123345a2",
+   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌；说明监听地址；说明默认设备保存、独立接入结果和重新登录；指向 Linux 三容器部署说明；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "docs/DOCKER_BROWSER_ENROLLMENT.md",
@@ -217,8 +226,8 @@
    "path": "docs/DURABLE_QA_TASKS.md",
    "sourceSha256": "b6f4034419e975fc056e6b8db93b0f71bca252e324f6c68f7f92ed0503eb19d7",
    "changed": true,
-   "sha256": "3bb053d9f17c7e5e4086249dddf5d1eba88b77829a0512e3c84f9cfcac5b5c12",
-   "reason": "说明 deep-ask 转任务；账号和任务双向查询及收据清理；支持网站任务调度和原 Session 续接的合成验收"
+   "sha256": "8c354498bf2973d00a633b7f02b7868f86dd859d3b14422cc9259e754d3bd01e",
+   "reason": "说明 deep-ask 转任务；账号和任务双向查询及收据清理；支持网站任务调度和原 Session 续接的合成验收；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "docs/ELASTIC_ACCOUNT_SCHEDULING.md",
@@ -304,8 +313,8 @@
    "path": "docs/operations/README.md",
    "sourceSha256": "7e07bdac2eb063d2cfb4fbcfcac978cf031019baa7e42aa962fc26d3399f23c9",
    "changed": true,
-   "sha256": "2592389db61fb14825e2c3ec84c29682a29850f141eae16788df2cc7eb7b9c87",
-   "reason": "只修正链接或去掉品牌、内部项目名"
+   "sha256": "62020d2d61211c216ee540aadedf5db40e227b15f9f39a5a3c4677ef4e8a12cb",
+   "reason": "只修正链接或去掉品牌、内部项目名；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "docs/plans/provider-a-bot-default-imapy.md",
@@ -384,20 +393,29 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "6a68caa38f10a63639f2b8e348d4dbf3bf56e5a1ef8d7b140ab9aa800ff52816",
-   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录；模型范围调度、登录拒绝停派及账号健康证据；接入核心更新管理接口；账号和任务双向查询及收据清理；服务启动读取容量实测旁文件；记录服务生命周期、账号事件和回执清理"
+   "sha256": "142e843835cddbedc38e32911d53e049260a86e14d45a75f0b7bae9426d197eb",
+   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录；模型范围调度、登录拒绝停派及账号健康证据；接入核心更新管理接口；账号和任务双向查询及收据清理；服务启动读取容量实测旁文件；记录服务生命周期、账号事件和回执清理；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "public/admin-legacy.css",
-   "sourceSha256": "c334774771d4aa550061ed1dd10720f5a3a896e73aedbb93a139913108be651f"
+   "sourceSha256": "c334774771d4aa550061ed1dd10720f5a3a896e73aedbb93a139913108be651f",
+   "sha256": "c860d945eb02c8a302f1fc82da799d9f5e74223583eb3a2aaf2f47dbbc854768",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "public/admin-legacy.html",
-   "sourceSha256": "88e087aeca515265df75ac42295192ed7e8b30b26f6e51cabecc19ab9ae94dc3"
+   "sourceSha256": "88e087aeca515265df75ac42295192ed7e8b30b26f6e51cabecc19ab9ae94dc3",
+   "sha256": "882f24d5fa0b2ee1635a9109536f97933738f5119986f2749fd06a42342268fe",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "public/admin-legacy.js",
-   "sourceSha256": "11e84115ef8b082623de166c362506f4cc91a94a4d15a1088f89eb187032f4ab"
+   "sourceSha256": "11e84115ef8b082623de166c362506f4cc91a94a4d15a1088f89eb187032f4ab",
+   "sha256": "44dddd1dc8391cad6c14b8da59f05b28c81de5187bbc292c971a9420b1b063fa",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "public/admin-poller.js",
@@ -405,22 +423,31 @@
   },
   {
    "path": "public/admin-refined.css",
-   "sourceSha256": "1a45738f0bfa9d9c7078263913b23de06593b2f45a35dfe3c260e55a2b9d23ea"
+   "sourceSha256": "1a45738f0bfa9d9c7078263913b23de06593b2f45a35dfe3c260e55a2b9d23ea",
+   "sha256": "cbceb1b719dac77edf5905a272914876da6a160a0e27b2808ede578175609fc5",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "public/admin.css",
-   "sourceSha256": "95ce3cd2ef6b44d30201ecb09c8366393c156fbdbee2c16bfdf9297f06491c36"
+   "sourceSha256": "95ce3cd2ef6b44d30201ecb09c8366393c156fbdbee2c16bfdf9297f06491c36",
+   "sha256": "48e60eabb9ac97febb12b3a84e648f3450c25a38248179ba9b497d398a62f03d",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "public/admin.html",
-   "sourceSha256": "e6ec0fb9c4c94df1e7e18d45c6be94817a619da9ca19b95f213bc414845a6d4b"
+   "sourceSha256": "e6ec0fb9c4c94df1e7e18d45c6be94817a619da9ca19b95f213bc414845a6d4b",
+   "sha256": "bd446583437e8e625f0592a54cbc05f50dac74e172cbc962b5dc91d6d890e77b",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "public/admin.js",
    "sourceSha256": "24efa2326c871ee7056d1e3650801822afec107a62e4634480c15bf80199aad1",
    "changed": true,
-   "sha256": "d91db1328d52240b12e444e39fde96e45edd9007b148c324a6de1bc9410ba2cd",
-   "reason": "显示续期未确认并给出重新登录"
+   "sha256": "22960823dd4ea5fe1dc9d2650ef6fb6d3c27fde8acf03fe150e9691840afa996",
+   "reason": "显示续期未确认并给出重新登录；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "public/answer-markdown.js",
@@ -601,7 +628,10 @@
   },
   {
    "path": "scripts/operations/preview.js",
-   "sourceSha256": "d07ad4897e6407c77502f65a9e7fd1489d980f5fcb1a92e1c44ab619ba0cfbfd"
+   "sourceSha256": "d07ad4897e6407c77502f65a9e7fd1489d980f5fcb1a92e1c44ab619ba0cfbfd",
+   "sha256": "b42bba14752bef2e15627b6b6a8b388210b86908473b04161088bcdbd003348b",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "scripts/operations/status-server.js",
@@ -684,7 +714,10 @@
   },
   {
    "path": "scripts/verify-web-ui.cjs",
-   "sourceSha256": "00f9ec758a4b5c8eeabe4b9550166925c4b34b1c2f23b12c58c713c0be30c4d3"
+   "sourceSha256": "00f9ec758a4b5c8eeabe4b9550166925c4b34b1c2f23b12c58c713c0be30c4d3",
+   "sha256": "ddc8270ba5d3264c39b65a3f6c4fec7cc3087c5c154279ab59ce1ff05642d912",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/account-health.js",
@@ -705,12 +738,8 @@
    "path": "src/account-persistence-worker.js",
    "sourceSha256": "15362efd3fd5cd59a1822d319c749f7dff0de98629778394a9a47eb53eefc739",
    "changed": true,
-   "sha256": "39cf4e62bf09ff03ad7664264802d1ed45e4a5138e44bab8a2478c3a3ffedc62",
-   "reason": "模型范围调度、登录拒绝停派及账号健康证据"
-  },
-  {
-   "path": "src/account-pool-exercise.js",
-   "sourceSha256": "b7d3f234aafa47a99050ef7669ba2507dd9f5af1bdc8338774c00b8bb5294a7e"
+   "sha256": "9cd8d2ed9e534b233cb0d8d436fd7c2e7b0f4c40bfa2b0ea35cc455e4a0c4838",
+   "reason": "模型范围调度、登录拒绝停派及账号健康证据；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/account-store-fence.js",
@@ -730,15 +759,15 @@
    "path": "src/admin-routes.js",
    "sourceSha256": "05bb1ab1d36a30957e12106c3a5e0bec3a013a0d662e2e79a96f865988a840f2",
    "changed": true,
-   "sha256": "bdb7dcd41ed4b4d9a75ffa576b0f2d0752875cb94438634f1f0e2bad54ef7bad",
-   "reason": "开关打开时，删除账号一并删除它的设备信息；续期未确认只看标记，不写进账号库；接入只读管理看板及二维码禁缓存；接入时区参数；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；替换为有序兜底管理接口和指定账号试答；管理员容量实测 HTTP 接口；管理员服务历史接口"
+   "sha256": "8db802093c13dd3dfe85ef0a9255557d730a69b4a3f04d0d4c55ec46a59891f8",
+   "reason": "开关打开时，删除账号一并删除它的设备信息；续期未确认只看标记，不写进账号库；接入只读管理看板及二维码禁缓存；接入时区参数；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；替换为有序兜底管理接口和指定账号试答；管理员容量实测 HTTP 接口；管理员服务历史接口；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/air/account-directory.js",
    "sourceSha256": "6f92e498f9011687a038cf4d7544c1b4a04c1c818e1b58fb8a4aa063db97babd",
    "changed": true,
-   "sha256": "4ed47cc94f275dd7addd54beb06982be8c471253a02a4f1f1bce99d04f1f9cd6",
-   "reason": "账号保存失败互不影响，资格只绑定身份与知识库；重新登录时校验当前 AIR 知识库资格"
+   "sha256": "5e1ff1185e91f52eb66be6faa44c8c1caaf803f6097aa1c7c115b792ff0050b9",
+   "reason": "账号保存失败互不影响，资格只绑定身份与知识库；重新登录时校验当前 AIR 知识库资格；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/air/admin-eligibility.js",
@@ -746,7 +775,10 @@
   },
   {
    "path": "src/air/admin.js",
-   "sourceSha256": "69c5e810c5538100f3d84374cac465b3f51da09b9bf54a3ee811b9a70910a8b5"
+   "sourceSha256": "69c5e810c5538100f3d84374cac465b3f51da09b9bf54a3ee811b9a70910a8b5",
+   "sha256": "253804d49194204b2057538e6ebcda7e20089ea0015ad42730f7bf74f59a64a1",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/air/classic-knowledge-contract-proof.js",
@@ -779,8 +811,8 @@
    "path": "src/air/knowledge-agent-qualification-job.js",
    "sourceSha256": "da1ee00ddd146182e52a53978c1e21993442d1756bc3fbcf609f4e78f571820d",
    "changed": true,
-   "sha256": "2c9838016e3beb51b7ae77454589c1d98d149d1ce1e1d5fad40f1eb21b64a411",
-   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope.；记录机器人资格结果"
+   "sha256": "4b3523d8ef5fc9eeb9fbb10913c87564bc6b4d0537ed2d66e4566988774cac7c",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope.；记录机器人资格结果；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/air/knowledge-agent-qualification.js",
@@ -813,8 +845,8 @@
    "path": "src/air/startup.js",
    "sourceSha256": "b71d5eccba8770aff833f16678851e3b7b322df5d4e121304f7d5d6ccb08eaca",
    "changed": true,
-   "sha256": "061f75926ed7aac1798e581a94b7ef1f434cefa5be6a13496216da2de440b4ad",
-   "reason": "兜底账号的网页问答、知识库资格或运维证据"
+   "sha256": "29ffef7caac1375b7ed68a102fb6889387c376c2d80b88c8ac0b2bc21f1268bd",
+   "reason": "兜底账号的网页问答、知识库资格或运维证据；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/air/web-readiness.js",
@@ -834,8 +866,8 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "c9222c8173b0c921352836f43aff2c559a7fb41c693de62eed8df8c32914759d",
-   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态；普通提问到达即暂停容量实测探针；支持网站任务调度和原 Session 续接的合成验收；存储恢复通知传给历史记录；服务端回答清理、助手身份和问答发送证据。"
+   "sha256": "223642a7b64386d06e0658e3af4afe284e528d49061426f4e9f2ed2d2707eb3a",
+   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态；普通提问到达即暂停容量实测探针；支持网站任务调度和原 Session 续接的合成验收；存储恢复通知传给历史记录；服务端回答清理、助手身份和问答发送证据。；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/application-identity.js",
@@ -856,8 +888,8 @@
    "path": "src/async-account-directory.js",
    "sourceSha256": "1f2282366728acaa2815bc45ca99321a228fae4f25b914438dae542322021e7b",
    "changed": true,
-   "sha256": "88af62f35f6367ad042f7c6826a9410e14e324f39f8245ad3b32de1bf6c8e0b5",
-   "reason": "账号列表显示续期未确认；知识库 ID 改正后、重启之前不再写入新账号；模型范围调度、登录拒绝停派及账号健康证据"
+   "sha256": "9241d78100b15acdfc466483c91bb632482ec3f6a62f0ab812977ca951bb386b",
+   "reason": "账号列表显示续期未确认；知识库 ID 改正后、重启之前不再写入新账号；模型范围调度、登录拒绝停派及账号健康证据；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/auth-maintenance.js",
@@ -877,7 +909,10 @@
   },
   {
    "path": "src/bot-server-glue.js",
-   "sourceSha256": "870cfaf66d66c006740cd08f91ef255a6fbf0f657a5805688d240decbd97884c"
+   "sourceSha256": "870cfaf66d66c006740cd08f91ef255a6fbf0f657a5805688d240decbd97884c",
+   "sha256": "bb42c6db6c5ef09afba6e72615989d3a49f3734d0ec31c65eef32959fdf0ac47",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/chat-presentation.js",
@@ -890,8 +925,8 @@
    "path": "src/config.js",
    "sourceSha256": "8f821357be449629927cf98498dd31a7b053d690d675941b5710df1e00eebf5c",
    "changed": true,
-   "sha256": "618919fd2ddf9194ab33e1bf51be44321b6b1d69a8ace30fee9f83c2833b5340",
-   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关；内部令牌可由启动环境给出；新增监听地址设置；模型范围调度、登录拒绝停派及账号健康证据；默认启用弹性调度；配置设备文件时默认保存设备信息"
+   "sha256": "671369f8f9f527037f895636fdff7e5bf70c0acf0e490227b5eeb47a0ebaaf03",
+   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关；内部令牌可由启动环境给出；新增监听地址设置；模型范围调度、登录拒绝停派及账号健康证据；默认启用弹性调度；配置设备文件时默认保存设备信息；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/conversation-store.js",
@@ -1072,8 +1107,8 @@
    "path": "src/provider-a-release.js",
    "sourceSha256": "4cb73fe92956fb78ccd0b710625684b0de111b7718721e09aaec6859f4ad2f65",
    "changed": true,
-   "sha256": "f0812fc1efbf667166d70666ab0fc5e376fc1082996fff0bbaee406b62d53a6c",
-   "reason": "生成的数据路径改为绝对路径，并写出演练报告路径；新装配置可写入监听地址"
+   "sha256": "15297b861976705f9a205f0f19e2140a30db63f602be352ff4717b36537c585e",
+   "reason": "生成的数据路径改为绝对路径，并写出演练报告路径；新装配置可写入监听地址；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "src/rate-limit.js",
@@ -1238,10 +1273,6 @@
    "sourceSha256": "c8e4965592db73b8d9171c92e06ab36f90b04b81cd01176cbce7c28da52693cc"
   },
   {
-   "path": "test/account-pool-exercise.test.js",
-   "sourceSha256": "fc66fd45fb6f86c830bed946f2a3865f0aabd9b0623f938840ca5698cfa1c049"
-  },
-  {
    "path": "test/account-transfer.test.js",
    "sourceSha256": "369ca262193caf1a2fd401a1dcf3a722f5999a4f6dd748b41b135ee537a125bd",
    "changed": true,
@@ -1254,7 +1285,10 @@
   },
   {
    "path": "test/admin-experience.test.js",
-   "sourceSha256": "67666008b6ad2c7474b910227cfa79c5fffebd69af3b16d5981d2c8994a64eb3"
+   "sourceSha256": "67666008b6ad2c7474b910227cfa79c5fffebd69af3b16d5981d2c8994a64eb3",
+   "sha256": "c19b0df76300d68d1c58f5133cf75860818aa03dc45b905739b6ecb18ef6f989",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/admin-ui.test.js",
@@ -1264,8 +1298,8 @@
    "path": "test/air-admin-consent.test.js",
    "sourceSha256": "4797e448931261bd0ff7c8f71f5f280b61a42f4adfad5606d694c76733e25991",
    "changed": true,
-   "sha256": "a8ea0e3dc38f3045853d5e4f9b2bf941f2d8ee15913a9be82d3e49b340b2c8a2",
-   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
+   "sha256": "eb82f5b0a4c4a89187592d4eb0963c9420e52552689b93c2af354f003611fa73",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope.；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/air-classic-knowledge-contract-proof.test.js",
@@ -1285,7 +1319,10 @@
   },
   {
    "path": "test/air-knowledge-agent-qualification-job.test.js",
-   "sourceSha256": "3e5edb7874fa1666c037cccc7452929c5299a15c3d72f809f84643c3c5e054ff"
+   "sourceSha256": "3e5edb7874fa1666c037cccc7452929c5299a15c3d72f809f84643c3c5e054ff",
+   "sha256": "ed72f5bafa3cbd31bcf7c2f845cb7877509e89a2a53d6ce513607abf6902f765",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/air-protocol-diagnostic-recorder.test.js",
@@ -1303,15 +1340,15 @@
    "path": "test/air-runtime.test.js",
    "sourceSha256": "cefae1daa14fdcab1661d97d74a8c8458536f3ac206a898ee69e2a1e439e99f0",
    "changed": true,
-   "sha256": "e43b5604656f93fe70f0ba0841395a345c0ad04e6ea8bbe09525795ed76d6fe8",
-   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
+   "sha256": "d322a08bac6f64197699e417a6a57ba895c38d7e2c6b3aeabbd0e628e69790ee",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope.；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/air-startup-acceptance.test.js",
    "sourceSha256": "fddf5e17779c43bf954a328c6e1b7a809531ca95b0ba1bc8f28e139f75c91e34",
    "changed": true,
-   "sha256": "b71082528ee13c0d750bd19701ce4240b709d35e7d9ce7852724339046851c60",
-   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口；镜像与单独安装的布局带上 ima-login；带上 ima-dispatch；按默认启动间隔检查五个账号重新可用"
+   "sha256": "1046a9335605eab49b6a88631fac87bb2edf65e45602b9eaac0725fe42c2eb00",
+   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口；镜像与单独安装的布局带上 ima-login；带上 ima-dispatch；按默认启动间隔检查五个账号重新可用；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/answer-markdown.test.js",
@@ -1332,8 +1369,8 @@
    "path": "test/app.test.js",
    "sourceSha256": "106b6b9bafd8abbe605d03f6e073c904ae2c8f51173248193eadc63b907c083e",
    "changed": true,
-   "sha256": "d7b8bb86f1129fabdbd2234dc50dd351a402f80fb9128205c4916d78bb2a6e23",
-   "reason": "只改额度错误类的引用路径；模型范围调度、登录拒绝停派及账号健康证据；合成验收覆盖回答清理、固定介绍或原发送文字的找回。"
+   "sha256": "05e931f25e3c8488105ce0b1e279b8307f4b24c8cce9105bcf1065ecd00210d1",
+   "reason": "只改额度错误类的引用路径；模型范围调度、登录拒绝停派及账号健康证据；合成验收覆盖回答清理、固定介绍或原发送文字的找回。；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/application-identity.test.js",
@@ -1351,8 +1388,8 @@
    "path": "test/async-account-directory.test.js",
    "sourceSha256": "21ef1db00c6a2c70be1b1730fbd796a57041d25595a42da673b4b37fb231f88b",
    "changed": true,
-   "sha256": "cce3116a8a35c30a65b8cfae6c42a4aeb7f748dfe20103c818fe50b05dfa8d98",
-   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope."
+   "sha256": "56eaa1a33185c3ee5f04ed19352eb5f85c8715aa080fae62bb24f50e716263b2",
+   "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope.；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/auth-maintenance.test.js",
@@ -1384,8 +1421,8 @@
    "path": "test/bot-mount.test.js",
    "sourceSha256": "522a07ede7070a2e4f6c673c92eb7013da06bc3f20be4e3ff459a8ed4bdd778d",
    "changed": true,
-   "sha256": "95430c1ceab4ef314892384efdd5e50af25a93aa593def3849cafb1533596f6c",
-   "reason": "可在打开开关后整份重跑"
+   "sha256": "9f4bff0f8d56ea6c4e6014d525af3bd4d5e31669af609a742d79680c461ed123",
+   "reason": "可在打开开关后整份重跑；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/bot-recent-context.test.js",
@@ -1393,7 +1430,10 @@
   },
   {
    "path": "test/bot-server-glue.test.js",
-   "sourceSha256": "0e6e0e1e5874422bb2f2f331d761b4570fe35bba349a7d50cd42d3699644f223"
+   "sourceSha256": "0e6e0e1e5874422bb2f2f331d761b4570fe35bba349a7d50cd42d3699644f223",
+   "sha256": "9e93ef97a5df2a94f39e90df3b9ee6a433213ee96d2ad15b861246e255d8b6b4",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/chat-controls.test.js",
@@ -1428,7 +1468,10 @@
   },
   {
    "path": "test/config.test.js",
-   "sourceSha256": "398b4981503803d6b566f41479b879cfb5dbda5345306992426dcd127d99565b"
+   "sourceSha256": "398b4981503803d6b566f41479b879cfb5dbda5345306992426dcd127d99565b",
+   "sha256": "faba0747131ae96ce46250c6de368df601ae6e64b2856a85c0688bc334120eac",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/context-reference-sources.test.js",
@@ -1592,7 +1635,10 @@
   },
   {
    "path": "test/operations/admin-ui.test.js",
-   "sourceSha256": "e47a7a80d5b188cdf8de4d590b750fc67c1bac6ead4698c96e3ecba9033a3388"
+   "sourceSha256": "e47a7a80d5b188cdf8de4d590b750fc67c1bac6ead4698c96e3ecba9033a3388",
+   "sha256": "a8a3eec07a4454cbb8acefdb5d046ab3d52fbaf9735bd21abb7d0adc8f6737b4",
+   "changed": true,
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/operations/history.test.js",
@@ -1853,7 +1899,7 @@
   {
    "path": "src/ops/state-files.js",
    "reason": "数据清单与只读核对；登记私有容量实测文件；服务历史纳入安装状态的备份恢复",
-   "sha256": "eecac56d6c6b23c66a8fe236e582286e765124cc4a98cdd49509cc22e98c0979"
+   "sha256": "90534f10166ef19181c5d15b539ef69c4738137902ce810a3357ff3b52c69e70"
   },
   {
    "path": "src/ops/service-config.js",
@@ -1952,7 +1998,7 @@
   {
    "path": "test/first-run.test.mjs",
    "reason": "新安装的监听范围，以及未填知识库 ID 时的启动和拒绝；验证新安装的事件、服务历史和回执",
-   "sha256": "579f43c8143e185b3b77d54753c71590d1f5ae99605e7710896f4356538d574f"
+   "sha256": "9c350c09df626451ebb232820223f02faa9eb3ba9e4988e835bc77c63db315dc"
   },
   {
    "path": "src/ops/lock-owner.js",
@@ -2417,6 +2463,17 @@
    "paths": [
     ".dockerignore"
    ]
+  },
+  {
+   "reason": "移除账号池并发演练功能和专属测试",
+   "paths": [
+    "src/account-pool-exercise.js",
+    "test/account-pool-exercise.test.js"
+   ],
+   "sourceSha256": {
+    "src/account-pool-exercise.js": "b7d3f234aafa47a99050ef7669ba2507dd9f5af1bdc8338774c00b8bb5294a7e",
+    "test/account-pool-exercise.test.js": "fc66fd45fb6f86c830bed946f2a3865f0aabd9b0623f938840ca5698cfa1c049"
+   }
   }
  ]
 }

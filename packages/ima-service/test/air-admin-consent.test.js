@@ -22,20 +22,16 @@ async function fixture(t, { air = true, disabled = false } = {}) {
       applied.push({ proof, activateEnrollment: binding.activateEnrollment });
       account.runtime.knowledgeAgentQualification = proof;
     },
-    recordKnowledgeAgentQualifications(entries) { applied.push(...entries); },
   };
-  const runner = count => async ({ beforeRequest, onRequest, onObservation }) => {
-    for (let i = 0; i < count; i++) {
-      beforeRequest(); onRequest(); calls.push(count === 1 ? 'basic' : 'advanced');
-      onObservation({ phase: i ? 'matrix' : 'smoke', passed: true });
-    }
-    return { passed: true, requests: count, terminals: count, passedModes: count === 1 ? 1 : 6,
-      knowledgeSources: 1, webSources: count === 1 ? 0 : 1, unknownSources: 0, totalMs: 1 };
+  const runner = async ({ onRequest }) => {
+    onRequest();
+    calls.push('basic');
+    return { passed: true, requests: 1, terminals: 1, passedModes: 1,
+      knowledgeSources: 1, webSources: 0, unknownSources: 0, totalMs: 1 };
   };
   const manager = new KnowledgeAgentQualificationManager({ accountDirectory: directory,
     pool: { stats: () => ({}), syncAccounts() {} },
-    askQueue: { stats: () => ({ activeRequests: 0, queuedRequests: 0 }) },
-    questionBank: { knowledge: 'Synthetic only' }, basicRunner: runner(1), runner: runner(7),
+    questionBank: { knowledge: 'Synthetic only' }, basicRunner: runner,
     reportStore: new KnowledgeAgentQualificationReportStore({ persist: false }) });
   const config = { qaProvider: 'ima-web-agent', security: { adminToken: 'your-synthetic-admin' },
     webAgent: { sharedKnowledgeBaseId: 'synthetic-kb' } };
@@ -56,20 +52,18 @@ async function fixture(t, { air = true, disabled = false } = {}) {
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    return { status: response.status, body: await response.json() };
+    return { status: response.status, body: response.headers.get('content-type')?.includes('application/json') ? await response.json() : await response.text() };
   };
   const start = body => request(`/api/admin/accounts/${account.id}/qualification`, body);
   return { request, start, manager, calls, applied };
 }
 
-test('Air bootstrap advertises basic enrollment consent without replacing batch or generic metadata', async t => {
+test('Air bootstrap advertises basic enrollment consent and keeps generic metadata', async t => {
   const air = await fixture(t);
   const { body, status } = await air.request('/api/admin/bootstrap');
   assert.equal(status, 200);
   assert.deepEqual(body.enrollment.qualification, { required: true, automatic: true, requestsPerTarget: 1 });
   assert.equal(body.enrollment.authorizationProtocol, 'shared_library_membership_v1');
-  assert.equal(body.qualification.requestsPerTarget, 7);
-  assert.equal(body.qualification.authorizedRequestCount, 7);
   const generic = await fixture(t, { air: false });
   const ordinary = (await generic.request('/api/admin/bootstrap')).body;
   assert.equal(Object.hasOwn(ordinary.enrollment, 'qualification'), false);
@@ -90,21 +84,21 @@ test('old Air UI no-mode single-account consent dispatches exactly one basic req
   assert.equal(f.applied[0].activateEnrollment, true);
 });
 
-test('explicit advanced retains seven requests; batch no-mode still uses its existing seven-request budget', async t => {
-  for (const batch of [false, true]) {
-    const f = await fixture(t);
-    const bootstrap = f.manager.getBootstrap();
-    const response = batch ? await f.request('/api/admin/qualifications', { confirm: true,
-      authorizedRequestCount: 7, candidateSetDigest: bootstrap.candidateSetDigest })
-      : await f.start({ mode: 'advanced', confirm: true, authorizedRequestCount: 7 });
-    assert.equal(response.status, batch ? 201 : 202);
-    const run = response.body[batch ? 'run' : 'qualification'];
-    const report = await f.manager.waitFor(run.runId);
-    assert.equal(report.status, 'succeeded');
-    assert.equal(report.authorizedRequests, 7);
-    assert.equal(report.usedRequests, 7);
-    assert.deepEqual(f.calls, Array(7).fill('advanced'));
-  }
+test('retired batch qualification route no longer dispatches', async t => {
+  const f = await fixture(t);
+  const { body } = await f.request('/api/admin/bootstrap');
+  const response = await f.request('/api/admin/qualifications', { confirm: true,
+    authorizedRequestCount: 7, candidateSetDigest: body.qualification.candidateSetDigest });
+  assert.equal(response.status, 404);
+  assert.deepEqual(f.calls, []);
+});
+
+test('single-account advanced qualification is rejected before dispatch', async t => {
+  const f = await fixture(t);
+  const response = await f.start({ mode: 'advanced', confirm: true, authorizedRequestCount: 7 });
+  assert.equal(response.status, 400);
+  assert.equal(response.body.code, 'qualification_mode_invalid');
+  assert.deepEqual(f.calls, []);
 });
 
 test('Air single-account invalid budgets, absent consent and unknown modes dispatch nothing', async t => {
