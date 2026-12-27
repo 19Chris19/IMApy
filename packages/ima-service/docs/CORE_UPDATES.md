@@ -8,7 +8,7 @@
 
 ```sh
 node /opt/imapy-bootstrap/package/packages/ima-service/bin/imapy-manager.js setup \
-  --home /var/lib/imapy-manager --archive /opt/imapy-bootstrap/imapy-service-0.9.0-alpha.5.tgz \
+  --home /var/lib/imapy-manager --archive /opt/imapy-bootstrap/imapy-service-0.9.0-alpha.6.tgz \
   --config /var/lib/imapy-data/service.env
 ```
 
