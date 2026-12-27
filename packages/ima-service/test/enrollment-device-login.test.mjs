@@ -36,10 +36,14 @@ function loginBrowser(userAgent = 'SyntheticBrowser/1 (Device; Test)') {
       const location = { origin: 'https://ima.qq.com' }, navigator = { userAgent };
       const scope = { location, navigator, localStorage: { getItem: () => who && JSON.stringify(accountInfo()) },
         performance: { getEntriesByType: () => (who?.modules || []).map(name => ({ name })) },
-        importModule: async () => { signings.push(who.uid); return { default: class {
-          async getQimei36() { return { h38: who.q36 }; }
-          getUSKeySync() { return who.uskey; }
-        } }; } };
+        importModule: async () => {
+          signings.push(who.uid);
+          class SDK {
+            async getQimei36() { return { h38: who.q36 }; }
+            getUSKeySync() { return who.uskey; }
+          }
+          return who.wrappedModule ? { renamed: { get default() { return SDK; } } } : { default: SDK };
+        } };
       return new Function(...Object.keys(scope), `return ${expression.replace('await import(', 'await importModule(')}`)(...Object.values(scope));
     },
   };
@@ -168,6 +172,20 @@ for (const on of [false, true]) {
     assert.equal(each.stored().find(entry => entry.principalFingerprint === each.accountDirectory.getAccount('old').principalFingerprint).deviceInfo.uskey, 'USKEY-OLD');
   });
 }
+
+test('new sign-in: the wrapped device module saves the login and its own device information', async t => {
+  const each = setup(t, true), result = await each.login(person('A', { wrappedModule: true }));
+  assert.deepEqual({ state: result.state, failure: result.diagnostics.lastFailure?.code }, { state: 'completed', failure: undefined });
+  assert.equal(result.result.login, 'saved');
+  const account = each.accountDirectory.getAccount(result.account.id);
+  const [device] = each.stored();
+  assert.equal(device.principalFingerprint, account.principalFingerprint);
+  assert.equal(device.clientIdentity['IMA-Q36'], 'Q36-A');
+  assert.equal(device.deviceInfo.uskey, 'USKEY-A');
+  assert.match(device.deviceInfo.uskey_bus_infos_input, /^Q36-A_\d+$/u);
+  assert.equal(each.ready('synthetic'), true);
+  assert.deepEqual(each.browsers[0].context.blocked, ['https://ima.qq.com/cgi-bin/assistant/qa*']);
+});
 
 test('device capture timeout preserves the saved login and reports incomplete enrollment', async t => {
   const each = setup(t, true, { deviceCaptureTimeoutMs: 200 });

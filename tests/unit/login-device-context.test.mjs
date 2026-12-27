@@ -4,12 +4,35 @@ import fs from 'node:fs/promises';
 import { chromiumLoginDriver } from '../../packages/ima-login/src/browser-login.mjs';
 import { createLoginCapture } from '../../packages/ima-login/src/login-capture.mjs';
 import { credentialHeaders, normalizeCredentials } from '../../packages/ima-login/src/credentials.mjs';
-import { assertDeviceModuleURL, observedClientCarrier } from '../../packages/ima-login/src/login-device-context.mjs';
+import { assertDeviceModuleURL, deviceCaptureExpression, observedClientCarrier } from '../../packages/ima-login/src/login-device-context.mjs';
 import { createPersonalAuth } from '../../packages/ima-runtime/src/personal-auth.mjs';
 import { createPersonalClient } from '../../packages/ima-runtime/src/personal-client.mjs';
 import { fixture } from '../helpers/auth-fixture.mjs';
 import { makeUpstream, kb } from '../helpers/sdk-fixture.mjs';
 import { loginBrowserMock, accountInfo, clientIdentity, deviceInfo, userAgent } from '../helpers/login-browser.mjs';
+
+const syntheticModuleURL = 'https://static.ima.qq.com/assets/qimeisdk-SYNTHETIC.js';
+const sdkSource = `class SDK {
+  async getQimei36() { return { h38: 'SYNTHETIC_Q36', q36: 'SYNTHETIC_OTHER_Q36' }; }
+  getUSKeySync() { return 'SYNTHETIC_USKEY\\u0001'; }
+}`;
+const namespaceExport = name => `export const ${name} = { get default() { return SDK; } };`;
+
+for (const [name, exports, succeeds] of [
+  ['old default export', 'export default SDK;', true],
+  ['default export with other candidates', 'export default SDK; export const a = { default: class {} };', true],
+  ['wrapped export named t', namespaceExport('t'), true],
+  ['wrapped export renamed by the bundler', namespaceExport('renamed') + 'export const other = { default: () => {} };', true],
+  ['no constructor', 'export const a = { default: () => {} };', false],
+  ['two constructor candidates', namespaceExport('first') + namespaceExport('second'), false],
+]) test(`device capture expression handles ${name}`, async () => {
+  const moduleURL = 'data:text/javascript,' + encodeURIComponent(sdkSource + exports);
+  const expression = deviceCaptureExpression(syntheticModuleURL)
+    .replace(JSON.stringify(syntheticModuleURL), JSON.stringify(moduleURL));
+  const capture = new Function('location', 'navigator', 'Date', `return ${expression}`);
+  const value = await capture({ origin: 'https://ima.qq.com' }, { userAgent }, { now: () => 2000 });
+  assert.deepEqual(value, succeeds ? { origin: 'https://ima.qq.com', userAgent, q36: clientIdentity['IMA-Q36'], deviceInfo } : null);
+});
 
 test('opt-in device timeout returns login only after rechecking the same identity', async () => {
   const origin = 'https://ima.qq.com';

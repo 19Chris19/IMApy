@@ -124,26 +124,16 @@ async function captureFirstPartyClientContext(options = {}) {
       { timeout: options.timeoutMs },
     );
     const qimeiUrl = String(await qimeiResource.jsonValue());
-    assertQimeiResource(qimeiUrl);
-    const value = await page.evaluate(async ({ moduleUrl }) => {
-      const qimeiModule = await import(moduleUrl);
-      const qimei = new qimeiModule.default({
-        appKey: '0WEB0698R9XOG65A',
-        disableDebugger: true,
-        disableConsoleDetection: true,
-      });
-      const { h38 } = await qimei.getQimei36();
-      const busInput = `${h38}_${Date.now()}`;
-      return {
-        q36: h38,
-        userAgent: navigator.userAgent,
-        deviceInfo: {
-          uskey: qimei.getUSKeySync('7800236', h38, busInput),
-          uskey_bus_infos_input: busInput,
-        },
-      };
-    }, { moduleUrl: qimeiUrl });
+    const { deviceCaptureExpression } = await import('../../../ima-login/src/login-device-context.mjs');
+    let expression;
+    try {
+      expression = deviceCaptureExpression(qimeiUrl);
+    } catch {
+      throw contextError('ima_client_context_capture_failed');
+    }
+    const value = await page.evaluate(expression);
     if (unexpectedQa) throw contextError('ima_client_context_unexpected_qa');
+    if (!value) throw contextError('ima_client_context_capture_failed');
     const identity = await waitForObservedIdentity(identityObserver, options.timeoutMs);
     identityObserver.close();
     if (
@@ -172,21 +162,6 @@ async function waitForObservedIdentity(observer, timeoutMs) {
   }
   observer.close();
   throw contextError('ima_client_context_identity_timeout');
-}
-
-function assertQimeiResource(value) {
-  let parsed;
-  try {
-    parsed = new URL(value);
-  } catch {
-    throw contextError('ima_client_context_capture_failed');
-  }
-  if (
-    parsed.origin !== 'https://static.ima.qq.com'
-    || !/\/qimeisdk-[A-Za-z0-9_-]+\.js$/u.test(parsed.pathname)
-  ) {
-    throw contextError('ima_client_context_capture_failed');
-  }
 }
 
 function normalizeFirstPartyClientContext(value) {

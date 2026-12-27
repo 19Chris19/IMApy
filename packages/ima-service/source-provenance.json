@@ -37,7 +37,7 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "5744e265a86c5c344669ddc2dc75618d8260290df9b05665296ed6094f7802a7",
+   "sha256": "383f652b1b08f035b3770c40cf321e16f2cec7f7d86ff445cbd5539e49255d91",
    "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口；版本号改为 0.9.0-alpha.3；记录跟随官方模型的变更和离线验证范围；记录只读管理看板；模型范围调度、登录拒绝停派及账号健康证据；登记核心更新器；账号和任务双向查询及收据清理；记录调度层、兜底账号和性能测量；记录网站续接和调度兼容；记录 scoped Agent 文件卡片和断线答案恢复；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -798,7 +798,10 @@
   },
   {
    "path": "src/air/ima-first-party-client-context.js",
-   "sourceSha256": "165a74bb43ffeef57b3ee4c07986205595dffd3d17ab61a664660fb661112806"
+   "sourceSha256": "165a74bb43ffeef57b3ee4c07986205595dffd3d17ab61a664660fb661112806",
+   "changed": true,
+   "sha256": "ea678257690b03b60a583937da80da54ec1a029ba277e1b3a49efba25514ed7e",
+   "reason": "复用扫码设备提取，兼容官网新版模块与聊天资源地址"
   },
   {
    "path": "src/air/ima-web-agent-client.js",
@@ -1315,7 +1318,10 @@
   },
   {
    "path": "test/air-ima-first-party-client-context.test.js",
-   "sourceSha256": "a5fa3eac736af20347b6fb31fb880cfb1acf8fc1793dca4bde8d8ae096587a7c"
+   "sourceSha256": "a5fa3eac736af20347b6fb31fb880cfb1acf8fc1793dca4bde8d8ae096587a7c",
+   "changed": true,
+   "sha256": "84516c502f8b42572a78b9dc1cc45fd05758bd95c6300f61eedf933379df1cd1",
+   "reason": "合成验证 AIR 从两个官网资源地址读取新版设备模块"
   },
   {
    "path": "test/air-knowledge-agent-qualification-job.test.js",
@@ -1965,7 +1971,8 @@
   },
   {
    "path": "test/enrollment-device-login.test.mjs",
-   "reason": "新旧两条登录路径的合成测试"
+   "reason": "新旧两条登录路径的合成测试，含新版设备模块扫码保存",
+   "sha256": "0cf0784f1578fdbc5f6d350c000b927d42811cf8bb1f955800687e42782cf1a4"
   },
   {
    "path": "test/enrollment-device-login-browser.test.js",
