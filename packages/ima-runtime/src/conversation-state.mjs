@@ -24,7 +24,7 @@ export function preserveCoreEvidence(result, done, citationMap) {
 }
 export function createConversationState({ taskId, afterEventId = 0, limit = 100, knowledgeScopeRef = '' } = {}) {
   const tasks = new Map(), page = [], parts = [], steps = new Map();
-  const privateEvidence = knowledge.createAccumulator(knowledgeScopeRef);
+  let privateEvidence = knowledge.createAccumulator(knowledgeScopeRef);
   let checkpoint = null, principal = null, activeTaskId = null, creationPending = false, blocked = false;
   let answerBytes = 0, sources = [], citationMap = {}, suggestions = [], done = null, failureReason = null;
   function collect(id, event, eventId) {
@@ -51,6 +51,25 @@ export function createConversationState({ taskId, afterEventId = 0, limit = 100,
       return;
     }
     const task = tasks.get(record.taskId);
+    if (record.kind === 'answer_recovered') {
+      const pending = checkpoint?.attempts.at(-1), next = normalizeCheckpoint(record.checkpoint);
+      const last = next?.attempts.at(-1), answer = record.answer;
+      if (!task || (activeTaskId !== record.taskId && !(activeTaskId === null && task.status === 'indeterminate')) ||
+        creationPending || checkpoint?.kind !== 'scoped_agent' || pending?.status !== 'pending' || pending.clientId !== record.taskId ||
+        !core.isScopedAgentCheckpointTransition(checkpoint, next) || last?.status !== 'succeeded' ||
+        typeof answer !== 'string' || !answer || Buffer.byteLength(answer) > LIMITS.answerBytes || hash(answer) !== last.answerDigest ||
+        record.done?.type !== 'done' || record.done.complete !== true) fail('conversation_completion_invalid');
+      checkpoint = next; blocked = false; activeTaskId = null;
+      task.status = 'succeeded'; task.failureReason = null; task.recovered = true;
+      task.answerBytes = Buffer.byteLength(answer); delete task.hash;
+      if (record.taskId === taskId) {
+        parts.length = 0; sources = []; citationMap = {}; suggestions = []; steps.clear(); failureReason = null;
+        privateEvidence = knowledge.createAccumulator(knowledgeScopeRef);
+        parts.push(answer);
+      }
+      collect(record.taskId, { ...record.done, answerReplaced: true }, ++task.eventCount);
+      return;
+    }
     if (!task || activeTaskId !== record.taskId) fail('conversation_record_invalid');
     if (record.kind === 'session_creating') {
       if (checkpoint || creationPending) fail('conversation_record_invalid'); creationPending = true;
@@ -111,6 +130,7 @@ export function createConversationState({ taskId, afterEventId = 0, limit = 100,
       const knowledgeCitations = projectKnowledgeCitations({ evidence: privateEvidence.snapshot(result.answer),
         knowledgeBaseId: request.knowledgeBaseId, citationMap: result.citationMap, answer: result.answer });
       return { taskId: descriptor.id, conversationId: descriptor.conversationId, status,
+        ...(task?.recovered ? { recovery: { status: 'answered' } } : {}),
         result: { ...result, ...(knowledgeCitations ? { knowledgeCitations } : {}) },
         events: page.map(event => ({ ...event, taskId: descriptor.id, conversationId: descriptor.conversationId })),
         lastEventId: publicTask.lastEventId,

@@ -13,22 +13,16 @@ async function pair(t,app) {
   const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(a);await client.connect(b);
   t.after(async()=>{await client.close();await server.close();});return client;
 }
-test('MCP upload schema, authorization annotations, async receipt and accurate local status',async t=>{
-  const f=await uploadFixture(t),client=await pair(t,createLocalApplication(f.options)),input=await f.request();
-  const tools=(await client.listTools()).tools;assert.equal(tools.length,17);
-  assert.equal(tools.find(x=>x.name==='ima_upload_plan').annotations.openWorldHint,false);
-  const tool=tools.find(x=>x.name==='ima_upload_batch');assert.equal(tool.annotations.readOnlyHint,false);assert.equal(tool.annotations.idempotentHint,false);
-  const plan=await client.callTool({name:'ima_upload_plan',arguments:input});assert.equal(plan.structuredContent.networkUsed,false);
-  assert.equal('path' in plan.structuredContent.files[0],false);assert.equal(f.mock.calls.length,0);
-  const rejected=await client.callTool({name:'ima_upload_batch',arguments:{...input,url:'https://synthetic.invalid',cookie:'SYNTHETIC_DO_NOT_LOG'}});
-  assert.equal(rejected.isError,true);assert.doesNotMatch(JSON.stringify(rejected),/SYNTHETIC_DO_NOT_LOG/);assert.equal(f.mock.calls.length,0);
-  const receipt=await client.callTool({name:'ima_upload_batch',arguments:input});assert.equal(receipt.isError,undefined);
-  assert.equal(receipt.structuredContent.upstreamSubmissionConfirmed,false);
-  let status;
-  for(let n=0;n<100;n++) { status=(await client.callTool({name:'ima_upload_status',arguments:{batchId:receipt.structuredContent.batchId}})).structuredContent;
-    if(status.complete)break;await new Promise(r=>setTimeout(r,10)); }
-  assert.equal(status.status,'succeeded');assert.equal(status.retrievalVerified,false);
-  assert.equal(f.mock.calls.filter(x=>x==='register').length,1);
+test('MCP hides all six upload tools and calls cannot start a batch', async t => {
+  const f = await uploadFixture(t), client = await pair(t, createLocalApplication(f.options));
+  const tools = (await client.listTools()).tools;
+  assert.equal(tools.length, 11);
+  assert.ok(tools.every(tool => !tool.name.startsWith('ima_upload_')));
+  for (const suffix of ['plan', 'batch', 'status', 'reconcile', 'resume', 'cancel']) {
+    const result = await client.callTool({ name: 'ima_upload_' + suffix, arguments: {} });
+    assert.equal(result.isError, true);
+  }
+  assert.deepEqual(f.mock.calls, []);
 });
 
 test('CLI plan/start/status share SDK and retain local output instead of automatic retry',async t=>{
@@ -43,11 +37,11 @@ test('CLI plan/start/status share SDK and retain local output instead of automat
   const replay=await cli(['upload','start','--input',file]);assert.equal(replay.value.replayed,true);assert.deepEqual(f.mock.calls,before);
 });
 
-test('candidate upload discovery / plan do not authorize IMA calls on an unconfigured profile',async t=>{
+test('hidden upload tools cannot initialize an unconfigured profile',async t=>{
   const f=await uploadFixture(t),stateDir=path.join(f.parent,'not-created'),input=await f.request();
   const client=await pair(t,createLocalApplication({stateDir,profile:'blank',uploadProtocolFactory:()=>{throw Error('forbidden');}}));
   const capabilities=(await client.callTool({name:'ima_capabilities',arguments:{}})).structuredContent;
   assert.equal(capabilities.uploadContract.liveAdapterEnabled,false);
-  assert.equal((await client.callTool({name:'ima_upload_plan',arguments:input})).isError,undefined);
+  assert.equal((await client.callTool({name:'ima_upload_plan',arguments:input})).isError,true);
   await assert.rejects(fs.stat(stateDir),{code:'ENOENT'});
 });

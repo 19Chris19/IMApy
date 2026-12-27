@@ -1,129 +1,173 @@
 # 使用 IMApy
 
-需要 Node.js 22。首次扫码已验证 macOS 图形桌面及已安装的 Chrome、Edge 或 Chromium；Windows 实验适配与单独验收边界见 [Windows 说明](WINDOWS.md)。
-本预览版没有公开 npm 包；请使用同一交付清单内的安装包，并核对 SHA-256。
+需要 Node.js 22。从发布页下载同一批交付文件，在下载目录校验并安装：
 
-## 安装与本地检查
-
-在解压后的交付目录执行校验，再安装到自己选择的目录：
-
-```sh
+~~~sh
 shasum -a 256 -c SHA256SUMS
 npm install --offline --ignore-scripts --omit=dev --no-audit --no-fund \
   --update-notifier=false --prefix "$HOME/.local/opt/imapy-alpha" \
   ./ima-local-standalone-0.1.0-alpha.3.tgz
-```
-
-以下 `ima-local` 指安装目录中的 `node_modules/.bin/ima-local`，请将该目录加入 PATH，
-或直接使用完整路径。安装不自动注册 Agent、不下载浏览器、不登录、不发问。
-
-```sh
-ima-local --version
+export PATH="$HOME/.local/opt/imapy-alpha/node_modules/.bin:$PATH"
 ima-local doctor --local --json
-ima-local status --profile personal --json
-ima-local capabilities --json
-```
+~~~
 
-这些命令不向 IMA 发请求，不创建 profile。`ready=false` 是保守候选字段；结合
-`readiness` 与历史 `acceptanceEvidence` 理解状态，不为消除提示自动提问。
+安装只写入所选目录。按工作方式选入口：
 
-## 人工登录与维护
+| 入口 | 适合 |
+| --- | --- |
+| SDK | Node.js 应用和脚本，通过函数读取任务、答案和引用 |
+| CLI | 终端、自动化脚本、流式输出和私有文件导出 |
+| MCP | Claude Code 或 Codex 等宿主，使用本机 STDIO 工具 |
+| Skill | 指导 Agent 选库、提问、续问和核对引用，可配合 MCP 或 CLI |
 
-以下操作仅在本人同意时执行。`init` 创建独立私有状态；`login` 打开单独的临时
-浏览器窗口，自动进入官方 IMA 登录页。本人扫码并在手机确认，程序捕获必要上下文、
-关闭自有窗口后再加密保存。不要提供 Cookie、token、二维码或 profile 文件给聊天。
+## 先创建 profile
 
-```sh
+### 直连个人 IMA
+
+适合用自己的 IMA 账号，并且需要指定账号可见的知识库。本人扫码并在手机确认。
+macOS 的 Chrome、Edge 或 Chromium 有此前的扫码记录。Windows 见[安装与限制](WINDOWS.md)。
+
+~~~sh
 ima-local init --profile personal --json
 ima-local login --profile personal
-ima-local auth status --profile personal --json
-```
-
-默认状态目录为 `~/.local/share/ima-standalone-local`；可用 `--state-dir` 指定独立目录。
-目录 0700、文件 0600，不放 Git、共享或云同步目录。密钥与密文同目录，不是系统
-钥匙串保护；应完整私有备份。不能靠重建密钥恢复旧数据。
-
-登录后日常问答及续期使用 HTTP/SSE，无需浏览器常驻。到期或上游变化仍可能重扫。
-访问凭证到期时显式续期；默认没有定时后台维护：
-
-```sh
-ima-local auth refresh --profile personal --json
-```
-
-若出现 `auth_recovery_required`、`outcome_unknown`，停止新请求，先检查本地状态。
-`auth recover` 是可能写入的本地恢复；`auth recover-lock` 会清理已证明过期的锁，
-都不能当作普通状态检查自动执行。HTTP 200 不代表凭证已可靠保存，不盲目续期重试。
-
-## 选库、提问和追问
-
-下面两项会访问 IMA。读取当前目录并使用准确 ID，不按名字或数组位置猜选：
-
-```sh
 ima-local models --profile personal --json
 ima-local libraries --profile personal --json
-```
+~~~
 
-在私有目录准备权限为 0600 的请求 JSON，替换示例中的模型 ref、知识库 ID 和问题：
+默认状态目录为 ~/.local/share/ima-standalone-local。用 --state-dir 可指定其他私有目录。
+不要共享状态、Cookie、二维码或令牌。账号访问凭证过期时，可在本人授权后执行
+ima-local auth refresh --profile personal --json。长期自动维护和原生宿主真实问答的证据见[验收范围](ACCEPTANCE.md)。
 
-```json
-{
-  "requestKey": "one-stable-key-for-this-question",
-  "question": "用户明确提出的问题",
-  "modelRef": "目录返回的模型ref",
-  "mode": "quick",
-  "knowledgeBaseId": "目录返回的知识库ID",
-  "kind": "scoped_agent",
-  "webSearch": false
-}
-```
+### 连接自己的 IMApy 服务
 
-```sh
-ima-local ask --profile personal --input /absolute/private/request.json --stream
-ima-local task --profile personal --request-key one-stable-key-for-this-question --view result --json
-ima-local export --profile personal --request-key one-stable-key-for-this-question \
-  --format json --output /absolute/private/new-answer.json --json
-```
+适合已有服务部署且接受服务选定的知识库。准备服务地址和普通 API 令牌。
+服务需要启用持久问答任务。远程地址使用 HTTPS，本机回环可使用 HTTP。
+令牌存入自己可读的 0600 文件，或由自己的凭据工具注入环境变量：
 
-输出为 NDJSON。先保存原请求键和任务编号；断线后读取同一任务，不换键重发。
-新追问使用新请求键，添加原 `conversationId`，保持同一 profile；`scoped_agent`
-支持逐轮 `quick`/`deep` 与实际目录中的模型选择。要求联网时设 `webSearch=true`，
-但参数只表示意图；应检查 `webEvidenceStatus` 和准确的 `citationMap`。
+~~~sh
+ima-local init --profile work --service-url https://ima.example.org \
+  --token-file "$HOME/.config/imapy/work-token" --json
+ima-local status --profile work --json
+ima-local models --profile work --json
+~~~
 
-JSON 导出保留结构化引用，Markdown 文件只保存正文。缺失或 unknown 的来源不猜补。
-`cancel-task` 仅取消本进程接收，不保证上游取消；结果不确定时不得换键绕过保护。
+把地址和令牌文件路径换成实际值。也可用 --token-env IMAPY_WORK_TOKEN 替换 --token-file；
+只把变量名交给命令行。profile 保留令牌来源和固定客户端身份，请像私有配置一样备份，勿共享。
+已有同名 profile 时选择另一名称。status 和 doctor 只检查本机，service.availability
+显示 not_checked；models（MCP 的 ima_models）会验证连通和令牌，同时返回模型和模式。
+knowledgeBaseId、列库、扫码、续期和上传由服务管理，服务问句请省略 knowledgeBaseId。
+旧服务或关闭模型内核的服务可能返回空的模型目录；以 durableTasksAvailable 判断持久任务能力。
+
+## CLI 提问
+
+以下为 profile work 的服务示例。绝对路径 request.json 权限为 0600。内容示例：
+
+~~~json
+{"requestKey":"handbook-01","question":"报销须在什么时候提交？请逐条给出手册依据。"}
+~~~
+
+~~~sh
+ima-local ask --profile work --input "$PWD/request.json" --stream
+ima-local task --profile work --request-key handbook-01 --view result --json
+ima-local recover-task --profile work --request-key handbook-01 --json
+~~~
+
+直连使用 --profile personal，同时在 JSON 中增加从 models 和 libraries 返回的
+modelRef、knowledgeBaseId 和所选 mode（quick 或 deep）。在问之前保存稳定的 requestKey。
+确认是新的追问时换新键，并加入上轮返回的 conversationId。需要当前会话可选的服务模型时，
+用 ima-local models --profile work --conversation-id ID --json。webSearch 表示请求的联网意图，
+实际网页依据见 webEvidenceStatus 和 citationReferences。
+
+流输出是每行一个 JSON 对象。服务订阅断开时会从最后一个事件编号续读，超时后用原键或
+原任务编号恢复。如果事件 type=restart，前面的半截作废，以后面为准。若重答终止而还没有
+新文字，查任务会把之前的半截标为部分结果。服务与 IMA 断线时，服务可查原 Session 后
+按其调度规则额外发问一次。客户端续读和恢复使用原任务。
+
+直连 recover-task 会用已保存的 scoped_agent 派发记录去原会话查询一次。已找到且和已收
+正文相符时，返回并保存答案和引用。若显示 missing、generating、lookup_failed 或 mismatch，
+保留未知状态和原键。经典 knowledge 会话和缺少可验证检查点的旧任务只能读取本地已存内容。
+查服务任务时若收到 service_request_already_exists，表示服务上已有此键而本机缺收据，
+请用 recover-task --request-key 原键 读回。任务和历史都有服务保留期限，逾期可能找不回。
+
+取消用 cancel-task --task-id ID。直连取消由持有任务的进程执行；服务模式记录任务取消状态。
+两种模式都以返回字段区分客户端或服务受理和上游取消。导出时选私有新路径：
+
+~~~sh
+ima-local export --profile work --request-key handbook-01 \
+  --format json --output "$PWD/answer.json" --json
+~~~
+
+JSON 保留引用映射；CLI 的 Markdown 文件只保留正文。核对 complete、citationMap 和
+citationReferences。缺来源、冲突或只有材料标题时，在交付中说明缺口。
 
 ## SDK
 
-在安装了本包的 Node 项目中，以下示例只读取本地状态，不登录或发问：
+在已安装 @ima-local/standalone 的 Node.js 项目，用同一个 profile 做提问和恢复。
+以下使用服务 profile work。直连设为 personal，并补充和 CLI 相同的三个选库及模型字段。
 
-```js
-import { openPersonalProfile } from '@ima-local/standalone';
-const profile = openPersonalProfile({ profile: 'personal' });
+~~~js
+import { createIMAClient } from '@ima-local/standalone';
+
+const client = createIMAClient({ profile: 'work' });
 try {
-  console.log(await profile.inspectReadiness());
-  // 本人明确授权后：profile.sdk.getModels() / listKnowledgeBases()
-  // await profile.sdk.ask(request, { onEvent: event => consume(event) });
-  // request 使用与 CLI 相同的稳定 requestKey 和准确目录 ID。
+  const task = await client.ask({ requestKey: 'handbook-sdk-01', question: '报销的提交期限是什么？' });
+  console.log(task.result.answer, task.result.citationReferences);
 } finally {
-  await profile.close();
+  await client.close();
 }
-```
+~~~
 
-完整 SDK 接口可从 `dist/sdk.mjs` 的导出及合成测试查看。不要把对话内容放进进程参数
-或日志。异步流消费者提前结束也要关闭 profile，保留未知派发保护。
+需要逐事件处理时用 streamAsk，或给 ask 的第二个参数传 onEvent。持有原键时可调用
+recoverTask({ requestKey: 'handbook-sdk-01' })。选用直连专用的 openPersonalProfile 可检查本机认证状态。
 
-## MCP 与 Skill
+## MCP 接入 Claude Code 或 Codex
 
-```sh
-ima-local mcp --profile personal
-ima-local setup plan --host codex --profile personal --json
+STDIO 程序是 ima-local mcp --profile work。安装只提供程序。先生成计划，检查绝对命令、
+参数数组和已有同名服务项，再由本人确认执行注册。直连使用 --profile personal。
+
+~~~sh
+ima-local setup plan --host claude-code --profile work --json
+ima-local setup plan --host codex --profile work --json
+~~~
+
+Claude Code 使用计划中 commands.inspect（claude mcp get）、commands.register
+（claude mcp add，当前项目 local scope）、commands.remove（claude mcp remove，同 scope）。
+Codex 使用对应的 codex mcp get、add、remove。执行注册前私有备份宿主配置，避免覆盖同名项。
+撤回时先核对当前项仍是这次生成的配置，再执行 remove。重新加载宿主后可先调用 ima_status。
+注册参数只包含本机可执行路径、profile 和状态目录；桌面宿主优先选私有令牌文件，避免环境未继承。
+
+已经用私有 mcpServers JSON 的宿主可走通用流程：
+
+~~~sh
+ima-local setup plan --profile work --json
+ima-local setup inspect --config "$PWD/.mcp.json" --json
+ima-local setup apply --config "$PWD/.mcp.json" --profile work --expected-sha "$SHA" --confirm --json
+ima-local setup rollback --receipt "$RECEIPT" --confirm --json
+~~~
+
+$SHA 取 inspect 返回的 sha256，$RECEIPT 取 apply 返回的 receipt。配置所在目录要私有。
+只有用户确认时才 apply 或 rollback。Codex 的 TOML 由 Codex 命令管理。
+
+服务 profile 的最短工具调用示例：
+
+~~~text
+ima_ask({"requestKey":"handbook-mcp-01","question":"报销的提交期限是什么？"})
+ima_task({"requestKey":"handbook-mcp-01","view":"result"})
+~~~
+
+ima_ask 返回 taskId、conversationId 和任务状态。queued 或 running 时至少间隔一秒再查。
+断线用 ima_recover_task，传原键或 taskId。正文过长时用 ima_task 的 answerOffset 分页；
+引用数据太大时用 CLI 导出。默认工具列表有 11 个问答工具。此前使用上传候选工具的客户端
+可刷新工具列表；本地上传规划仍可用直连 CLI 或 SDK。
+
+## Skill
+
+~~~sh
 ima-local skill path --json
-```
+~~~
 
-MCP 使用 STDIO，未登录也能发现 11 个工具，启动不发请求。`setup plan` 只给出配置
-或宿主命令计划；安装 Skill、执行注册或修改已有配置前，先检查同名项并私有备份，
-由本人确认。宿主应使用安装后的绝对可执行文件路径，不能依赖本机研发目录。
+查看随包目录，经本人确认后按宿主的 Skill 安装方式加载，已有同名 Skill 先核对。然后可要求：
 
-Skill 位于随包 `skills/ima-standalone`；按宿主支持的方法手动安装，不会自动替换
-已有 Skill。它规定选库、模型、稳定任务键、未知结果停止和引用核验流程。
-工具发现与 Skill 可见性不代表真实 Agent 完成取材，见[验收范围](ACCEPTANCE.md)。
+> 使用 ima-standalone，从已选的知识库找出报销提交期限。每条结论附依据，标出没有核验的内容。
+
+可用 MCP 或 CLI 完成同一流程。见 [Skill 说明](../skills/ima-standalone/README.md)及[验收范围](ACCEPTANCE.md)。

@@ -99,8 +99,9 @@ test('MCP unknown dispatch stays indeterminate, recovery never repeats QA and Ma
   assert.equal(saved.status, 'indeterminate'); assert.equal(saved.result.complete, false);
   const before = f.upstream.calls.length;
   const recovered = await f.call('ima_recover_task', { requestKey: 'synthetic_first' }); assert.equal(recovered.status, 'indeterminate');
+  assert.equal(recovered.recovery.status, 'missing');
   const exported = await f.call('ima_export_task', { taskId: first.taskId, format: 'markdown' }); assert.match(exported.text, /^> Partial answer/u);
-  assert.equal(f.upstream.calls.length, before);
+  assert.deepEqual(f.upstream.calls.slice(before).map(call => call.pathname.split('/').at(-1)), ['get_knowledge_base_list', 'get_session']);
 });
 test('MCP validates credentials, URLs, profile spoofing and duplicate task selectors before dispatch', async t => {
   const f = await setup(t); const before = f.upstream.calls.length;

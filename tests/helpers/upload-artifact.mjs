@@ -42,31 +42,22 @@ export async function exerciseUploadArtifact({ directory, runner, installed, bro
   const cli=await invoke('cli',['upload','start','--input',input,'--json']);assert.equal(cli.code,0,cli.stderr);const cliResult=JSON.parse(cli.stdout);
   assert.equal(cliResult.status,'succeeded');
   const status=await invoke('cli',['upload','status','--batch-id',cliResult.batchId,'--json']);assert.equal(status.code,0);assert.deepEqual(JSON.parse(status.stdout).files,cliResult.files);
-  let id;
-  for(let round=0;round<2;round++) {
-    const trace=path.join(directory,`upload-stdio-${round}.json`),transport=new StdioClientTransport({command:process.execPath,
-      args:['--require',guard,wrapper,moduleURL,seed,'stdio'],cwd:runner,env:childEnv(state,trace,forbidden),stderr:'pipe'});
-    let stderr='';transport.stderr?.on('data',chunk=>{stderr+=chunk;});
-    const client=new Client({name:'installed-upload-official-sdk',version:'1'});
-    const call=async(name,args)=>{const result=await client.callTool({name,arguments:args});assert.equal(result.isError,undefined,JSON.stringify(result.structuredContent));return result.structuredContent;};
-    try {
-      await client.connect(transport);const tools=(await client.listTools()).tools;assert.equal(tools.length,17);
-      if(round===0){
-        const plan=await call('ima_upload_plan',{...request,requestKey:'installed_mcp_upload'});assert.equal(plan.networkUsed,false);
-        id=(await call('ima_upload_batch',{...request,requestKey:'installed_mcp_upload'})).batchId;
-        let result;for(let n=0;n<150;n++){result=await call('ima_upload_status',{batchId:id});if(result.complete)break;await new Promise(r=>setTimeout(r,10));}
-        assert.equal(result.status,'succeeded');assert.equal(result.retrievalVerified,false);
-      }else{
-        const before=await fs.readFile(seed);
-        assert.equal((await call('ima_upload_status',{batchId:id})).status,'succeeded');
-        assert.equal((await call('ima_upload_batch',{...request,requestKey:'installed_mcp_upload'})).replayed,true);
-        assert.deepEqual(await fs.readFile(seed),before);
-      }
-    }finally{await client.close();}
-    assert.equal(stderr,'');await noEffects(trace);
-  }
-  const remote=JSON.parse(await fs.readFile(seed));assert.equal(remote.writes,6);assert.ok(remote.maxChunk<=65536);
-  assert.equal(remote.transferredBytes,(await fs.stat(file)).size*3);
-  assert.match(await fs.readFile(path.join(installed,'skills/ima-standalone/references/uploads.md'),'utf8'),/upload_web_contract_unverified/);
-  return {sdkBatches:1,cliBatches:1,stdioMcpBatches:1,stdioProcesses:2,restartAddedWrites:0,tools:17,realUploads:0,realQuestions:0};
+  const trace = path.join(directory, 'upload-stdio-hidden-trace.json');
+  const transport = new StdioClientTransport({ command: process.execPath,
+    args: ['--require', guard, wrapper, moduleURL, seed, 'stdio'], cwd: runner, env: childEnv(state, trace, forbidden), stderr: 'pipe' });
+  const client = new Client({ name: 'installed-upload-official-sdk', version: '1' });
+  let stderr = ''; transport.stderr?.on('data', chunk => { stderr += chunk; });
+  try {
+    await client.connect(transport);
+    const tools = (await client.listTools()).tools;
+    assert.equal(tools.length, 11);
+    assert.ok(tools.every(tool => !tool.name.startsWith('ima_upload_')));
+    assert.equal((await client.callTool({ name: 'ima_upload_batch', arguments: request })).isError, true);
+  } finally { await client.close(); }
+  assert.equal(stderr, ''); await noEffects(trace);
+  const remote = JSON.parse(await fs.readFile(seed));
+  assert.equal(remote.writes, 4); assert.ok(remote.maxChunk <= 65536);
+  assert.equal(remote.transferredBytes, 2 * (await fs.stat(file)).size);
+  assert.match(await fs.readFile(path.join(installed, 'skills/ima-standalone/references/uploads.md'), 'utf8'), /upload_web_contract_unverified/);
+  return { sdkBatches: 1, cliBatches: 1, stdioMcpBatches: 0, tools: 11, realUploads: 0, realQuestions: 0 };
 }

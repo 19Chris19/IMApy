@@ -1,5 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { localProfileLocation } from '../../../ima-runtime/src/index.mjs';
+import { initializeServiceProfile, openServiceProfile } from '../../../ima-runtime/src/service-profile.mjs';
 import { randomUUID } from 'node:crypto';
 import { createLocalApplication, VERSION } from '../app/index.mjs';
 import { PersonalAuthError } from '../../../ima-runtime/src/errors.mjs';
@@ -15,33 +17,38 @@ Online (explicit): login [--replace] | auth refresh | models | libraries
        ask --input PRIVATE_JSON [--stream]
 Saved: task (--task-id ID | --request-key KEY) [--view summary|events|result]
        [--after-event-id N --limit N --answer-offset N --answer-limit N]
-       recover-task | cancel-task (same task selector; cancel is process-local)
+       recover-task | cancel-task (use original task ID or request key)
        conversation --conversation-id ID [--limit N]
        export (same task selector) [--format json|markdown] [--output NEW_PRIVATE_FILE]
 Upload local: upload plan --input PRIVATE_JSON | upload status --batch-id ID
 Upload explicit: upload start --input PRIVATE_JSON
        upload reconcile | upload resume | upload cancel --batch-id ID
        Live upload adapter is closed pending separately authorized web acceptance.
-Agent: mcp (17 STDIO tools, including 6 candidate upload tools; no startup network)
-       setup plan [--host generic-json|codex] (configuration/argv plan only)
+Agent: mcp (11 STDIO tools; no startup network)
+       setup plan [--host generic-json|claude-code|codex] (configuration/argv plan only)
        setup inspect --config PRIVATE_JSON
        setup apply --config PRIVATE_JSON --expected-sha SHA_OR_absent --confirm
        setup rollback --receipt PRIVATE_RECEIPT --confirm
        skill path (packaged Skill path; does not install)
 Options: --profile NAME --state-dir DIRECTORY --json --help --version
+Service profile: init --profile NAME --service-url URL (--token-file PATH | --token-env NAME)
 Login: --browser-path ABSOLUTE_EXECUTABLE --timeout-ms 1..300000
-Ask JSON: requestKey, question, modelRef, mode, knowledgeBaseId; optional
-         conversationId, kind, webSearch, timeoutMs. File must be private (0600).
-No Provider URL, service token, auto login/refresh or Agent/Skill installation.
+Ask JSON: requestKey, question. Direct profiles also require modelRef, mode and knowledgeBaseId.
+         Optional conversationId, webSearch, timeoutMs. File must be private (0600).
+Service asks use the server's configured knowledge base. Supply tokens through a private file or environment variable.
+No automatic login/refresh or Agent/Skill installation.
 Local readiness is advisory; upstream permission is not checked by status.
 Real acceptance is version/scope-specific. Online actions need user authorization.
 `;
 const fault = code => { throw new PersonalAuthError(code); };
 const values = { '--profile': 'profile', '--state-dir': 'stateDir', '--browser-path': 'browserPath', '--timeout-ms': 'timeoutMs',
+  '--service-url': 'serviceUrl', '--token-file': 'tokenFile', '--token-env': 'tokenEnv',
   '--lock-id': 'lockId', '--input': 'input', '--task-id': 'taskId', '--request-key': 'requestKey', '--conversation-id': 'conversationId', '--batch-id': 'batchId',
   '--view': 'view', '--after-event-id': 'afterEventId', '--offset': 'offset', '--limit': 'limit', '--answer-offset': 'answerOffset', '--answer-limit': 'answerLimit',
   '--format': 'format', '--output': 'output', '--config': 'config', '--expected-sha': 'expectedSha256', '--receipt': 'receipt', '--host': 'host' };
 const commandOptions = {
+  init: ['serviceUrl', 'tokenFile', 'tokenEnv'],
+  models: ['conversationId'],
   doctor: ['local'], login: ['replace', 'browserPath', 'timeoutMs'], 'auth logout': ['confirm'], 'auth recover-lock': ['lockId'],
   ask: ['input', 'stream'], task: ['taskId', 'requestKey', 'view', 'afterEventId', 'limit', 'answerOffset', 'answerLimit'],
   'recover-task': ['taskId', 'requestKey'], 'cancel-task': ['taskId', 'requestKey'], conversation: ['conversationId', 'limit'],
@@ -68,6 +75,7 @@ export function parseArguments(args) {
   const allowed = new Set(['profile', 'stateDir', 'json', 'help', 'version', ...(commandOptions[command] || [])]);
   if (Object.keys(options).some(key => !allowed.has(key))) fault('invalid_arguments');
   if (command === 'mcp' && (options.json || options.help || options.version)) fault('invalid_arguments');
+  if (!options.serviceUrl && (options.tokenFile || options.tokenEnv)) fault('invalid_arguments');
   for (const key of ['timeoutMs', 'afterEventId', 'limit', 'answerOffset', 'answerLimit', 'offset']) if (options[key] !== undefined) {
     if (!/^\d+$/u.test(options[key]) || !Number.isSafeInteger(Number(options[key]))) fault('invalid_arguments');
     options[key] = Number(options[key]);
@@ -98,9 +106,18 @@ export async function main(args, dependencies = {}) {
     if (options.version && !command) { await write(VERSION + '\n'); return 0; }
     if (options.version) fault('invalid_arguments');
     if (!supported.includes(command)) fault(command === 'setup' ? 'invalid_arguments' : 'unknown_command');
-    app = (dependencies.appFactory || createLocalApplication)({ profile: options.profile, stateDir: options.stateDir });
+    const profileOptions = { profile: options.profile, stateDir: options.stateDir };
+    if (command === 'init' && options.serviceUrl) {
+      const value = await initializeServiceProfile(localProfileLocation(profileOptions), {
+        url: options.serviceUrl, tokenFile: options.tokenFile, tokenEnv: options.tokenEnv,
+      });
+      await emit(value); return 0;
+    }
+    const needsProfileMode = !dependencies.appFactory && !command.startsWith('setup ') && command !== 'skill path';
+    const serviceProfile = needsProfileMode ? await openServiceProfile(localProfileLocation(profileOptions)) : null;
+    app = (dependencies.appFactory || createLocalApplication)({ ...profileOptions, ...(serviceProfile ? { serviceProfile } : {}) });
     if (command === 'mcp') { const { runStdio } = await import('../mcp/server.mjs'); await runStdio(app); keepAlive = true; return 0; }
-    if (['login', 'auth refresh', 'models', 'libraries', 'ask', 'upload start', 'upload resume', 'upload reconcile'].includes(command)) {
+    if (['login', 'auth refresh', 'models', 'libraries', 'ask', 'recover-task', 'upload start', 'upload resume', 'upload reconcile'].includes(command)) {
       controller = new AbortController(); abort = () => controller.abort();
       process.once('SIGINT', abort); process.once('SIGTERM', abort);
     }
@@ -126,23 +143,27 @@ export async function main(args, dependencies = {}) {
     else if (command === 'auth logout') value = await app.auth.logout({ confirm: options.confirm });
     else if (command === 'auth refresh') value = await app.auth.refresh({ signal: controller.signal });
     else if (command === 'login') {
-      if (!json) diagnostic('Opening a separate official IMA window. Scan and confirm personally; never send credentials to the Agent.\n');
+      if (!json && !serviceProfile) diagnostic('Opening a separate official IMA window. Scan and confirm personally; never send credentials to the Agent.\n');
       value = await app.auth.login({ replace: options.replace, browserPath: options.browserPath, timeoutMs: options.timeoutMs, signal: controller.signal,
         onProgress: phase => {
           if (!json && ['opening_browser', 'opening_official_page', 'opening_login_panel', 'waiting_for_scan', 'capturing_device_context'].includes(phase)) diagnostic(phase + '\n');
           if (!json && phase?.phase === 'capture_fields_rejected') diagnostic(JSON.stringify(phase) + '\n');
         } });
-    } else if (command === 'models') value = await app.workflows.getModels({ signal: controller.signal });
+    } else if (command === 'models') value = await app.workflows.getModels({ signal: controller.signal,
+      ...(options.conversationId ? { conversationId: options.conversationId } : {}) });
     else if (command === 'libraries') value = await app.workflows.listKnowledgeBases({ signal: controller.signal });
     else if (command === 'ask') {
       if (!options.input || !path.isAbsolute(options.input)) fault('agent_input_file_required');
       let input; try { const bytes = await readPrivate(options.input); if (bytes.length > 32768) fault('agent_input_invalid');
         input = JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(bytes)); } catch (error) { if (error instanceof PersonalAuthError) throw error; fault('agent_input_invalid'); }
-      value = await app.workflows.ask(input, { signal: controller.signal, onEvent: options.stream ? event => write(JSON.stringify(event) + '\n') : undefined });
+      value = await app.workflows.ask(input, { signal: controller.signal, onEvent: options.stream ? async event => {
+        if (!json && event.type === 'restart') diagnostic('服务正在重新回答。前面的半截作废，请以后面的内容为准。\n');
+        await write(JSON.stringify(event) + '\n');
+      } : undefined });
       if (options.stream) { await finishApp(); await write(JSON.stringify({ type: 'result', ...value }) + '\n'); return value.status === 'succeeded' ? 0 : 1; }
     } else if (command === 'task') value = await app.workflows.readTask({ ...selected,
       ...Object.fromEntries(['view', 'afterEventId', 'limit', 'answerOffset', 'answerLimit'].filter(key => options[key] !== undefined).map(key => [key, options[key]])) });
-    else if (command === 'recover-task') value = await app.workflows.recoverTask(selected);
+    else if (command === 'recover-task') value = await app.workflows.recoverTask(selected, { signal: controller.signal });
     else if (command === 'cancel-task') value = await app.workflows.cancelTask(selected);
     else if (command === 'conversation') value = await app.workflows.readConversation({ conversationId: options.conversationId, ...(options.limit === undefined ? {} : { limit: options.limit }) });
     else if (command === 'export') {

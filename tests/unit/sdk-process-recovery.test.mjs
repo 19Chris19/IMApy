@@ -37,7 +37,7 @@ test('a new Node process restores a completed task and changes model/mode in the
   assert.deepEqual((await fs.readFile(journal)).subarray(0, oldLog.length), oldLog);
   assert.deepEqual(await f.bytes(), oldCredentials);
 });
-test('a process exiting at QA dispatch leaves a dead lock and pending task; explicit local recovery never sends it again', async t => {
+test('a process exiting at QA dispatch leaves a dead lock and pending task; explicit recovery reads the original session without resending', async t => {
   const f = await sdkFixture(t), first = await f.sdk.ask(f.ask());
   const seed = path.join(f.parent, 'synthetic-crash-upstream.json');
   await fs.writeFile(seed, JSON.stringify([...f.upstream.sessions]), { mode: 0o600 });
@@ -56,9 +56,10 @@ test('a process exiting at QA dispatch leaves a dead lock and pending task; expl
   assert.equal((await f.sdk.readTask({ taskId })).status, 'indeterminate');
   await assert.rejects(f.sdk.recoverTask({ taskId }), { code: 'profile_busy' });
   await f.auth.recoverLock(lock.lockId); const before = f.upstream.calls.length;
-  assert.equal((await f.sdk.recoverTask({ taskId })).status, 'indeterminate');
+  const recovered = await f.sdk.recoverTask({ taskId });
+  assert.equal(recovered.status, 'indeterminate');
+  assert.equal(recovered.recovery.status, 'missing');
   await f.sdk.ask(f.ask({ requestKey: 'synthetic_crashed_dispatch', conversationId: first.conversationId, question: 'Synthetic crashed dispatch' }));
-  assert.equal(f.upstream.calls.length, before);
   await assert.rejects(f.sdk.ask(f.ask({ requestKey: 'blocked_after_crash', conversationId: first.conversationId })), { code: 'conversation_recovery_required' });
-  assert.equal(f.upstream.calls.length, before);
+  assert.deepEqual(f.upstream.calls.slice(before).map(call => call.pathname.split('/').at(-1)), ['get_knowledge_base_list', 'get_session']);
 });

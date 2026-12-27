@@ -74,7 +74,8 @@ test('network loss after partial output remains indeterminate across restart and
   const saved = await f.sdk.ask(f.ask()); assert.equal(saved.status, 'indeterminate'); assert.equal(saved.result.complete, false);
   const before = f.upstream.calls.length, fresh = f.fresh();
   const recovered = await fresh.recoverTask({ taskId: saved.taskId }); assert.equal(recovered.result.answer, 'Synthetic partial answer');
-  assert.equal(recovered.status, 'indeterminate'); assert.equal(f.upstream.calls.length, before);
+  assert.equal(recovered.status, 'indeterminate'); assert.equal(recovered.recovery.status, 'mismatch');
+  assert.deepEqual(f.upstream.calls.slice(before).map(call => call.pathname.split('/').at(-1)), ['get_knowledge_base_list', 'get_session']);
   const replay = await fresh.ask(f.ask()); assert.equal(replay.taskId, saved.taskId); assert.equal(count(f, '/qa'), 1);
   await assert.rejects(fresh.ask(f.ask({ requestKey: 'blocked_followup', conversationId: saved.conversationId })), { code: 'conversation_recovery_required' });
   assert.equal(count(f, '/qa'), 1);

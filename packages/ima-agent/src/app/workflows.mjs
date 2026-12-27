@@ -1,8 +1,59 @@
 import { createHash } from 'node:crypto';
 import { PersonalAuthError } from '../../../ima-runtime/src/errors.mjs';
-import { parse, questionSchema, taskSelectorSchema, taskReadSchema, exportSchema, conversationSchema, taskSummary } from './contracts.mjs';
+import { parse, questionSchema, serviceQuestionSchema, taskSelectorSchema, taskReadSchema, serviceTaskSelectorSchema,
+  serviceTaskReadSchema, serviceExportSchema, exportSchema, conversationSchema, taskSummary } from './contracts.mjs';
 
 const fail = code => { throw new PersonalAuthError(code); };
+function taskView(saved, { view, answerOffset, answerLimit }) {
+  if (view === 'summary') return taskSummary(saved);
+  if (view === 'events') return { ...taskSummary(saved), events: saved.events };
+  const answer = saved.result.answer, end = answerOffset + answerLimit;
+  return { ...saved, events: [], result: { ...saved.result, answer: answer.slice(answerOffset, end) },
+    answerPage: { offset: answerOffset, nextOffset: Math.min(end, answer.length), hasMore: end < answer.length, unit: 'utf16_code_units' } };
+}
+
+function recoveryView(saved) {
+  const summary = taskSummary(saved);
+  return { ...summary, result: { ...summary.result, ...saved.result } };
+}
+function conversationView(saved) {
+  return { ...saved, tasks: saved.tasks.map(result => ({ taskId: result.taskId, conversationId: result.conversationId, status: result.status,
+    complete: result.complete, failureReason: result.failureReason, answerLength: result.answer.length, webEvidenceStatus: result.webEvidenceStatus })) };
+}
+function exportView(format, result) {
+  if (format === 'json') return { format, result };
+  return { format, taskId: result.taskId, complete: result.complete, status: result.status,
+    text: `${result.complete ? '' : '> Partial answer; not a complete successful result.\n\n'}${result.answer}`,
+    citationMap: result.citationMap, citationReferences: result.citationReferences, citationReferencesTruncated: result.citationReferencesTruncated,
+    ...(result.knowledgeCitations ? { knowledgeCitations: result.knowledgeCitations } : {}),
+    sources: result.sources, sourceIntent: result.sourceIntent, webEvidence: result.webEvidence, webEvidenceStatus: result.webEvidenceStatus };
+}
+
+export function createServiceWorkflows(sdk) {
+  const managed = () => fail('service_managed');
+  return Object.freeze({
+    async submitQuestion(input, options) {
+      const receipt = await sdk.submitQuestion(parse(serviceQuestionSchema, input), options);
+      return { ...receipt, upstreamSubmissionConfirmed: false, pollAfterMs: ['queued', 'running'].includes(receipt.status) ? 1000 : 0 };
+    },
+    ask(input, { signal, onEvent } = {}) { return sdk.ask({ ...parse(serviceQuestionSchema, input), signal }, { onEvent }); },
+    async readTask(input) {
+      const options = parse(serviceTaskReadSchema, input);
+      return taskView(await sdk.readTask(options), options);
+    },
+    async recoverTask(input, options = {}) { return recoveryView(await sdk.recoverTask({ ...parse(serviceTaskSelectorSchema, input), ...options })); },
+    getModels: sdk.getModels, listKnowledgeBases: managed,
+    async readConversation(input) { return conversationView(await sdk.readConversation(parse(conversationSchema, input))); },
+    cancelTask(input) { return sdk.cancelTask(parse(serviceTaskSelectorSchema, input)); },
+    async exportTask(input) {
+      const { format, ...selector } = parse(serviceExportSchema, input);
+      return exportView(format, await sdk.exportTask(selector));
+    },
+    planUploadBatch: managed, uploadBatch: managed, readUploadBatch: managed, reconcileUploadBatch: managed,
+    resumeUploadBatch: managed, cancelUploadBatch: managed, close: sdk.close,
+  });
+}
+
 export function createAgentWorkflows(runtime) {
   const sdk = runtime.sdk; let pending, closed = false, closing;
   const check = () => { if (closed) fail('agent_closed'); };
@@ -49,11 +100,7 @@ export function createAgentWorkflows(runtime) {
     // Completion is persisted before the SDK releases its lease. Do not tell
     // the caller it can follow up while this process is still finalizing.
     if (saved.status !== 'running' && pending?.taskId === id) { await pending.running; saved = await read(); }
-    if (options.view === 'summary') return taskSummary(saved);
-    if (options.view === 'events') return { ...taskSummary(saved), events: saved.events };
-    const answer = saved.result.answer, end = options.answerOffset + options.answerLimit;
-    return { ...saved, events: [], result: { ...saved.result, answer: answer.slice(options.answerOffset, end) },
-      answerPage: { offset: options.answerOffset, nextOffset: Math.min(end, answer.length), hasMore: end < answer.length, unit: 'utf16_code_units' } };
+    return taskView(saved, options);
   }
   return Object.freeze({
     planUploadBatch(input) { check(); return sdk.planUploadBatch(input); },
@@ -76,24 +123,17 @@ export function createAgentWorkflows(runtime) {
       }
     },
     submitQuestion, readTask,
-    async recoverTask(input) { check(); const selected = parse(taskSelectorSchema, input); return taskSummary(await sdk.recoverTask({ taskId: taskId(selected) })); },
-    async readConversation(input) { check(); const saved = await sdk.readConversation(parse(conversationSchema, input));
-      return { ...saved, tasks: saved.tasks.map(result => ({ taskId: result.taskId, conversationId: result.conversationId, status: result.status,
-        complete: result.complete, failureReason: result.failureReason, answerLength: result.answer.length, webEvidenceStatus: result.webEvidenceStatus })) }; },
+    async recoverTask(input, options = {}) {
+      check(); const selected = parse(taskSelectorSchema, input);
+      return recoveryView(await sdk.recoverTask({ ...selected, ...options }));
+    },
+    async readConversation(input) { check(); return conversationView(await sdk.readConversation(parse(conversationSchema, input))); },
     cancelTask(input) { check(); const selected = parse(taskSelectorSchema, input), id = taskId(selected);
       if (pending && (pending.key === selected.requestKey || pending.taskId === id)) pending.controller.abort();
       return sdk.cancelTask({ taskId: id }); },
-    async exportTask(input) { check(); const selected = parse(exportSchema, input), result = await sdk.exportTask({ taskId: taskId(selected) });
-      if (selected.format === 'json') return { format: 'json', result };
-      return { format: 'markdown', taskId: result.taskId, complete: result.complete, status: result.status,
-        // Preserve native citation syntax and exact map separately; never
-        // replace unknown knowledge references with guessed URLs/titles.
-        text: `${result.complete ? '' : '> Partial answer; not a complete successful result.\n\n'}${result.answer}`,
-        citationMap: result.citationMap, citationReferences: result.citationReferences,
-        citationReferencesTruncated: result.citationReferencesTruncated,
-        ...(result.knowledgeCitations ? { knowledgeCitations: result.knowledgeCitations } : {}),
-        sources: result.sources, sourceIntent: result.sourceIntent,
-        webEvidence: result.webEvidence, webEvidenceStatus: result.webEvidenceStatus };
+    async exportTask(input) {
+      check(); const { format, ...selector } = parse(exportSchema, input);
+      return exportView(format, await sdk.exportTask(selector));
     },
     close() { if (!closing) { closed = true; pending?.controller.abort(); const record = pending;
       closing = (async () => { const result = await sdk.close(); await record?.receipt?.catch(() => {}); await record?.running;

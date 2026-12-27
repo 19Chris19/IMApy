@@ -16,12 +16,22 @@ async function existing(file) { try { return await readPrivate(file); } catch (e
 export function registrationPlan({ profile, stateDirectory, nodePath, binPath, host = 'generic-json' }) {
   if (![nodePath, binPath, stateDirectory].every(value => typeof value === 'string' && path.isAbsolute(value) && !/[\u0000-\u001f\u007f]/u.test(value))) fail('registration_path_invalid');
   if (typeof profile !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u.test(profile)) fail('invalid_profile');
-  if (!['generic-json', 'codex'].includes(host)) fail('registration_host_unsupported');
+  if (!['generic-json', 'codex', 'claude-code'].includes(host)) fail('registration_host_unsupported');
   const serverName = 'ima-standalone-local', entry = { command: nodePath,
     args: [binPath, 'mcp', '--profile', profile, '--state-dir', stateDirectory] };
   const common = { schemaVersion: 1, serverName, entry,
     requiresExplicitApply: true, writesPerformed: false, nativeAgentCompatibility: 'not_real_validated' };
   if (host === 'generic-json') return { ...common, format: 'mcpServers_json' };
+  if (host === 'claude-code') return { ...common, format: 'claude_code_cli_plan', host, execution: 'not_performed',
+    targetConfiguration: 'host_managed_local_scope', requiresPrivateBackup: true,
+    requiresServerNameConflictCheck: true, requiresHostReload: true,
+    commands: {
+      inspect: { command: 'claude', args: ['mcp', 'get', serverName], mutates: false },
+      register: { command: 'claude', args: ['mcp', 'add', '--scope', 'local', '--transport', 'stdio', serverName, '--', entry.command, ...entry.args], mutates: true },
+      remove: { command: 'claude', args: ['mcp', 'remove', '--scope', 'local', serverName], mutates: true },
+    },
+    removalPrecondition: 'separate_authorization_and_exact_unchanged_entry_created_by_this_registration',
+    automaticRollback: false, hostCLIInstalled: 'not_checked' };
   // Data only: never probe a host, edit TOML or execute the returned argv.
   // The official host owns its config format; JSON apply is deliberately not
   // reused for this plan. Arguments remain an array, not shell-quoted text.

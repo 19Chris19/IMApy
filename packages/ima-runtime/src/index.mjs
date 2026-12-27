@@ -14,11 +14,14 @@ export function validateProfile(profile) {
   if (typeof profile !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(profile)) throw fault('invalid_profile');
   return profile;
 }
-export function createLocalRuntime({ profile = 'default', stateDir, env = process.env, home = homedir(), maintenancePolicy = {}, ...adapters } = {}) {
+export function localProfileLocation({ profile = 'default', stateDir, env = process.env, home = homedir() } = {}) {
   validateProfile(profile);
   const candidate = stateDir ?? env.IMA_STANDALONE_HOME ?? join(home, '.local', 'share', 'ima-standalone-local');
   if (typeof candidate !== 'string' || !candidate.length || candidate.includes('\0')) throw fault('invalid_state_directory');
-  const directory = resolve(candidate);
+  return { directory: resolve(candidate), profile };
+}
+export function createLocalRuntime({ profile = 'default', stateDir, env = process.env, home = homedir(), maintenancePolicy = {}, ...adapters } = {}) {
+  const { directory } = localProfileLocation({ profile, stateDir, env, home });
   const auth = createPersonalAuth({ ...adapters, directory, profile });
   const personal = createPersonalClient({ ...adapters, directory, profile });
   const upload = createUploadClient({ ...adapters, directory, profile });

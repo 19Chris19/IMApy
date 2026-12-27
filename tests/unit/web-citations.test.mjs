@@ -118,7 +118,7 @@ test('no observed web source is a successful answer with no extra dispatch; inco
   const broken = await sdkFixture(t, { reply: ({ record, session }) => { record.answer = webAnswer; session.records.push(record); return new Response(sse(webFrames().filter(([name]) => name !== 'COMPLETED'))); } });
   const partial = await broken.sdk.ask(broken.ask({ webSearch: true })); assert.equal(partial.status, 'indeterminate'); assert.equal(partial.result.complete, false);
   const calls = broken.upstream.calls.length;
-  await broken.fresh().recoverTask({ taskId: partial.taskId }); await broken.fresh().ask(broken.ask({ webSearch: true }));
+  await broken.fresh().readTask({ taskId: partial.taskId }); await broken.fresh().ask(broken.ask({ webSearch: true }));
   await assert.rejects(broken.fresh().ask(broken.ask({ requestKey: 'blocked_web', conversationId: partial.conversationId, webSearch: true })), { code: 'conversation_recovery_required' });
   assert.equal(broken.upstream.calls.length, calls); assert.equal(count(broken, '/qa'), 1);
 });

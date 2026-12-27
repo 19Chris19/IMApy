@@ -66,6 +66,9 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 引用 | 最近几次来源计数修复，含旧协议漏计；服务版换用 `ima-core` 前后逐字段对照 | `tests/unit/context-reference-sources.test.mjs`、`packages/ima-service/test/core-replacement.test.js` |
 | 续期 | 服务版续期先记录再发出（默认关闭）：发出前、发出后没收到、收到后没存好三处崩溃，重启后都不再续期，账号标成等人重新登录；退回检查会拒绝 | `packages/ima-service/test/refresh-journal.test.mjs` |
 | 断线恢复 | 问题已发出后进程崩溃，不重复提问 | [持久任务测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/durable-qa-tasks.test.js) |
+| 个人直连找回答案 | 合成 IMA 原会话查回完整正文及准确引用，SDK、CLI、MCP 一致；缺失、查询失败和内容不符时保留未知，同一问均只发一次 | tests/unit/direct-answer-recovery.test.mjs |
+| 个人入口连接自建服务 | 打包客户端与真实服务子进程、合成 IMA：提问、追问、流断线与回执丢失、服务重启、并发及同键去重、排队与取消、两种重答结果、令牌脱敏 | tests/integration/service-client.test.mjs |
+| Claude Code 与 Codex 接入 | 只生成本机注册与撤回计划，临时私有配置上核对确认和回滚；STDIO 初始化、列工具与合成问答 | tests/unit/registration.test.mjs、tests/integration/artifact.test.mjs、tests/integration/service-client.test.mjs |
 | 账号过期提醒 | 后台标出“需要重新登录”，容量接口给出过期数 | [接口测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/app.test.js)（`expiredAccounts`） |
 | 停止 | 服务版：停止接单、等任务做完、超时报剩余数量；进程被杀和磁盘写满后不重复提问 | `packages/ima-service/test/service-process.test.mjs`、`service-disk-full.test.mjs` |
 | 安装 | 服务版：中途被杀或写满后重跑能装完；装好后重跑不改数据；端口不一致拒绝启动；启动方给的令牌不留在配置、日志和备份里；单独安装包根目录的 `module.json` 可用 | `packages/ima-service/test/local-module.test.mjs` |

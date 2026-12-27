@@ -52,14 +52,19 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
       if (!state.principal) fail('profile_identity_missing');
       key = await store.privateKey();
       if (closed) fail('sdk_closed');
-      if (network) transport = transportFactory ? transportFactory() : qaFetch ? { fetch: qaFetch, close() {} } : core.createIMAHttpTransport();
-      const sdk = network ? new core.IMAWebProtocolClient({ headers: credentialHeaders(state.credentials),
-        deviceInfo: state.credentials.deviceInfo || undefined, principalFingerprint: state.principal, fetchImpl: transport.fetch, now }) : null;
       let released = false, transportClosed = false, resolveReleased;
       const controller = new AbortController();
       const finished = new Promise(resolve => { resolveReleased = resolve; });
       const closeTransport = () => { if (!transportClosed) { transportClosed = true; transport?.close(); } };
-      const ctx = { lease, state, key, sdk, signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, finished,
+      const ctx = { lease, state, key, sdk: null, signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, finished,
+        startNetwork() {
+          if (!network) authenticate(state, clock(), device);
+          if (ctx.signal.aborted) fail('sdk_cancelled');
+          transport = transportFactory ? transportFactory() : qaFetch ? { fetch: qaFetch, close() {} } : core.createIMAHttpTransport();
+          ctx.sdk = new core.IMAWebProtocolClient({ headers: credentialHeaders(state.credentials),
+            deviceInfo: state.credentials.deviceInfo || undefined, principalFingerprint: state.principal, fetchImpl: transport.fetch, now });
+          return ctx.sdk;
+        },
         stop() { controller.abort(); closeTransport(); },
         async close() {
           if (released) return; released = true;
@@ -67,6 +72,7 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
             try { await lease.release(); } finally { contexts.delete(ctx); resolveReleased(); }
           }
         } };
+      if (network) ctx.startNetwork();
       contexts.add(ctx); return ctx;
     } catch (error) { transport?.close(); key?.fill(0); await lease.release(); throw sdkError(error); }
   }
@@ -93,7 +99,13 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
     try { return { state, key, files: await createTaskFiles({ home: store.profileDirectory, key, profile }), close() { key.fill(0); } }; }
     catch (error) { key.fill(0); if (error.code === 'ENOENT') fail('task_not_found'); throw publicError(error); }
   }
-  async function readTask({ taskId, afterEventId = 0, limit = 100 } = {}) {
+  function selectedTaskId({ taskId, requestKey }) {
+    if (requestKey === undefined) return taskId;
+    if (taskId !== undefined || typeof requestKey !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(requestKey)) fail('task_id_invalid');
+    return 't_' + hash([profile, requestKey]);
+  }
+  async function readTask({ taskId: id, requestKey, afterEventId = 0, limit = 100 } = {}) {
+    const taskId = selectedTaskId({ taskId: id, requestKey });
     if (!taskPattern.test(taskId) || !Number.isSafeInteger(afterEventId) || afterEventId < 0 || !Number.isInteger(limit) || limit < 1 || limit > 1000) fail('task_read_options_invalid');
     const local = await localFiles(); let journal;
     try {
@@ -236,21 +248,63 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
       return readTask({ taskId });
     },
     async exportTask(options) { return (await readTask(options)).result; },
-    cancelTask({ taskId } = {}) {
+    cancelTask(options = {}) {
+      const taskId = selectedTaskId(options);
       if (!taskPattern.test(taskId)) fail('task_id_invalid');
       const controller = active.get(taskId); controller?.abort();
       return { taskId, localAbortRequested: Boolean(controller), upstreamCancellationConfirmed: false };
     },
-    async recoverTask({ taskId } = {}) {
-      const ctx = await context({ network: false }); let journal;
+    async recoverTask(options = {}) {
+      const taskId = selectedTaskId(options);
+      const ctx = await context({ network: false, signal: options.signal }); let journal;
       try {
         const files = await createTaskFiles({ home: store.profileDirectory, key: ctx.key, profile });
         const descriptor = await files.descriptor(taskId); if (!descriptor) fail('task_not_found');
         if (descriptor.principal !== ctx.state.principal) fail('task_identity_unproved');
-        journal = await files.openJournal(descriptor.conversationId);
+        const desired = descriptor.request;
+        const viewOptions = { taskId, knowledgeScopeRef: hash(desired.knowledgeBaseId) };
+        const view = createConversationState(viewOptions);
+        journal = await files.openJournal(descriptor.conversationId, { onRecord: view.apply });
         await journal.sync();
-      } finally { await journal?.close(); await ctx.close(); }
-      return readTask({ taskId });
+        const saved = view.projection(descriptor, { partialTail: journal.partialTail });
+        if (saved.status !== 'indeterminate') return saved;
+        const unresolved = (status, failureReason) => ({ ...saved, recovery: { status, ...(failureReason ? { failureReason } : {}) } });
+        const checkpoint = view.checkpoint, pending = checkpoint?.attempts.at(-1);
+        if (journal.partialTail || view.creationPending || (view.activeTaskId !== null && view.activeTaskId !== taskId) ||
+          view.principal !== ctx.state.principal || hash(desired) !== descriptor.requestDigest || desired.kind !== 'scoped_agent' ||
+          checkpoint?.kind !== 'scoped_agent' || checkpoint.knowledgeBaseId !== desired.knowledgeBaseId ||
+          pending?.status !== 'pending' || pending.clientId !== taskId || pending.questionDigest !== hash(desired.question) ||
+          pending.selection.modelRef !== desired.modelRef || pending.selection.mode !== desired.mode || pending.selection.webSearch !== desired.webSearch) {
+          return unresolved('unsupported');
+        }
+        let found;
+        try {
+          const sdk = ctx.startNetwork();
+          const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(30000)]);
+          const catalog = await sdk.listKnowledgeBases({ signal });
+          const library = sdk.selectKnowledgeBase({ catalog, knowledgeBaseId: desired.knowledgeBaseId });
+          found = await sdk.lookUpScopedAgentAnswer({ checkpoint, library, signal });
+        } catch (error) { return unresolved('lookup_failed', sdkError(error).code); }
+        if (found.status !== 'answered') return unresolved(found.status);
+        if (!found.answer || !found.answer.startsWith(saved.result.answer)) return unresolved('mismatch');
+        if (Buffer.byteLength(found.answer) > LIMITS.answerBytes) return unresolved('capacity');
+        const record = { kind: 'answer_recovered', taskId, checkpoint: found.checkpoint, answer: found.answer,
+          done: { type: 'done', complete: true, citationMap: found.citationMap, sources: found.sources,
+            ...(found.knowledgeEvidence ? { knowledgeEvidence: found.knowledgeEvidence } : {}) } };
+        await journal.close(); journal = undefined;
+        const writable = await createTaskFiles({ home: store.profileDirectory, key: ctx.key, profile, writable: true });
+        const recovered = createConversationState(viewOptions);
+        journal = await writable.openJournal(descriptor.conversationId, { mustExist: true, onRecord: recovered.apply, faultHook: taskFaultHook });
+        await ctx.lease.assertCurrent();
+        try { await journal.append(record, { durable: true }); }
+        catch (error) {
+          if (error.code === 'task_journal_capacity') return unresolved('capacity');
+          throw error;
+        }
+        return recovered.projection(descriptor);
+      } finally {
+        try { await journal?.close(); } finally { await ctx.close(); }
+      }
     },
     async readConversation({ conversationId, limit = 20 } = {}) {
       if (!conversationPattern.test(conversationId) || !Number.isInteger(limit) || limit < 1 || limit > 50) fail('conversation_read_options_invalid');
