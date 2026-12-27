@@ -3,6 +3,7 @@
 ## 未发布
 
 - 扫码登录：IMA 官网调整设备模块的导出方式后，个人版和服务版都读不到设备信息，已同时支持新旧两种方式。
+- 服务版测试版 `0.9.0-alpha.7`：账号缺设备信息时后台自动补，不用重新扫码；模型列表自动读取。只用合成数据测过，见[服务版更新日志](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-alpha.7/packages/ima-service/CHANGELOG.md)。
 - 服务版测试版 `0.9.0-alpha.6`：修复上面的扫码问题，见[服务版更新日志](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-alpha.6/packages/ima-service/CHANGELOG.md)。
 - 服务版测试版 `0.9.0-alpha.5`：新增 Linux 三容器部署，删除旧的账号池演练和连问 7 题验证。只用合成数据测过，见[服务版更新日志](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-alpha.5/packages/ima-service/CHANGELOG.md)。
 - 服务版测试版 `0.9.0-alpha.4`：单个账号出错不再拖停整个账号池，管理页新增服务状态时间条和每个账号的经过，可设置自我介绍。只用合成数据测过，见[服务版更新日志](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-alpha.4/packages/ima-service/CHANGELOG.md)。

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "imapy-service",
   "title": "IMApy 服务版",
-  "version": "0.9.0-alpha.6",
+  "version": "0.9.0-alpha.7",
   "license": "MIT",
   "runtime": { "node": ">=22", "platforms": ["darwin", "linux"], "process": "foreground", "instancesPerDataSet": 1 },
   "placeholders": {
@@ -76,7 +76,8 @@
     "formatVersion": 1,
     "taskRecordFormat": "jsonl_v2",
     "compatibleVersions": [
-      { "version": "0.9.0-alpha.6", "weReadTheirs": true, "readsOurs": true, "evidence": "same-version" },
+      { "version": "0.9.0-alpha.7", "weReadTheirs": true, "readsOurs": true, "evidence": "same-version" },
+      { "version": "0.9.0-alpha.6", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
       { "version": "0.9.0-alpha.5", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
       { "version": "0.9.0-alpha.4", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
       { "version": "0.9.0-alpha.3", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
