@@ -24,7 +24,7 @@ test('scoped web intent survives every model/mode selection, on/off switching an
     assert.deepEqual(body.model_info, { ...model.modes[mode], enable_enhancement: webSearch });
     assert.deepEqual(body.command_info, { type: 14, knowledge_qa_info: { knowledge_ids: [kb] } });
   }
-  assert.equal(count(f, '/qa'), 16); assert.equal(count(f, '/init_session'), 1); assert.equal(count(f, '/get_session'), 15);
+  assert.equal(count(f, '/qa'), 16); assert.equal(count(f, '/init_session'), 1); assert.equal(count(f, '/get_session'), 0);
 });
 test('an enhancement-disabled catalogue cannot dispatch a web question or create a replacement session', async t => {
   const f = await sdkFixture(t, { editModels: value => { for (const m of value.models) for (const s of Object.values(m.sub_model_infos)) s.enable_enhancement = false; } });
@@ -118,8 +118,7 @@ test('no observed web source is a successful answer with no extra dispatch; inco
   const broken = await sdkFixture(t, { reply: ({ record, session }) => { record.answer = webAnswer; session.records.push(record); return new Response(sse(webFrames().filter(([name]) => name !== 'COMPLETED'))); } });
   const partial = await broken.sdk.ask(broken.ask({ webSearch: true })); assert.equal(partial.status, 'indeterminate'); assert.equal(partial.result.complete, false);
   const calls = broken.upstream.calls.length;
-  await broken.fresh().recoverTask({ taskId: partial.taskId }); await broken.fresh().ask(broken.ask({ webSearch: true }));
-  await assert.rejects(broken.fresh().ask(broken.ask({ requestKey: 'blocked_web', conversationId: partial.conversationId, webSearch: true })), { code: 'conversation_recovery_required' });
+  await broken.fresh().readTask({ taskId: partial.taskId }); await broken.fresh().ask(broken.ask({ webSearch: true }));
   assert.equal(broken.upstream.calls.length, calls); assert.equal(count(broken, '/qa'), 1);
 });
 test('compact task projection retains late mappings and diagnostics without mutating legacy input bytes', () => {

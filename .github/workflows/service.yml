@@ -25,6 +25,13 @@ jobs:
         run: npm test
         env:
           PROVIDER_ADMIN_CONTRACT_ROOT: ${{ github.workspace }}/packages/ima-service
+      - name: Personal SDK, CLI and MCP against this service
+        working-directory: .
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm run pack:local
+          node --require ./tests/helpers/no-upstream.cjs --test tests/integration/service-client.test.mjs
       - name: Audit production dependencies
         run: npm audit --omit=dev
       - name: Verify standalone archive contents

@@ -54,16 +54,6 @@ const DEFAULT_CONVERSATION_STORE_PATH = path.resolve(
 const DEFAULT_CONVERSATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DEFAULT_CONVERSATION_MAX_TURNS = 12;
 const DEFAULT_CONVERSATION_MAX_COUNT = 5000;
-const DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_MAX_COUNT = 30;
-const DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_STORE_PATH = path.resolve(
-  __dirname,
-  '..',
-  '..',
-  '..',
-  'runtime',
-  'ima-qa-account-pool-exercises.json',
-);
 const DEFAULT_WEB_AGENT_BROWSER_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const DEFAULT_IMA_OPENAPI_REQUEST_TIMEOUT_MS = 15 * 1000;
 const DEFAULT_IMA_OPENAPI_MAX_RETRIES = 2;
@@ -176,7 +166,7 @@ function parseApplicationScheduling(env) {
 }
 
 function parseElasticScheduling(env) {
-  const input = { enabled: parseBoolean(readEnv(env, 'IMA_QA_ELASTIC_ENABLED')) };
+  const input = { enabled: !['0', 'false'].includes(String(readEnv(env, 'IMA_QA_ELASTIC_ENABLED') || '').trim().toLowerCase()) };
   for (const key of Object.keys(ELASTIC_DEFAULTS).filter(key => key !== 'enabled')) {
     const name = 'IMA_QA_ELASTIC_' + key.replace(/[A-Z]/g, char => '_' + char).toUpperCase();
     const raw = readEnv(env, name);
@@ -196,13 +186,13 @@ function parseBoolean(rawValue) {
   return ['1', 'true', 'yes', 'on'].includes(String(rawValue || '').trim().toLowerCase());
 }
 
-// Off by default. Device information needs a file of its own; without one the switch would silently keep nothing.
 function parseEnrollmentDeviceCapture(env) {
-  if (readEnv(env, 'IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE') !== '1') return false;
-  if (!readEnv(env, 'IMA_IMAPY_DEVICE_CONTEXT_PATH')) {
+  const capture = readEnv(env, 'IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE');
+  const deviceFile = readEnv(env, 'IMA_IMAPY_DEVICE_CONTEXT_PATH');
+  if (capture === '1' && !deviceFile) {
     throw new ConfigError('IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE requires IMA_IMAPY_DEVICE_CONTEXT_PATH');
   }
-  return true;
+  return Boolean(deviceFile) && capture !== '0';
 }
 
 function parseEnum(rawValue, allowedValues, fallback) {
@@ -519,22 +509,6 @@ function getConfig(env = process.env) {
         { min: 1 },
       ),
     },
-    exercises: {
-      reportStorePath:
-        readEnv(env, 'IMA_QA_EXERCISE_REPORT_STORE_PATH') || DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_STORE_PATH,
-      reportTtlMs: parseIntegerWithDefault(
-        readEnv(env, 'IMA_QA_EXERCISE_REPORT_TTL_MS'),
-        'IMA_QA_EXERCISE_REPORT_TTL_MS',
-        DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_TTL_MS,
-        { min: 1 },
-      ),
-      reportMaxCount: parseIntegerWithDefault(
-        readEnv(env, 'IMA_QA_EXERCISE_REPORT_MAX_COUNT'),
-        'IMA_QA_EXERCISE_REPORT_MAX_COUNT',
-        DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_MAX_COUNT,
-        { min: 1 },
-      ),
-    },
     ima: {
       clientId: readEnv(env, 'IMA_OPENAPI_CLIENTID'),
       apiKey: readEnv(env, 'IMA_OPENAPI_APIKEY'),
@@ -589,6 +563,8 @@ function getConfig(env = process.env) {
         DEFAULT_WEB_AGENT_ACCOUNT_STORE_KEY_PATH,
       browserPath: readEnv(env, 'IMA_WEB_AGENT_BROWSER_PATH') || DEFAULT_WEB_AGENT_BROWSER_PATH,
       enrollmentBrowserEndpoint: readEnv(env, 'IMA_ENROLLMENT_BROWSER_ENDPOINT'),
+      idleCheckMinutes: parseIntegerWithDefault(readEnv(env, 'IMA_WEB_AGENT_IDLE_CHECK_MINUTES'),
+        'IMA_WEB_AGENT_IDLE_CHECK_MINUTES', 30, { max: 1440 }),
       refreshRecordFirst: readEnv(env, 'IMA_WEB_AGENT_REFRESH_RECORD_FIRST') === '1',
       enrollmentDeviceCapture: parseEnrollmentDeviceCapture(env),
       enrollmentTimeoutMs: parseIntegerWithDefault(
@@ -735,9 +711,6 @@ module.exports = {
   DEFAULT_CONVERSATION_TTL_MS,
   DEFAULT_CONVERSATION_MAX_TURNS,
   DEFAULT_CONVERSATION_MAX_COUNT,
-  DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_STORE_PATH,
-  DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_TTL_MS,
-  DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_MAX_COUNT,
   DEFAULT_WEB_AGENT_ACCOUNT_STORE_KEY_PATH,
   DEFAULT_WEB_AGENT_BROWSER_PATH,
   DEFAULT_IMA_OPENAPI_REQUEST_TIMEOUT_MS,

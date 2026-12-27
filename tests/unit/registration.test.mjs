@@ -77,3 +77,14 @@ test('host plans refuse unknown adapters, invalid profiles and path controls rat
   for (const profile of ['', '--other', '../other', 'personal\nother']) assert.throws(() => registrationPlan({ ...options, profile }), { code: 'invalid_profile' });
   assert.throws(() => registrationPlan({ ...options, binPath: '/synthetic\nother' }), { code: 'registration_path_invalid' });
 });
+
+test('Claude Code plan uses reversible local-scope STDIO registration with only the profile name and state path', () => {
+  const plan = registrationPlan({ profile: 'work', stateDirectory: '/synthetic/private state',
+    nodePath: '/synthetic/bin/node', binPath: '/synthetic/bin/ima.mjs', host: 'claude-code' });
+  assert.equal(plan.format, 'claude_code_cli_plan');
+  assert.equal(plan.writesPerformed, false);
+  assert.deepEqual(plan.commands.register.args, ['mcp', 'add', '--scope', 'local', '--transport', 'stdio', plan.serverName,
+    '--', plan.entry.command, ...plan.entry.args]);
+  assert.deepEqual(plan.commands.remove.args, ['mcp', 'remove', '--scope', 'local', plan.serverName]);
+  assert.equal(plan.entry.args.includes('work'), true);
+});

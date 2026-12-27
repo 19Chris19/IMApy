@@ -20,22 +20,23 @@ function createAskQueue(options = {}) {
   let queueLimit = normalizeQueueLimit(options.queueLimit);
   const scheduling = normalizeApplicationScheduling(options.applicationScheduling);
   const now = options.now || Date.now;
+  const startSpacingNow = options.startSpacingNow || now;
   const setTimer = options.setTimeout || setTimeout, clearTimer = options.clearTimeout || clearTimeout;
   const serviceLevels = new Map();
   let activeRequests = 0;
   const queue = [];
+  const pendingAdmissions = new Set();
   const activeLanes = new Set();
   const activeEntries = new Set();
   const applications = new Map();
   const applicationOrder = [];
   let selecting = false;
-  let preparing = false;
   let needsDrain = false;
   let resourceReleaseErrors = 0;
 
   function policyFor(key) { return Object.hasOwn(scheduling.applications, key) ? scheduling.applications[key] : scheduling.default; }
   function appActive(key) { return [...activeEntries].filter(entry => entry.applicationKey === key).length; }
-  function appQueued(key) { return queue.filter(entry => entry.applicationKey === key).length; }
+  function appQueued(key) { return queue.filter(entry => entry.applicationKey === key && !pendingAdmissions.has(entry)).length; }
   function applicationStats(key) {
     if (!scheduling.enabled) return null;
     const policy = policyFor(key), active = appActive(key), queued = appQueued(key);
@@ -46,7 +47,7 @@ function createAskQueue(options = {}) {
   function stats() {
     return {
       activeRequests,
-      queuedRequests: queue.length,
+      queuedRequests: queue.length - pendingAdmissions.size,
       maxConcurrent,
       queueLimit,
       ...(resourceReleaseErrors ? { resourceReleaseErrors } : {}),
@@ -83,10 +84,7 @@ function createAskQueue(options = {}) {
           return;
         }
         entry.rejected = true;
-        const index = queue.indexOf(entry);
-        if (index >= 0) {
-          queue.splice(index, 1);
-        }
+        removeWaiting(entry);
         cleanupQueuedEntry(entry);
         pruneMetadata();
         reject(new RequestAbortedError());
@@ -98,31 +96,8 @@ function createAskQueue(options = {}) {
         entry.onAbort = onAbort;
       }
 
-      drain();
-      if (activeRequests < maxConcurrent && !activeLanes.has(entry.lane)
-          && appRunnable(entry) && !queue.some(item => entry.lane && item.lane === entry.lane) && prepare(entry)) {
-        register(entry);
-        start(entry);
-        drain();
-        return;
-      }
-
-      if (entry.rejected) { drain(); return; }
-      if (queue.length >= queueLimit || (scheduling.enabled && appQueued(entry.applicationKey) >= policyFor(entry.applicationKey).queueLimit)) {
-        cleanupQueuedEntry(entry);
-        reject(new QueueFullError());
-        drain();
-        return;
-      }
-
       queue.push(entry);
-      if (scheduling.enabled) entry.waitTimer = setTimer(() => {
-        const index = queue.indexOf(entry); if (index < 0) return;
-        queue.splice(index, 1); entry.rejected = true; cleanupQueuedEntry(entry);
-        reject(Object.assign(new Error('等待执行额度超时'), { code: 'queue_wait_timeout', statusCode: 503 }));
-        drain();
-      }, Math.max(0, policyFor(entry.applicationKey).maxWaitMs - Math.max(0, now() - entry.enqueuedAt)));
-      register(entry);
+      pendingAdmissions.add(entry);
       drain();
     });
   }
@@ -134,20 +109,20 @@ function createAskQueue(options = {}) {
       && !activeLanes.has(laneFor(options))
       && !queue.some(item => laneFor(options) && item.lane === laneFor(options))
       && appRunnable({ ...options, applicationKey: String(options.applicationKey || 'legacy') }) && runnable(options))
-      || (queue.length < queueLimit && (!scheduling.enabled || appQueued(String(options.applicationKey || 'legacy')) < policyFor(String(options.applicationKey || 'legacy')).queueLimit)));
+      || (queue.length - pendingAdmissions.size < queueLimit && (!scheduling.enabled || appQueued(String(options.applicationKey || 'legacy')) < policyFor(String(options.applicationKey || 'legacy')).queueLimit)));
   }
 
-  function runnable(entry) {
-    try { return !entry.isRunnable || entry.isRunnable(); }
+  function runnable(entry, startSpacingAt) {
+    try { return !entry.isRunnable || entry.isRunnable(startSpacingAt); }
     catch { return true; } // Invalid account state must fail the task, not wait forever.
   }
 
-  function prepare(entry) {
-    if (!appRunnable(entry) || !runnable(entry)) return false;
+  function prepare(entry, startSpacingAt) {
+    if (entry.rejected || !appRunnable(entry) || !runnable(entry, startSpacingAt) || entry.rejected ||
+        activeRequests >= maxConcurrent) return false;
     if (!entry.tryAcquire) return true;
-    preparing = true;
     try {
-      entry.resource = entry.tryAcquire();
+      entry.resource = entry.tryAcquire(startSpacingAt);
       if (entry.rejected || entry.signal?.aborted) {
         try { entry.resource?.release(); }
         catch { resourceReleaseErrors += 1; }
@@ -156,13 +131,43 @@ function createAskQueue(options = {}) {
       }
       return Boolean(entry.resource);
     } catch (error) {
-      const index = queue.indexOf(entry);
-      if (index >= 0) queue.splice(index, 1);
+      removeWaiting(entry);
       cleanupQueuedEntry(entry);
       entry.rejected = true;
       entry.reject(error);
       return false;
-    } finally { preparing = false; }
+    }
+  }
+
+  function removeWaiting(entry) {
+    const index = queue.indexOf(entry);
+    if (index >= 0) queue.splice(index, 1);
+    pendingAdmissions.delete(entry);
+  }
+
+  function admitWaiting() {
+    // Only requests still waiting after selection consume the waiting quota.
+    for (const entry of pendingAdmissions) {
+      const policy = policyFor(entry.applicationKey);
+      if (queue.length - pendingAdmissions.size >= queueLimit ||
+          (scheduling.enabled && appQueued(entry.applicationKey) >= policy.queueLimit)) {
+        removeWaiting(entry);
+        cleanupQueuedEntry(entry);
+        entry.rejected = true;
+        entry.reject(new QueueFullError());
+        continue;
+      }
+      pendingAdmissions.delete(entry);
+      register(entry);
+      if (scheduling.enabled) entry.waitTimer = setTimer(() => {
+        if (!queue.includes(entry)) return;
+        removeWaiting(entry);
+        entry.rejected = true;
+        cleanupQueuedEntry(entry);
+        entry.reject(Object.assign(new Error('等待执行额度超时'), { code: 'queue_wait_timeout', statusCode: 503 }));
+        drain();
+      }, Math.max(0, policy.maxWaitMs - Math.max(0, now() - entry.enqueuedAt)));
+    }
   }
 
   function cleanupQueuedEntry(entry) {
@@ -173,7 +178,7 @@ function createAskQueue(options = {}) {
   }
 
   function drain() {
-    if (selecting || preparing) { needsDrain = true; return; }
+    if (selecting) { needsDrain = true; return; }
     selecting = true;
     try {
       do {
@@ -181,10 +186,12 @@ function createAskQueue(options = {}) {
         while (activeRequests < maxConcurrent && queue.length > 0) {
           const entry = selectNext();
           if (!entry) break;
-          queue.splice(queue.indexOf(entry), 1);
+          removeWaiting(entry);
+          register(entry);
           start(entry);
         }
       } while (needsDrain && activeRequests < maxConcurrent && queue.length > 0);
+      admitWaiting();
     } finally {
       selecting = false;
       pruneMetadata();
@@ -207,22 +214,29 @@ function createAskQueue(options = {}) {
   }
 
   function selectNext() {
-    rescan: while (true) {
+    // Use the same time for start gaps within this choice. The pool still
+    // checks current occupancy and eligibility for each candidate.
+    const startSpacingAt = startSpacingNow();
+    while (true) {
       const firstByLane = new Map();
       for (const entry of queue) if (entry.lane && !firstByLane.has(entry.lane)) firstByLane.set(entry.lane, entry);
       const ordered = [...applicationOrder];
       if (scheduling.enabled) ordered.sort((a, b) => serviceLevels.get(a) - serviceLevels.get(b));
+      const candidates = [];
       for (const app of ordered) {
         for (const visitor of applications.get(app)) {
-          for (const entry of [...queue]) {
-            if (entry.applicationKey !== app || entry.visitorKey !== visitor || activeLanes.has(entry.lane)
-                || (entry.lane && firstByLane.get(entry.lane) !== entry)) continue;
-            if (prepare(entry)) return entry;
-            if (entry.rejected) continue rescan;
-          }
+          candidates.push(...queue.filter(entry => !pendingAdmissions.has(entry) &&
+            entry.applicationKey === app && entry.visitorKey === visitor));
         }
       }
-      return null;
+      candidates.push(...pendingAdmissions);
+      let rejected = false;
+      for (const entry of candidates) {
+        if (activeLanes.has(entry.lane) || (entry.lane && firstByLane.get(entry.lane) !== entry)) continue;
+        if (prepare(entry, startSpacingAt)) return entry;
+        if (entry.rejected) { rejected = true; break; }
+      }
+      if (!rejected) return null;
     }
   }
 
@@ -282,6 +296,19 @@ function createAskQueue(options = {}) {
     setMaxConcurrent,
     updateLimits,
     stats,
+    hasCapacityWait(accountSlotsFull = false) {
+      const at = now();
+      let waiting = false;
+      for (const entry of queue) {
+        if (activeRequests >= maxConcurrent || !appRunnable(entry) || accountSlotsFull) {
+          entry.capacityWaitSince ??= at;
+          waiting ||= at - entry.capacityWaitSince > 30000;
+        } else {
+          entry.capacityWaitSince = null;
+        }
+      }
+      return waiting;
+    },
     applicationStats,
     wake: drain,
   };

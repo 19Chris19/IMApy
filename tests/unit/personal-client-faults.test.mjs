@@ -49,7 +49,6 @@ for (const point of ['before_append', 'after_append']) test(`a pending-checkpoin
   assert.equal(count(f, '/qa'), 0); assert.equal(count(f, '/init_session'), 1);
   const fresh = f.fresh(), saved = await fresh.readTask({ taskId: error.taskId }); assert.equal(saved.status, 'indeterminate');
   await fresh.ask(f.ask()); assert.equal(count(f, '/qa'), 0); assert.equal(count(f, '/init_session'), 1);
-  await assert.rejects(fresh.ask(f.ask({ requestKey: 'no_replacement', conversationId: saved.conversationId })), { code: 'conversation_recovery_required' });
 });
 test('a lost final acknowledgement recovers the single durable completion instead of issuing again', async t => {
   const f = await sdkFixture(t, {}, { taskFaultHook: async (stage, record) => {

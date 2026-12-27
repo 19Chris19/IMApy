@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "imapy-service",
   "title": "IMApy 服务版",
-  "version": "0.9.0-alpha.1",
+  "version": "0.9.0-alpha.7",
   "license": "MIT",
   "runtime": { "node": ">=22", "platforms": ["darwin", "linux"], "process": "foreground", "instancesPerDataSet": 1 },
   "placeholders": {
@@ -15,6 +15,13 @@
   },
   "output": { "format": "json-line", "stream": "stdout", "successExitCode": 0, "failureField": "error" },
   "entry": ["node", "bin/imapy-service.js"],
+  "manager": {
+    "relativeTo": "service-package",
+    "entry": ["node", "bin/imapy-manager.js"],
+    "archive": "pack:standalone -- --with-dependencies",
+    "foreground": ["run", "--home", "{home}"],
+    "documentation": "docs/CORE_UPDATES.md"
+  },
   "actions": {
     "install": { "args": ["init", "--state-dir", "{stateDir}", "--port", "{port}"], "programSetup": ["npm", "ci", "--omit=dev"] },
     "start": { "args": ["start", "--config", "{config}"], "longRunning": true, "timeoutSeconds": 180, "readyWhen": { "state": "started" } },
@@ -69,7 +76,11 @@
     "formatVersion": 1,
     "taskRecordFormat": "jsonl_v2",
     "compatibleVersions": [
-      { "version": "0.9.0-alpha.1", "weReadTheirs": true, "readsOurs": true, "evidence": "same-version" },
+      { "version": "0.9.0-alpha.7", "weReadTheirs": true, "readsOurs": true, "evidence": "same-version" },
+      { "version": "0.9.0-alpha.6", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
+      { "version": "0.9.0-alpha.5", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
+      { "version": "0.9.0-alpha.4", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
+      { "version": "0.9.0-alpha.3", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
       { "version": "0.8.2", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" }
     ],
     "locations": [
@@ -77,12 +88,13 @@
       { "role": "accountKey", "setting": "IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH", "required": true, "secret": true },
       { "role": "refreshMarker", "besides": "accountStore", "suffix": ".pending-refresh.json", "secret": true },
       { "role": "setupMarker", "besides": "accountStore", "suffix": ".setup-required" },
+      { "role": "accountHistory", "besides": "accountStore", "suffix": ".history.jsonl" },
       { "role": "conversations", "setting": "IMA_QA_CONVERSATION_STORE_PATH", "required": true, "secret": true },
       { "role": "tasks", "besides": "conversations", "suffix": ".tasks", "directory": true, "secret": true },
       { "role": "requestReceipts", "besides": "conversations", "suffix": ".internal-idempotency.json" },
       { "role": "modelPolicy", "setting": "IMA_IMAPY_MODEL_POLICY_PATH", "besides": "conversations", "suffix": ".model-policy.json" },
       { "role": "deviceContext", "setting": "IMA_IMAPY_DEVICE_CONTEXT_PATH", "secret": true },
-      { "role": "exerciseReports", "setting": "IMA_QA_EXERCISE_REPORT_STORE_PATH", "required": true }
+      { "role": "exerciseReports", "setting": "IMA_QA_EXERCISE_REPORT_STORE_PATH", "required": true, "description": "Rollback compatibility only. The current QA service does not use this report." }
     ],
     "backupWith": "backup"
   },

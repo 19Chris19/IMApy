@@ -103,7 +103,7 @@ class IMAWebAgentClient extends BaseClient {
       modelType: this.modelType, deviceInfo: clientContext?.deviceInfo, retrievalPolicy };
     const body = { ...(mode === 'knowledge_agent' ? buildIMAKnowledgeAgentRequest(common) : buildIMAQuestionBody(answerProfile, common)), question };
     signal?.throwIfAborted();
-    options.onDispatch?.();
+    options.onDispatch?.(undefined, body.question);
     const response = await this._fetch(`${BASE}/cgi-bin/assistant/qa`, {
       method: 'POST', headers: mode === 'knowledge_agent'
         ? buildIMAKnowledgeAgentHeaders(this.headers, { knowledgeBaseId: this.knowledgeBaseId })

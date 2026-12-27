@@ -14,14 +14,20 @@ const sameToken = (left, right) => {
   return crypto.timingSafeEqual(digest(left), digest(right));
 };
 
-async function startControlChannel({ accountStorePath, file = controlPath(accountStorePath), describe, actions }) {
+async function startControlChannel({ accountStorePath, file = controlPath(accountStorePath), describe, actions, json = false }) {
   const token = crypto.randomBytes(32).toString('base64url');
   const server = http.createServer(async (req, res) => {
     const reply = (status, body) => { res.writeHead(status, { 'content-type': 'application/json', connection: 'close' }); res.end(JSON.stringify(body)); };
     if (!sameToken(req.headers['x-imapy-control'] || '', token)) return reply(401, { ok: false, error: 'control_denied' });
     const action = actions[`${req.method} ${req.url}`];
     if (!action) return reply(404, { ok: false, error: 'control_unknown' });
-    try { reply(200, await action()); } catch { reply(500, { ok: false, error: 'control_failed' }); }
+    try {
+      const body = json ? await readBody(req) : undefined;
+      reply(200, json ? await action(body) : await action());
+    } catch (error) {
+      const invalid = json && error?.code === 'control_invalid_body';
+      reply(invalid ? 400 : 500, { ok: false, error: invalid ? 'control_invalid_body' : 'control_failed' });
+    }
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   try { writePrivateJson(file, { schemaVersion: 1, pid: process.pid, port: server.address().port, token, ...describe }); }
@@ -47,19 +53,43 @@ function readControlFile(file) {
 }
 
 // Resolves to null when nothing answers: the file can outlive a process that was killed.
-function callControl(control, method, route, { timeoutMs = 5000 } = {}) {
+async function readBody(req) {
+  let bytes = 0;
+  const chunks = [];
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    bytes += chunk.length;
+    if (bytes <= 4096) chunks.push(chunk);
+    if (bytes > 4096) break;
+  }
+  try {
+    if (bytes > 4096) throw Error();
+    return bytes ? JSON.parse(Buffer.concat(chunks)) : undefined;
+  } catch {
+    throw Object.assign(Error('control_invalid_body'), { code: 'control_invalid_body' });
+  }
+}
+
+function callControl(control, method, route, { timeoutMs = 5000, body, includeErrors = false } = {}) {
   return new Promise(resolve => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
     const request = http.request({ host: '127.0.0.1', port: control.port, method, path: route,
-      headers: { 'x-imapy-control': control.token }, ...(timeoutMs ? { timeout: timeoutMs } : {}) }, response => {
+      headers: { 'x-imapy-control': control.token, ...(payload === undefined ? {} : {
+        'content-type': 'application/json', 'content-length': Buffer.byteLength(payload),
+      }) }, ...(timeoutMs ? { timeout: timeoutMs } : {}) }, response => {
       let text = '';
       response.setEncoding('utf8');
       response.on('data', chunk => { text += chunk; });
       response.on('error', () => resolve(null));
-      response.on('end', () => { try { resolve(response.statusCode === 200 ? JSON.parse(text) : null); } catch { resolve(null); } });
+      response.on('end', () => {
+        try {
+          const value = JSON.parse(text);
+          resolve(response.statusCode === 200 ? value : includeErrors && /^[a-z_]{3,64}$/u.test(value?.error) ? { ok: false, error: value.error } : null);
+        } catch { resolve(null); }
+      });
     });
     request.on('timeout', () => request.destroy());
     request.on('error', () => resolve(null));
-    request.end();
+    request.end(payload);
   });
 }
 

@@ -381,8 +381,8 @@ test('IMAWebAgentPool health check forwards a service-owned first-party context 
   assert.equal(calls[0].allowAuthRefresh, false);
   assert.equal(calls[0].question, undefined);
   assert.equal(result.healthCheck.sessionValid, true);
-  assert.equal(result.healthCheck.knowledgeReady, true);
-  assert.equal(result.healthCheck.webReady, true);
+  assert.equal(result.healthCheck.knowledgeReady, null);
+  assert.equal(result.healthCheck.webReady, null);
 });
 
 test('IMAWebAgentPool fails closed when a health-check client has no first-party context', async () => {
@@ -405,7 +405,7 @@ test('IMAWebAgentPool fails closed when a health-check client has no first-party
   );
 });
 
-test('IMAWebAgentPool classifies expired refresh credentials and transient health failures', async () => {
+test('IMAWebAgentPool reports unproved renewal failures and transient health failures', async () => {
   const refreshPool = new IMAWebAgentPool(
     { accounts: [makeAccount('account-a')] },
     {
@@ -420,7 +420,7 @@ test('IMAWebAgentPool classifies expired refresh credentials and transient healt
   );
   await assert.rejects(
     () => refreshPool.refreshAccount('account-a'),
-    (error) => error.code === 'auth_expired',
+    (error) => error.code === 'upstream_temporary',
   );
 
   const checkPool = new IMAWebAgentPool(

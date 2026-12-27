@@ -53,12 +53,34 @@ test('a new bridge restores the same session, changes model and deep mode, and p
   const f = taskFixture(t), first = f.create(); await f.drain(first);
   const bytes = JSON.stringify(f.record), initial = f.record; first.close(); f.addTask('synthetic_task_b');
   const second = f.create(); await f.drain(second, { taskId: 'synthetic_task_b', modelRef: models.models[1].modelRef, mode: 'deep' });
-  assert.equal(count(f, '/init_session'), 1); assert.equal(count(f, '/get_session'), 1); assert.equal(count(f, '/qa'), 2);
+  assert.equal(count(f, '/init_session'), 1); assert.equal(count(f, '/get_session'), 0); assert.equal(count(f, '/qa'), 2);
   const qa = f.upstream.calls.filter(c => c.pathname.endsWith('/qa'));
   assert.equal(qa[0].body.session_id, qa[1].body.session_id); assert.notEqual(qa[0].body.client_id, qa[1].body.client_id);
   assert.notEqual(qa[0].body.model_info.model_type, qa[1].body.model_info.model_type);
   assert.equal(f.record.checkpoint.attempts.length, 2); assert.equal(JSON.stringify(initial), bytes);
   assert.deepEqual(f.record.checkpoint.attempts[0], initial.checkpoint.attempts[0]);
+});
+
+test('trusted adapter resumes a settled Session after a rejected turn without history', async t => {
+  const f = taskFixture(t, { reply({ body }) {
+    if (body.client_id === reject) return new Response(null, { status: 401 });
+  } });
+  let reject;
+  await f.drain(f.create());
+  const sessionId = f.record.checkpoint.sessionId;
+  f.addTask('synthetic_task_b');
+  const denied = f.create({ portOptions: { ...f.options.portOptions, guardRequest: async (description, info) => {
+    if (description.operation === 'qa') reject = description.identity.clientId;
+    return f.options.portOptions.guardRequest(description, info);
+  } } });
+  await assert.rejects(f.drain(denied, { taskId: 'synthetic_task_b' }), { code: 'ima_web_auth_denied' });
+  assert.equal(f.record.checkpoint.attempts.at(-1).status, 'rejected');
+  f.addTask('synthetic_task_c');
+  await f.drain(f.create(), { taskId: 'synthetic_task_c' });
+  assert.equal(f.record.checkpoint.sessionId, sessionId);
+  assert.equal(count(f, '/qa'), 3);
+  assert.equal(count(f, '/init_session'), 1);
+  assert.equal(count(f, '/get_session'), 0);
 });
 
 test('completed or previously claimed tasks cannot dispatch again, including from a fresh object', async t => {
@@ -195,7 +217,7 @@ test('missing or mismatched durable acknowledgement cannot expose a successful r
   }
 });
 
-test('final commit failure keeps pending, emits no done and blocks another task after restart', async t => {
+test('final commit failure stays pending until the original turn is checked after restart', async t => {
   const f = taskFixture(t), events = [], b = f.create({ commitSession: async data => {
     if (data.record.checkpoint.attempts.at(-1)?.status === 'succeeded') throw Error('SYNTHETIC_FINAL_COMMIT_FAIL');
     return f.options.commitSession(data);
@@ -204,8 +226,12 @@ test('final commit failure keeps pending, emits no done and blocks another task 
   assert.equal(events.some(e => e.type === 'delta'), true); assert.equal(events.some(e => e.type === 'done'), false);
   assert.equal(f.record.checkpoint.attempts.at(-1).status, 'pending'); assert.equal(b.status().outcomeUnknown, true);
   f.addTask('synthetic_task_b'); const before = f.upstream.calls.length;
-  await assert.rejects(f.drain(f.create(), { taskId: 'synthetic_task_b' }), { code: 'provider_task_session_pending' });
-  assert.equal(f.upstream.calls.length, before); assert.equal(count(f, '/qa'), 1);
+  await f.drain(f.create(), { taskId: 'synthetic_task_b' });
+  const history = f.upstream.calls.findIndex((call, index) => index >= before && call.pathname.endsWith('/get_session'));
+  const followup = f.upstream.calls.findIndex((call, index) => index >= before && call.pathname.endsWith('/qa'));
+  assert.ok(history >= before && history < followup);
+  assert.equal(count(f, '/qa'), 2);
+  assert.equal(count(f, '/init_session'), 1);
 });
 
 test('successfully written final checkpoint with a lost reply is not dispatched again', async t => {

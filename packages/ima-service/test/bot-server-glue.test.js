@@ -44,11 +44,10 @@ test('qualification glue shares queue, conflict manager and callbacks with enrol
   const app = { locals: { imaQaAskQueue: queue } };
   const accountDirectory = {};
   const pool = {};
-  const exercise = {};
   const synchronizeQueueCapacity = () => {};
   const options = { config: { concurrency: { requestTimeoutMs: 1234 },
     webAgent: { accountStorePath: '/synthetic/accounts.json' } }, app, accountDirectory, pool,
-    accountPoolExerciseManager: exercise, synchronizeQueueCapacity };
+    synchronizeQueueCapacity };
   assert.throws(() => createBotQualificationDependencies(options), { code: 'bot_extension_missing' });
   const result = createBotQualificationDependencies({ ...options, constructors: {
     KnowledgeAgentQualificationManager: Manager, KnowledgeAgentQualificationReportStore: Store,
@@ -56,11 +55,9 @@ test('qualification glue shares queue, conflict manager and callbacks with enrol
   const manager = result.adminOptions.knowledgeAgentQualificationManager;
   assert.equal(result.enrollmentOptions.qualificationManager, manager);
   assert.equal(app.locals.knowledgeAgentQualificationManager, manager);
-  assert.equal(manager.options.askQueue, queue);
   assert.equal(manager.options.pool, pool);
   assert.equal(manager.options.accountDirectory, accountDirectory);
   assert.equal(manager.options.onAccountsSynced, synchronizeQueueCapacity);
-  assert.deepEqual(manager.options.conflictManagers, [exercise]);
   assert.equal(manager.options.reportStore.options.storePath, '/synthetic/qualification-reports.json');
   assert.equal(manager.options.requestTimeoutMs, 1234);
   const disabled = createBotQualificationDependencies({ config: {}, app });

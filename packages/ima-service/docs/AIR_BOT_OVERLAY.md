@@ -102,23 +102,10 @@ classic profile metadata. Group knowledge requires its classic policy proof;
 auto/web/mixed require the configured ready auto profile and matching policy
 proof. No unsupported profile is made ready and no unproved policy is advertised.
 
-After creating the app/exercise manager, `runtime.attachApp(...)` creates one
-qualification manager, assigns `app.locals.knowledgeAgentQualificationManager`,
-registers authenticated qualification/eligibility/lane routes and adds the
-qualification field to the existing admin bootstrap response. Parent admission
-must check `isMaintenanceActive()` for both legacy and durable requests.
-`runtime.start()` starts only opt-in observation; `runtime.close()` shuts it down.
-
-Qualification admission is enforced for every authenticated ordinary/internal
-QA POST, including legacy JSON/SSE, extended bot asks, both durable-task POST
-namespaces and POST replays. Active runs and credential preflight both return the
-existing 503 `maintenance_exercise` category. Internal legacy checks run before
-idempotency claims and again after asynchronous ledger I/O; refused requests do
-not consume context, reserve account slots or create new task/key receipts.
-Authentication remains first. Task GET/status/events and explicit DELETE
-cancellation remain available, and clients may deliberately retry refused keys
-after maintenance clears. The qualification runner, consent, account proof
-writes and ordinary exercise gate semantics are unchanged.
+After creating the app, `runtime.attachApp(...)` registers the authenticated
+qualification, eligibility and routing-lane routes. It attaches the manager for
+enrollment, reports and cancellation. A one-account trial occupies the target
+account while other eligible accounts continue answering.
 
 ## Client and execution contract
 
@@ -143,27 +130,13 @@ writes and ordinary exercise gate semantics are unchanged.
 
 ## Admin and qualification behavior
 
-Preserved routes: qualification bootstrap/active/list/report/start, per-account
-qualification and `GET /api/admin/v2/accounts/eligibility`; live routing-lane
-mutation uses PUT. Explicit DELETE qualification cancellation is additive.
-Existing base enrollment/exercise/account routes stay owned by their modules.
-Only fixed error categories leave the extension routes.
-
-The qualification manager retains exact confirmation/request budgets, current
-candidate digest checks, maintenance exclusion, per-request cancellation,
-bound proof commits and sanitized report persistence. Basic requires one request;
-advanced is one smoke plus six scenarios and is never required for an existing
-valid basic account. Existing enrollment's declared one-request consent drives
-basic qualification; advanced qualification remains an explicit admin action.
-Air admin bootstrap exposes `enrollment.qualification` with `required: true`,
-`automatic: true` and `requestsPerTarget: 1` for the preserved admin UI. On the
-Air single-account qualification route, omitted `mode` means `basic` and still
-requires `confirm: true` and exactly one authorized request. Explicit `advanced`
-requires exactly seven; unknown modes are rejected before dispatch. The separate
-batch bootstrap/batch route and generic admin defaults are unchanged. A stale UI
-sending seven requests without a mode is rejected, never silently upgraded.
-Run identifiers use `runId`; cancellation is mapped to the exact pending account
-run and post-commit receipts/warnings survive downstream sync failure.
+The admin account qualification route requires `confirm: true` and exactly one
+authorized request. Omitted `mode` means `basic`. Other modes are rejected
+before dispatch. The trial records progress before sending, checks the account
+and library binding, and saves the proof before returning success. Enrollment
+uses the same one-request contract. Older six-question proofs remain valid for
+their original binding. Qualification report list, details and exact-run
+cancellation stay available. Older reports remain readable.
 
 ## Verification and rollout boundary
 

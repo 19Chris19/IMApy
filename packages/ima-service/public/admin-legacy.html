@@ -50,62 +50,6 @@
           <p class="admin-feedback" id="enrollFeedback" role="status"></p>
         </section>
 
-        <section class="admin-exercise" id="exercisePanel" aria-label="账号池并发演练" hidden>
-          <div class="admin-section-heading">
-            <div>
-              <h2>并发演练</h2>
-              <p id="exerciseCapacityLabel">使用真实 IMA 共享知识库，验证账号池容量、排队、会话隔离与回答质量</p>
-            </div>
-          </div>
-          <div class="admin-exercise-controls">
-            <label for="exerciseProfile">演练档位</label>
-            <select id="exerciseProfile">
-              <option value="baseline">基线并发</option>
-              <option value="queue">排队压力</option>
-              <option value="custom">自定义</option>
-            </select>
-            <label for="exerciseClientCount">模拟客户</label>
-            <input id="exerciseClientCount" type="number" min="1" max="30" inputmode="numeric" />
-            <button id="loadExerciseTemplatesButton" type="button">生成题目</button>
-          </div>
-          <p class="admin-exercise-note">默认题目来自 3DGS 共享知识库评测集。每道题在单次生成中只会分配一次；题库不足时，剩余首问留空等待手写。每位模拟客户使用独立会话；首问同批发起，首问成功后再追问一次。演练期间普通问答将暂时暂停。</p>
-          <div class="admin-disclosure-actions" aria-label="模拟客户脚本展开控制">
-            <button id="expandExerciseScriptButton" type="button">全部展开</button>
-            <button id="collapseExerciseScriptButton" type="button">全部收起</button>
-          </div>
-          <div class="admin-exercise-script" id="exerciseScript"></div>
-          <div class="admin-exercise-actions">
-            <button id="startExerciseButton" type="button">开始真实演练</button>
-            <button id="cancelExerciseButton" type="button" hidden>取消演练</button>
-          </div>
-          <section class="admin-exercise-live" id="exerciseLive" hidden aria-live="polite">
-            <div class="admin-exercise-live-heading">
-              <strong id="exerciseLiveState">正在准备演练</strong>
-              <span id="exerciseLiveElapsed"></span>
-            </div>
-            <p id="exerciseLiveDetail"></p>
-            <div class="admin-exercise-live-metrics" id="exerciseLiveMetrics"></div>
-          </section>
-          <p class="admin-feedback" id="exerciseFeedback" role="status"></p>
-        </section>
-
-        <dialog class="admin-exercise-confirm-dialog" id="exerciseConfirmDialog" aria-labelledby="exerciseConfirmTitle">
-          <section class="admin-dialog-shell">
-            <header class="admin-dialog-header">
-              <div>
-                <h2 id="exerciseConfirmTitle">确认启动真实演练</h2>
-                <p>本次请求会调用真实 IMA 共享知识库。</p>
-              </div>
-            </header>
-            <p class="admin-exercise-confirm-copy" id="exerciseConfirmText"></p>
-            <p class="admin-exercise-confirm-note">演练期间，普通问答会暂时暂停；账号登录态不会被自动刷新或覆盖。</p>
-            <div class="admin-exercise-confirm-actions">
-              <button id="cancelExerciseConfirmButton" type="button">返回修改</button>
-              <button id="confirmExerciseButton" type="button">确认并开始</button>
-            </div>
-          </section>
-        </dialog>
-
         <section class="admin-accounts" id="accountsPanel" aria-label="账号列表">
           <div class="admin-section-heading">
             <div>
@@ -121,16 +65,6 @@
           <p class="admin-feedback" id="accountFeedback" role="status"></p>
         </section>
 
-        <section class="admin-exercise-reports" id="exerciseReportsPanel" aria-label="演练报告" hidden>
-          <div class="admin-section-heading">
-            <div>
-              <h2>演练报告</h2>
-              <p>报告默认保留 7 天，可逐题人工复核或下载脱敏 JSON</p>
-            </div>
-          </div>
-          <div class="admin-exercise-report-list" id="exerciseReportList"></div>
-          <div class="admin-exercise-report-detail" id="exerciseReportDetail"></div>
-        </section>
       </section>
 
       <dialog class="admin-enrollment-dialog" id="enrollmentDialog" aria-labelledby="enrollmentDialogTitle">
@@ -194,7 +128,6 @@
         </section>
       </dialog>
     </main>
-    <script src="/answer-markdown.js" defer></script>
     <script src="/admin-legacy.js" defer></script>
   </body>
 </html>

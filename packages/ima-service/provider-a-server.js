@@ -4,7 +4,7 @@ const { getConfig } = require('./src/config');
 const { IMAWebAgentPool } = require('./src/ima-web-agent-pool');
 const { WebAgentEnrollmentManager } = require('./src/web-agent-enrollment');
 const { AsyncAccountDirectory } = require('./src/async-account-directory');
-const { AccountPoolExerciseManager, AccountPoolExerciseReportStore } = require('./src/account-pool-exercise');
+const { CapacityEvidence } = require('./src/capacity-evidence');
 const { ConversationStore } = require('./src/conversation-store');
 const { synchronizeProviderAQueueCapacity } = require('./src/provider-a-capacity');
 const { loadRuntimeEnv } = require('./src/runtime-env');
@@ -19,8 +19,12 @@ const { ServiceLifecycle } = require('./src/ops/lifecycle');
 const { startControlChannel } = require('./src/ops/control-channel');
 const { readiness } = require('./src/ops/readiness');
 const { DeviceContextStore } = require('./src/device-context-store');
+const { DeviceContextBackfill } = require('./src/device-context-backfill');
 const { RefreshJournal } = require('./src/refresh-journal');
 const { protocolPrincipal } = require('./src/imapy-kernel');
+const { AccountHistory } = require('./src/account-history');
+const { ServiceHealthHistory, serviceHealth } = require('./src/service-health-history');
+const { taskContext } = require('./src/trail');
 const { registerSetupRoutes } = require('./src/ops/setup');
 
 // `requireTasks` refuses to run without the durable task store instead of serving direct questions only.
@@ -51,11 +55,28 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   validateDirectoryKnowledgeBase(accountDirectory, config.webAgent.sharedKnowledgeBaseId);
   const refreshJournal = accountDirectory.refreshJournal = new RefreshJournal({ storePath: accountDirectory.storePath,
     accounts: () => accountDirectory.getPoolAccounts(), enabled: config.webAgent.refreshRecordFirst });
-  let synchronizeQueueCapacity = () => {};
+  let synchronizeQueueCapacity = () => {}, deviceBackfill;
+  let healthChanged = () => {};
+  let healthStarted = false;
   accountDirectory.onPersistenceStateChange = () => {
-    synchronizeQueueCapacity();
+    if (healthStarted) {
+      const ready = accountDirectory.persistenceReady;
+      accountHistory.append({ to: ready ? 'store_resumed' : 'store_paused', cause: 'account_sync',
+        reason: ready ? null : 'account_store_unavailable' });
+    }
+    if (!accountDirectory.persistenceReady) synchronizeQueueCapacity();
+    deviceBackfill?.wake();
+    healthChanged();
   };
 
+  const accountHistory = new AccountHistory({ file: accountDirectory.storePath + '.history.jsonl' });
+  const healthHistory = await new ServiceHealthHistory({ directory: accountDirectory.storePath + '.health-history' }).initialize();
+  let observeHistory = () => {}, historyReadiness;
+  const questionContext = id => {
+    const context = taskContext.getStore();
+    return context?.accountId === id && context.taskId ? { taskId: context.taskId } : {};
+  };
+  const capacityEvidence = new CapacityEvidence(accountDirectory.storePath + '.capacity.json');
   const imaWebAgentClient = new IMAWebAgentPool(
     {
       ...config.webAgent,
@@ -63,21 +84,62 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     },
     {
       ...airRuntime?.poolOptions,
+      capacityEvidence,
       managedPersistence: true,
       refreshJournal,
       persistenceReady: () => accountDirectory.persistenceReady,
-      onAccountStateChange(snapshot) {
-        return accountDirectory.recordRuntimeState(snapshot).finally(() => synchronizeQueueCapacity());
+      async onAccountStateChange(snapshot) {
+        const context = questionContext(snapshot.id);
+        const loginFailed = snapshot.disabledReason === 'auth_failed' && context.taskId &&
+          accountHistory.accounts.get(snapshot.id)?.state !== 'needs_login';
+        let healthError;
+        if (loginFailed) {
+          observeHistory({ accountId: snapshot.id, ...context, ...(context.taskId ? { cause: 'question' } : {}) });
+          try { await accountDirectory.recordAccountHealth(snapshot.id, { operation: 'question', code: 'auth_rejected', sessionValid: false }); }
+          catch (error) { healthError = error; }
+        }
+        try { return await accountDirectory.recordRuntimeState(snapshot); }
+        finally {
+          observeHistory({ accountId: snapshot.id, ...context, ...(context.taskId ? { cause: 'question' } : {}) });
+          synchronizeQueueCapacity();
+          if (healthError) throw healthError;
+        }
       },
-      onAccountCredentialsChange(accountId, snapshot) {
-        return accountDirectory.updateCredentialsFromClient(accountId, snapshot);
+      async onAccountHealth(id, outcome) {
+        const account = await accountDirectory.recordAccountHealth(id, outcome);
+        observeHistory({ accountId: id, cause: outcome.operation === 'question' ? 'question'
+          : outcome.operation === 'refresh' ? 'refresh' : 'check',
+          ...(['question', 'refresh'].includes(outcome.operation) ? questionContext(id) : {}),
+          event: outcome.checkedAt && outcome.code !== 'ok' ? 'check_failed' : null, reason: outcome.code });
+        return account;
+      },
+      async onAccountCredentialsChange(accountId, snapshot) {
+        const result = await accountDirectory.updateCredentialsFromClient(accountId, snapshot);
+        if (result) observeHistory({ accountId, ...questionContext(accountId), cause: 'refresh', event: 'renewed' });
+        return result;
       },
     },
   );
+  observeHistory = options => {
+    try { accountHistory.observe(accountDirectory, imaWebAgentClient, { readiness: historyReadiness, ...options }); }
+    catch { accountHistory.report(); }
+  };
+  observeHistory({ cause: 'startup' });
+  const historyTimer = setInterval(() => {
+    observeHistory();
+    try { accountHistory.maintain(); } catch { accountHistory.report(); }
+  }, 60000);
+  historyTimer.unref();
   const airPolicies = airRuntime?.attachPool(imaWebAgentClient, accountDirectory);
   const Readiness = airRuntime ? AirWebReadiness : WebReadiness;
   const webReadiness = new Readiness({ directory: accountDirectory, pool: imaWebAgentClient,
     mode: config.webAgent.webMode, policies: airPolicies });
+  historyReadiness = webReadiness;
+  const recordQualification = (id, result, taskId) => {
+    try { accountHistory.qualification(accountDirectory.getAccount(id), result, taskId); }
+    catch { accountHistory.report(); }
+  };
+  webReadiness.onQualification = recordQualification;
   const app = createApp({
     ...airRuntime?.appOptions,
     config,
@@ -87,6 +149,11 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     webReadiness,
     lifecycle,
   });
+  require('./src/core-routes').registerCoreRoutes(app, config);
+  app.locals.accountHistory = accountHistory;
+  if (app.locals.durableQATasks) app.locals.durableQATasks.accountHistory = accountHistory;
+  const receiptCleanup = app.locals.durableQATasks?.store.startupReceiptCleanup;
+  if (receiptCleanup) log(JSON.stringify({ event: 'task_receipts_pruned', ...receiptCleanup }));
   const unconfirmed = accountDirectory.listAccounts().filter(account => refreshJournal.unconfirmed(account.id)).length;
   if (unconfirmed) log(`${unconfirmed} account(s) have an unconfirmed login renewal and need a new sign-in; it will not be repeated`);
   // Before any login check or renewal, which would contact IMA.
@@ -103,6 +170,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     console.warn(`IMA Web Agent startup auth check failed: ${error.message}`);
   }
   imaWebAgentClient.startAutoRefresh();
+  imaWebAgentClient.startIdleChecks(config.webAgent.idleCheckMinutes);
   synchronizeQueueCapacity = () =>
     synchronizeProviderAQueueCapacity({
       askQueue: app.locals.imaQaAskQueue,
@@ -111,46 +179,69 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
       webReadiness,
       airPolicyCapacity: airPolicies,
     });
-  const unsubscribeScheduling = imaWebAgentClient.onAvailability(() => synchronizeQueueCapacity());
-  synchronizeQueueCapacity();
-  const accountPoolExerciseManager = new AccountPoolExerciseManager({
-    askQueue: app.locals.imaQaAskQueue,
-    accountDirectory,
-    pool: imaWebAgentClient,
-    requestTimeoutMs: config.concurrency.requestTimeoutMs,
-    reportStore: new AccountPoolExerciseReportStore({
-      storePath: config.exercises.reportStorePath,
-      ttlMs: config.exercises.reportTtlMs,
-      maxCount: config.exercises.reportMaxCount,
-    }),
+  const unsubscribeScheduling = imaWebAgentClient.onAvailability(() => {
+    const context = taskContext.getStore();
+    observeHistory(context?.taskId ? { ...context, cause: 'question' } : undefined);
+    synchronizeQueueCapacity();
+    healthChanged();
+    deviceBackfill?.wake();
   });
-  app.locals.accountPoolExerciseManager = accountPoolExerciseManager;
+  synchronizeQueueCapacity();
   const airQualification = airRuntime?.attachApp({ app, accountDirectory, pool: imaWebAgentClient,
-    accountPoolExerciseManager, synchronizeQueueCapacity });
-  const deviceContexts = config.webAgent.enrollmentDeviceCapture ? new DeviceContextStore({ file: config.imapy.deviceContextPath,
-    validPrincipal: protocolPrincipal, onChange: () => app.locals.imapyKernel.reloadDeviceContexts() }) : null;
+    synchronizeQueueCapacity });
+  const airQualificationManager = airQualification?.adminOptions.knowledgeAgentQualificationManager;
+  if (airQualificationManager) airQualificationManager.onQualification = recordQualification;
+  const kernel = app.locals.imapyKernel;
+  const deviceContexts = config.imapy.deviceContextPath ? new DeviceContextStore({ file: config.imapy.deviceContextPath,
+    validPrincipal: protocolPrincipal, onChange: () => {
+      kernel.reloadDeviceContexts();
+      kernel.scheduleCatalogWarmup();
+    } }) : null;
+  const onDeviceSaved = (account, taskId) => accountHistory.append({ accountId: account.id, accountName: account.name,
+    to: 'device_saved', cause: 'check', taskId });
+  if (deviceContexts && kernel.enabled) {
+    deviceBackfill = new DeviceContextBackfill({ pool: imaWebAgentClient, directory: accountDirectory, kernel,
+      deviceContexts, browserConfig: config.webAgent, onSaved: account => {
+        onDeviceSaved(account);
+        observeHistory({ accountId: account.id, cause: 'check' });
+        synchronizeQueueCapacity();
+        healthChanged();
+      } });
+  }
   const enrollmentManager = new WebAgentEnrollmentManager({
     config,
-    deviceContexts,
+    deviceContexts: config.webAgent.enrollmentDeviceCapture ? deviceContexts : null,
+    deviceBackfillEnabled: Boolean(deviceBackfill),
     accountDirectory,
     pool: imaWebAgentClient,
-    onAccountsSynced: synchronizeQueueCapacity,
+    beforeBrowserLaunch: () => deviceBackfill?.pause(),
+    onEnrollmentIdle: () => deviceBackfill?.pause(lifecycle.draining),
+    onAccountsSynced: () => { observeHistory(); synchronizeQueueCapacity(); healthChanged(); },
+    onDeviceSaved,
     ...(airQualification ? createAirEnrollmentHooks(airQualification.adminOptions.knowledgeAgentQualificationManager) : {
-      onEnrolled: (id, question) => webReadiness.verify(id, question),
+      onEnrolled: (id, question, historyTaskId) => webReadiness.verify(id, question, { historyTaskId }),
       onCancelVerification: id => webReadiness.cancel(id),
     }),
   });
   app.locals.enrollmentManager = enrollmentManager;
+  const localHealth = () => serviceHealth({ directory: accountDirectory, pool: imaWebAgentClient, kernel: app.locals.imapyKernel,
+    airPolicies, lifecycle, queue: app.locals.imaQaAskQueue });
+  const recordHealth = kind => {
+    try { return healthHistory.record(localHealth(), kind); }
+    catch { healthHistory.failed(); }
+  };
   registerAdminRoutes(app, {
     config,
     airPolicyCapacity: airPolicies,
     accountDirectory,
     imaWebAgentClient,
     askQueue: app.locals.imaQaAskQueue,
-    onAccountsSynced: synchronizeQueueCapacity,
+    accountHistory,
+    healthHistory,
+    onAccountsSynced: () => { observeHistory(); synchronizeQueueCapacity(); healthChanged(); },
     enrollmentManager,
+    deviceBackfill,
     deviceContexts,
-    accountPoolExerciseManager,
     webReadiness,
   });
   // For the program that runs this as a local module on the same machine; otherwise these routes do not exist.
@@ -171,16 +262,43 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     log(`Model: ${config.webAgent.modelId}`);
   });
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+  await recordHealth('start');
+  healthStarted = true;
+  accountHistory.append({ to: 'service_started', cause: 'startup' });
+  observeHistory({ cause: 'startup', establish: true });
+  let scheduledHealth;
+  healthChanged = () => {
+    if (scheduledHealth) return;
+    scheduledHealth = setImmediate(() => { scheduledHealth = null; void recordHealth(); });
+  };
+  if (app.locals.imapyKernel) app.locals.imapyKernel.onHealthChange = () => {
+    const context = taskContext.getStore();
+    observeHistory(context?.taskId ? { ...context, cause: 'question' } : undefined);
+    healthChanged();
+  };
+  // This local check detects when an already queued question passes the 30-second mark.
+  // Stable health is persisted at most once a minute.
+  const healthTimer = setInterval(() => recordHealth(), 1000);
+  healthTimer.unref();
 
   let control, stopping;
   // Questions already sent run to their end first; unsent tasks stay queued on disk.
   const shutdown = () => stopping ||= (async () => {
     unsubscribeScheduling();
+    clearInterval(historyTimer);
+    clearInterval(healthTimer);
+    clearImmediate(scheduledHealth);
+    healthChanged = () => {};
+    healthStarted = false;
     imaWebAgentClient.stopAutoRefresh();
     lifecycle.begin();
+    app.locals.imapyKernel?.stopCatalogWarmup();
+    const deviceStopped = deviceBackfill?.stop();
+    await imaWebAgentClient.stopIdleChecks();
     // Nobody is left to finish this sign-in, and waiting for it could take minutes.
     await setupLogin?.stop().catch(() => {});
     const saved = await lifecycle.shutdown([
+      () => deviceStopped,
       () => imaWebAgentClient.closeScheduling(),
       () => lifecycle.tasks?.close(),
       () => new Promise(resolve => {
@@ -189,6 +307,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         setTimeout(() => server.closeAllConnections(), 2000).unref();
       }),
       () => airRuntime?.close(),
+      () => recordHealth('stop'),
       () => accountDirectory.close(),
     ]);
     if (!saved) process.exitCode = 1;
@@ -209,8 +328,23 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
       describe: { servicePort: config.port, version, revision, startedAt: new Date().toISOString() },
       actions: {
         'GET /status': status,
-        'POST /drain': () => { lifecycle.begin(); void setupLogin?.stop().catch(() => {}); return status(); },
-        'POST /resume': () => ({ ...status(), ok: lifecycle.resume(), draining: lifecycle.draining }),
+        'POST /drain': () => {
+          lifecycle.begin();
+          app.locals.imapyKernel?.pauseCatalogWarmup();
+          void deviceBackfill?.pause();
+          healthChanged();
+          void setupLogin?.stop().catch(() => {});
+          return status();
+        },
+        'POST /resume': () => {
+          const ok = lifecycle.resume();
+          if (ok) {
+            app.locals.imapyKernel?.pauseCatalogWarmup(false);
+            if (!enrollmentManager.activeJobId) deviceBackfill?.pause(false);
+          }
+          healthChanged();
+          return { ...status(), ok, draining: lifecycle.draining };
+        },
         'POST /stop': async () => {
           const saved = await shutdown();
           setImmediate(() => { void control.close(); });
@@ -218,7 +352,13 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         },
       } });
   } catch (error) { await shutdown(); throw error; }
-  return { app, config, server, lifecycle, status, shutdown, stop };
+  app.locals.imapyKernel?.startCatalogWarmup(() => {
+    const { active, queued } = lifecycle.remaining();
+    const { activeRequests, queuedRequests } = app.locals.imaQaAskQueue.stats();
+    return active || queued || activeRequests || queuedRequests;
+  });
+  deviceBackfill?.wake();
+  return { app, config, server, lifecycle, status, shutdown, stop, receiptCleanup };
 }
 
 function assertProviderA(config) {

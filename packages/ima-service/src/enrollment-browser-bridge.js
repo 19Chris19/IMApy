@@ -1,4 +1,24 @@
+const fs = require('node:fs');
 const { chromium } = require('playwright-core');
+
+const ENROLLMENT_BROWSER_ARGS = Object.freeze(['--no-first-run', '--no-default-browser-check']);
+
+function localEnrollmentBrowserPath(config) {
+  const candidates = [
+    config?.browserPath,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/ego lite.app/Contents/MacOS/ego lite',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].map(value => String(value || '').trim()).filter(Boolean);
+  return candidates.find(candidate => fs.existsSync(candidate)) || '';
+}
+
+function enrollmentChromiumSandbox(headless) {
+  return process.platform === 'linux' && headless ? { chromiumSandbox: true } : {};
+}
 
 function validateEndpoint(value) {
   let url;
@@ -30,4 +50,6 @@ async function connectEnrollmentBrowser(endpoint, connect = (url) => chromium.co
   }
 }
 
-module.exports = { validateEndpoint, connectEnrollmentBrowser };
+module.exports = {
+  validateEndpoint, connectEnrollmentBrowser, ENROLLMENT_BROWSER_ARGS, localEnrollmentBrowserPath, enrollmentChromiumSandbox,
+};

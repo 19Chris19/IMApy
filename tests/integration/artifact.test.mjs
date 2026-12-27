@@ -295,7 +295,7 @@ test('packed artifact installs offline outside both checkouts and runs local CLI
       oldJournal = await fs.readFile(path.join(qaState, 'profiles/synthetic_qa/conversations', value.conversationId + '.jsonl'));
     } else {
       assert.equal(value.priorComplete, true); assert.equal(value.sameConversation, true);
-      assert.equal(value.newSessions, 0); assert.equal(value.historyReads, 1);
+      assert.equal(value.newSessions, 0); assert.equal(value.historyReads, 0);
       assert.deepEqual(await fs.readFile(exportFile), oldExport);
       assert.deepEqual((await fs.readFile(path.join(qaState, 'profiles/synthetic_qa/conversations', value.conversationId + '.jsonl'))).subarray(0, oldJournal.length), oldJournal);
     }

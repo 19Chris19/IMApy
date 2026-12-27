@@ -3,10 +3,14 @@
 **
 !packages/ima-core
 !packages/ima-login
+!packages/ima-dispatch
+packages/ima-dispatch/test
 !packages/ima-service/package.json
 !packages/ima-service/package-lock.json
 !packages/ima-service/provider-a-server.js
 !packages/ima-service/module.json
+!packages/ima-service/LICENSE
+!packages/ima-service/source-provenance.json
 !packages/ima-service/bin
 !packages/ima-service/public
 !packages/ima-service/src

@@ -3,7 +3,11 @@
 const { randomUUID } = require('node:crypto');
 const { DurableQATaskStore, TERMINAL, fault, isImplicitModelTask } = require('./durable-qa-store');
 const { safeTaskFailureReason } = require('./durable-qa-failure');
+const { taskContext, accountOf, reasonOf } = require('./trail');
 const { DurableQAStreamBuffer } = require('./durable-qa-stream-buffer');
+
+const { REPLAN, TaskDispatch, lastAttempt, legacyInternal, shownText, upstreamQuestion } = require('./task-dispatch');
+const attemptMetadata = new Set(['process', 'sources', 'suggestions', 'selection']);
 
 class DurableQATasks {
   constructor({ directory, conversations, queue, execute, accountPool = null, mode, operationsMetrics, routingOptions = () => ({}), storeOptions = {}, heartbeatMs = 15000, rotationMs = 240000 }) {
@@ -26,18 +30,22 @@ class DurableQATasks {
     this.draining = false; this.holding = false; this.executing = new Set();
     this.heartbeatMs = heartbeatMs;
     this.rotationMs = rotationMs;
-    this.store = new DurableQATaskStore({ ...storeOptions, directory, onUnavailable: () => this.stopExecution() });
+    this.store = new DurableQATaskStore({ parallelPairRetentionMs: accountPool?.parallelPairRetentionMs, ...storeOptions, directory, onUnavailable: () => this.stopExecution() });
+    this.dispatch = new TaskDispatch(this);
     try {
       // Resolve the completion journal before admitting any new requests.
       for (const task of this.store.tasks.values()) {
         if (!TERMINAL.has(task.status) || task.completion) this.startTrace(task);
-        if (task.bindingPending) this.applyBinding(task.id);
         if (task.completion) this.complete(task.id, task.completion);
-        else if (task.status === 'running') this.terminal(task.id, 'indeterminate', 'execution_interrupted');
+        else if (!TERMINAL.has(task.status) && this.dispatch.recover(task)) continue;
+        else {
+          if (task.bindingPending) this.applyBinding(task.id);
+          if (task.status === 'running') this.terminal(task.id, 'indeterminate', 'execution_interrupted');
+        }
       }
       this.restorePairs();
       for (const task of [...this.store.tasks.values()].sort((a, b) => a.createdAt - b.createdAt)) {
-        if (task.status !== 'queued') continue;
+        if (task.status !== 'queued' && !(task.status === 'running' && task.attempts)) continue;
         this.schedule(task);
       }
     } catch {
@@ -67,10 +75,11 @@ class DurableQATasks {
     }
     // Decide expiry for whole groups before inserting anything into the bounded pool.
     for (const group of groups.values()) {
-      const complete = new Set(group.map(({ routing }) => routing.parallelLeg)).size === 2 &&
-        group.every(({ task }) => TERMINAL.has(task.status) && Number.isFinite(task.trace.terminalAt));
-      const expiresAt = complete ? Math.max(...group.map(({ task }) => task.trace.terminalAt)) +
-        this.accountPool.parallelPairRetentionMs : Infinity;
+      const end = Math.max(...group.map(({ task }) =>
+        TERMINAL.has(task.status) && Number.isFinite(task.trace.terminalAt) ? task.trace.terminalAt : Infinity));
+      const closed = Math.max(...group.map(({ task }) => task.pairClosedAt ?? -Infinity));
+      const bothLegs = new Set(group.map(({ routing }) => routing.parallelLeg)).size === 2;
+      const expiresAt = bothLegs ? end + this.accountPool.parallelPairRetentionMs : end <= closed ? closed : Infinity;
       if (expiresAt <= this.store.now()) continue;
       for (const { task, routing } of group) {
         if (!task.upstreamBinding && !routing.accountId && task.trace?.dispatchedAt == null) continue;
@@ -95,7 +104,7 @@ class DurableQATasks {
       (!TERMINAL.has(task.status) || task.completion || task.bindingPending));
   }
 
-  submit({ ownerKey, scope, applicationKey = scope, key, input, requestInput = input, validateInput = () => {}, validateNew = () => {} }) {
+  submit({ ownerKey, scope, applicationKey = scope, key, input, requestInput = input, dispatchScopeRef, assistant, validateInput = () => {}, validateNew = () => {} }) {
     this.ensure();
     const existing = this.store.find(ownerKey, scope, key, requestInput, applicationKey);
     if (existing) return { task: this.store.publicTask(existing), isNew: false };
@@ -107,9 +116,16 @@ class DurableQATasks {
         (conversation.activeRequest && (activeTask?.ownerKey !== ownerKey || activeTask?.scope !== scope))) {
       throw fault('conversation_busy', 409);
     }
-    if (this.pending.size || !this.canSchedule({ scope, applicationKey, ownerKey, input, ...(requestInput !== input ? { defaultModel: true } : {}) })) throw fault('queue_full', 429);
+    const candidate = { scope, applicationKey, ownerKey, input, dispatchScopeRef, assistant, ...(requestInput !== input ? { defaultModel: true } : {}) };
+    const { queuedRequests, queueLimit } = this.queue.stats();
+    const staged = this.stagedDispatch(undefined, true);
+    const appStaged = this.stagedDispatch(applicationKey, true);
+    const allocation = this.queue.applicationStats?.(applicationKey);
+    if (this.pending.size || (staged && queuedRequests + staged >= queueLimit) ||
+        (appStaged && allocation && allocation.queued + appStaged >= allocation.queueLimit) ||
+        !this.canSchedule(candidate)) throw fault('queue_full', 429);
     validateNew();
-    const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput });
+    const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput, dispatchScopeRef, assistant });
     this.startTrace(claim.task);
     this.schedule(claim.task);
     return { task: this.store.publicTask(claim.task), isNew: true };
@@ -119,9 +135,10 @@ class DurableQATasks {
   // it is on disk as sent before it leaves, and its answer is on disk before the history is written. A restart
   // with any switch setting therefore finishes the history or reports "unknown", and never sends it again.
   // While it waits in the queue nothing is stored: if the process ends then, it was never sent and never will be.
-  async runDirect({ ownerKey, applicationKey = 'internal', key, input, options, run }) {
+  async runDirect({ ownerKey, applicationKey = 'internal', key, input, options, run, assistant }) {
     this.ensure();
-    let id, upstream = {};
+    let id, accountId, accountAcquiredAt, failure, upstream = {};
+    const context = { taskId: null, accountId: null };
     const conversationStore = {
       getUpstream: (...args) => this.conversations.getUpstream(...args),
       setUpstream: (_id, value) => { upstream = value; },
@@ -138,18 +155,30 @@ class DurableQATasks {
         catch (error) { this.store.unavailable(); throw error; }
       },
     };
-    const onDispatch = () => {
+    const reserve = (sent, backup, sentQuestion) => {
       const { task, isNew } = this.store.create({ ownerKey, scope: 'internal', applicationKey,
-        key: `deep-ask:${key || randomUUID()}`, input, sent: true });
+        key: `deep-ask:${key || randomUUID()}`, input, sent, accountId, accountAcquiredAt, backup, assistant, sentQuestion });
       if (!isNew) throw fault('idempotency_conflict', 409);
-      id = task.id; this.direct.add(id);
+      id = task.id; context.taskId = id; this.direct.add(id);
     };
-    try { return await this.queue.run(accountLease => run({ accountLease, onDispatch, conversationStore }), options); }
+    try {
+      return await this.queue.run(accountLease => {
+        accountId = this.accountPool?.accountIdForLease?.(accountLease);
+        accountAcquiredAt = this.store.now();
+        context.accountId = accountId;
+        if (assistant?.fixed) reserve(false);
+        return taskContext.run(context, () => run({ accountLease,
+          onDispatch: (backup, sentQuestion) => reserve(true, backup, sentQuestion), conversationStore }));
+      }, options);
+    } catch (error) { failure = reasonOf(error?.code); throw error; }
     finally {
       if (id) {
         // The caller has its result and the request key its state. Keeping the record would only use up task capacity.
         if (this.available && !this.store.tasks.get(id).completion) {
-          this.store.finish(id, 'failed', { failureReason: 'execution_failed', conversationId: input.conversationId, requestId: id });
+          const task = this.store.finish(id, 'failed', { failureReason: failure || 'execution_failed', conversationId: input.conversationId, requestId: id });
+          if (task.status === 'failed') this.accountHistory?.append({ kind: 'ask_failed', taskId: id,
+            conversationId: input.conversationId, application: applicationKey, accountId: accountOf(task),
+            backup: task.backup, reason: task.trace.terminalReason, receivedAt: task.trace.receivedAt });
           this.store.discard(id);
         }
         this.direct.delete(id);
@@ -164,6 +193,7 @@ class DurableQATasks {
   }
 
   kernelScopeRef(task) {
+    if (task.dispatchScopeRef) return task.dispatchScopeRef;
     if (task.defaultModel || isImplicitModelTask(task)) return task.input.knowledge_scope_ref;
     return undefined;
   }
@@ -191,6 +221,7 @@ class DurableQATasks {
   remaining() {
     let active = 0, queued = 0;
     for (const task of this.store.tasks.values()) {
+      if (task.held?.active) continue;
       if (this.direct.has(task.id)) continue; // Its open connection is already counted.
       if (this.executing.has(task.id) || task.completion || task.bindingPending || task.status === 'running') active += 1;
       else if (task.status === 'queued') queued += 1;
@@ -198,10 +229,23 @@ class DurableQATasks {
     return { active, queued };
   }
 
-  schedule(task) {
-    if (this.holding) { this.pending.set(task.id, task); return; }
+  stagedDispatch(applicationKey, includeHeld = false) {
+    let count = 0;
+    for (const id of this.dispatch.waiting.keys()) {
+      const task = this.store.tasks.get(id);
+      if (task && (includeHeld || !task.held?.active) && !this.controllers.has(id) &&
+          (applicationKey === undefined || task.applicationKey === applicationKey)) count++;
+    }
+    return count;
+  }
+
+  schedule(task, plan) {
+    if (task.attempts && !plan && !task.assistant?.fixed) {
+      return this.dispatch.schedule(this.store.tasks.get(task.id));
+    }
+    if (this.holding) { if (!plan) this.pending.set(task.id, task); return; }
     const askTrace = this.traceTask(task);
-    if (task.input.modelSelection && !this.preparedModels.has(task.id)) {
+    if (!plan && !task.assistant?.fixed && task.input.modelSelection && !this.preparedModels.has(task.id)) {
       this.pending.set(task.id, task);
       if (this.preparingModels.has(task.id)) return;
       this.preparingModels.add(task.id);
@@ -218,8 +262,9 @@ class DurableQATasks {
         .finally(() => this.preparingModels.delete(task.id));
       return;
     }
-    if (!this.canSchedule(task)) { this.pending.set(task.id, task); return; }
+    if (!this.canSchedule(task, plan)) { if (!plan) this.pending.set(task.id, task); return; }
     this.pending.delete(task.id);
+    if (plan) this.dispatch.waiting.delete(task.id);
     const controller = new AbortController();
     this.controllers.set(task.id, controller);
     let acquired = false;
@@ -227,11 +272,18 @@ class DurableQATasks {
     void this.queue.run(async accountLease => {
       this.ensure();
       if (controller.signal.aborted || this.holding) return;
+      if (plan && this.draining && this.store.tasks.get(task.id).held?.active) throw REPLAN;
+      const accountId = this.accountPool?.accountIdForLease?.(accountLease);
+      this.store.update(task.id, current => {
+        const now = this.store.now();
+        current.trace.executionStartedAt = now;
+        if (accountId) Object.assign(current, { accountId, accountAcquiredAt: now });
+      }, true);
       this.executing.add(task.id);
       this.conversations.beginRequest(task.input.conversationId, task.ownerKey);
       acquired = true;
       this.activeConversations.set(task.input.conversationId, { ownerKey: task.ownerKey, scope: task.scope });
-      this.store.update(task.id, current => { current.trace.executionStartedAt = this.store.now(); });
+      if (plan) this.dispatch.begin(task.id, plan);
       let upstream = this.conversations.getUpstream(task.input.conversationId, task.ownerKey);
       let turn;
       const bindUpstream = binding => {
@@ -255,7 +307,9 @@ class DurableQATasks {
         // Publish identity changes immediately; fold later checkpoints into the
         // normal completion write rather than rewriting every conversation.
         const identityChanged = next.accountId !== upstream.accountId || next.sessionId !== upstream.sessionId || next.kernelVersion !== upstream.kernelVersion;
-        if (!next.kernelVersion || identityChanged) {
+        // A resolved pending turn must be committed before the next pending
+        // write. The conversation store accepts either transition separately.
+        if (!next.kernelVersion || identityChanged || binding.reconciledPrevious) {
           try { this.applyBinding(task.id); } catch { this.store.unavailable(); throw fault('task_store_unavailable'); }
         }
         upstream = next;
@@ -271,12 +325,20 @@ class DurableQATasks {
       };
       const response = this.response(task, () => turn);
       const streamBuffer = this.streamBuffers.get(task.id);
-      await this.execute({ task, askTrace, kernelScopeRef: this.kernelScopeRef(task), signal: controller.signal, res: response, conversationStore,
+      await taskContext.run({ taskId: task.id, accountId }, () => this.execute({ task: this.store.tasks.get(task.id), askTrace, kernelScopeRef: this.kernelScopeRef(task), signal: controller.signal, res: response, conversationStore,
         accountLease,
+        ...(plan ? {
+          wireClientId: lastAttempt(this.store.tasks.get(task.id)).n === 1 ? task.id : task.id + '-' + lastAttempt(this.store.tasks.get(task.id)).n,
+          upstreamQuestion: upstreamQuestion(this.store.tasks.get(task.id), this.conversations.require(task.input.conversationId, task.ownerKey).turns),
+          onAttemptError: error => { throw error; },
+          onStructureDiagnostic: diagnostic => this.dispatch.noteStructure(task.id, diagnostic),
+        } : {}),
         onUpstreamBinding: bindUpstream,
-        onDispatch: () => {
+        onDispatch: (backup, sentQuestion) => {
           check();
-          this.publish(this.store.running(task.id));
+          if (plan) this.dispatch.sent(task.id, backup, sentQuestion);
+          else this.publish(this.store.running(task.id, backup, typeof sentQuestion === 'string'
+            ? row => { row.sentQuestion = sentQuestion; } : undefined));
         },
         onUpstreamActivity: ({ bytes } = {}) => {
           check();
@@ -286,9 +348,9 @@ class DurableQATasks {
           check();
           streamBuffer.upstream(event);
         },
-      });
+      }));
       if (this.available && !TERMINAL.has(this.store.tasks.get(task.id).status)) this.terminal(task.id, 'failed', 'upstream_terminal_missing');
-    }, this.queueOptions(task, controller.signal)).catch(error => {
+    }, this.queueOptions(task, controller.signal, plan)).catch(error => {
       if (!this.available || TERMINAL.has(this.store.tasks.get(task.id)?.status)) return;
       // A persisted completion cannot be overwritten with failure after a history fault.
       if (this.store.tasks.get(task.id).completion) {
@@ -297,13 +359,24 @@ class DurableQATasks {
         this.store.unavailable();
         return;
       }
-      try { this.terminal(task.id, 'failed', safeTaskFailureReason(error?.code, 'execution_failed')); }
+      if (plan && (error === REPLAN || error?.name === 'QueueFullError')) {
+        this.dispatch.waiting.set(task.id, this.store.tasks.get(task.id));
+        return;
+      }
+      if (plan && lastAttempt(this.store.tasks.get(task.id))?.endedAt === null) {
+        try { this.streamBuffers.get(task.id)?.flush(); this.dispatch.fail(task.id, error); }
+        catch { this.store.unavailable(); }
+        return;
+      }
+      try { this.terminal(task.id, 'failed', error?.name === 'NoAvailableWebAgentAccountError' ? 'no_ready_account' :
+        reasonOf(error?.code) || 'execution_failed'); }
       catch { this.store.unavailable(); }
     }).finally(() => {
       this.executing.delete(task.id);
       this.streamBuffers.get(task.id)?.close();
       this.streamBuffers.delete(task.id);
-      this.controllers.delete(task.id); this.preparedModels.delete(task.id);
+      this.controllers.delete(task.id);
+      if (!plan) this.preparedModels.delete(task.id);
       if (acquired) {
         this.conversations.endRequest(task.input.conversationId, task.ownerKey);
         this.activeConversations.delete(task.input.conversationId);
@@ -311,23 +384,31 @@ class DurableQATasks {
     });
   }
 
-  canSchedule(task) {
-    const keys = this.queueOptions(task);
+  canSchedule(task, plan) {
+    const keys = this.queueOptions(task, undefined, plan);
     if (typeof this.queue.canAccept === 'function') return this.queue.canAccept(keys);
     const stats = this.queue.stats();
     return stats.activeRequests < stats.maxConcurrent || stats.queuedRequests < stats.queueLimit;
   }
 
-  queueOptions(task, signal) {
-    const options = { signal, enqueuedAt: task.createdAt, applicationKey: task.applicationKey || task.scope,
+  queueOptions(task, signal, plan) {
+    const options = { signal, enqueuedAt: task.held?.wokeAt ?? task.createdAt, applicationKey: task.applicationKey || task.scope,
       visitorKey: task.ownerKey, laneKey: task.input.conversationId };
+    if (task.assistant?.fixed) return { ...options, isRunnable: () => !this.dispatch.earlierTask(task) };
     if (this.accountPool?.tryAcquireSlot) {
       const accountOptions = () => ({ ...this.routingOptions(task), ...this.conversations.getUpstream(task.input.conversationId, task.ownerKey),
         ...(task.input.modelSelection ? { modelSelection: task.input.modelSelection, sourceIntent: task.input.source_intent, kernelScopeRef: this.kernelScopeRef(task) } : {}),
         mode: task.input.botContract ? this.conversations.require(task.input.conversationId, task.ownerKey).mode :
           task.input.retrieval_policy || this.conversations.require(task.input.conversationId, task.ownerKey).mode || this.mode, signal });
-      options.isRunnable = () => this.accountPool.canAcquireSlot(accountOptions());
-      options.tryAcquire = () => this.accountPool.tryAcquireSlot(accountOptions());
+      if (plan) return { ...options, ...this.dispatch.queueOptions(task, plan, accountOptions) };
+      if (task.dispatchScopeRef && !task.id) {
+        options.isRunnable = () => !this.dispatch.earlierTask({ ...task, attempts: [] }) &&
+          this.dispatch.situation({ ...task, attempts: [] }).routes.some(route => route.state === 'ready');
+        return options;
+      }
+      options.isRunnable = startSpacingAt => !this.dispatch.earlierTask(task) &&
+        this.accountPool.canAcquireSlot({ ...accountOptions(), startSpacingAt });
+      options.tryAcquire = startSpacingAt => this.accountPool.tryAcquireSlot({ ...accountOptions(), startSpacingAt });
     }
     return options;
   }
@@ -335,9 +416,15 @@ class DurableQATasks {
   pump() {
     if (!this.available) return;
     for (const task of this.pending.values()) this.schedule(task);
+    for (const task of this.dispatch.waiting.values()) this.dispatch.schedule(this.store.tasks.get(task.id));
+    if (!this.holding) this.queue.wake?.();
   }
 
   response(task, getTurn) {
+    // Legacy consumers cannot undo metadata already delivered from an attempt.
+    // Publish it with the first text, or with a successful lookup that adds no text.
+    let pendingMetadata = task.attempts && legacyInternal(task) && !shownText(task) ? [] : null;
+    let pendingMetadataBytes = 0;
     let buffer = '';
     const manager = this;
     const streamBuffer = new DurableQAStreamBuffer({ store: this.store, id: task.id,
@@ -370,6 +457,16 @@ class DurableQATasks {
           const raw = /^data: (.+)$/m.exec(frame)?.[1];
           if (!event || !raw) continue;
           const data = JSON.parse(raw);
+          if (pendingMetadata && attemptMetadata.has(event)) {
+            pendingMetadataBytes += Buffer.byteLength(raw);
+            if (pendingMetadataBytes > manager.store.maxTaskReplayBytes) throw manager.store.capacity(task.id, 'response_frame');
+            pendingMetadata.push({ event, data });
+            continue;
+          }
+          if (pendingMetadata && (event === 'done' || (event === 'delta' && data.text))) {
+            for (const item of pendingMetadata) streamBuffer.append(item.event, item.data);
+            pendingMetadata = null;
+          }
           if (event === 'done') {
             const turn = getTurn();
             if (!turn) throw fault('task_completion_missing');
@@ -392,6 +489,33 @@ class DurableQATasks {
     };
   }
 
+  async completeLookup(task, found, signal, { restart, skip, hiddenAnswer }) {
+    let turn;
+    const binding = { ...lastAttempt(task).binding, kernelCheckpoint: found.checkpoint };
+    if (restart) this.publish(this.store.update(task.id, row => {
+      lastAttempt(row).eventStart = row.events.length;
+      this.store.addEvent(row, 'restart', { attempt: lastAttempt(task).n });
+    }, true));
+    if (hiddenAnswer !== undefined) this.store.update(task.id, row => {
+      row.snapshotAnswer = hiddenAnswer;
+      row.snapshotDelta = row.events.find(event => event.id > lastAttempt(row).eventStart && event.event === 'delta')?.id;
+    }, true);
+    const response = this.response(task, () => turn);
+    try {
+      await this.execute({ task, signal, res: response, recovered: found, skip, askTrace: this.traceTask(task),
+        conversationStore: {
+          getUpstream: () => binding,
+          setUpstream() {},
+          appendTurn: (_id, question, answer, metadata) => { turn = { question, answer, metadata, upstream: binding }; },
+        },
+        onAttemptError: error => { throw error; },
+      });
+    } finally {
+      this.streamBuffers.get(task.id)?.close();
+      this.streamBuffers.delete(task.id);
+    }
+  }
+
   complete(id, completion) {
     const task = this.store.tasks.get(id);
     const trace = this.traceTask(task);
@@ -400,7 +524,17 @@ class DurableQATasks {
       this.conversations.appendTaskTurn(task.input.conversationId, task.id, completion.question, completion.answer,
         completion.metadata, task.ownerKey, completion.upstream);
       this.operationsMetrics?.mark(trace, 'savedAt');
-      if (task.bindingPending) this.store.update(id, current => { delete current.bindingPending; delete current.upstreamBinding; }, true);
+      if (task.bindingPending || task.attempts) this.store.update(id, current => {
+        delete current.bindingPending; delete current.upstreamBinding;
+        if (current.attempts) {
+          const attempt = lastAttempt(current);
+          if (attempt.trouble === 'unknown_outcome' && attempt.lookup?.result !== 'answered') attempt.lookup = { result: 'answered', count: (attempt.lookup?.count ?? 0) + 1, at: this.store.now() };
+          attempt.textShown ||= Boolean(shownText(current));
+          attempt.endedAt ??= this.store.now();
+          for (const previous of current.attempts) delete previous.binding;
+        }
+      }, true);
+      this.pending.delete(id); this.dispatch.waiting.delete(id); this.preparedModels.delete(id);
       finished = this.store.finish(id, 'succeeded', completion.done);
     } catch (error) {
       this.operationsMetrics?.failAsk(trace, 'save_failed');
@@ -408,6 +542,7 @@ class DurableQATasks {
       throw error;
     }
     this.operationsMetrics?.countSources(trace, completion.metadata.sources?.length);
+    if (task.attempts) this.operationsMetrics?.recordTaskOutcome(finished.trace, 'succeeded');
     this.operationsMetrics?.finishAsk(trace, 'succeeded', finished.trace.terminalAt);
     this.publish(finished);
   }
@@ -419,7 +554,7 @@ class DurableQATasks {
   }
 
   terminal(id, status, reason) {
-    this.pending.delete(id); this.preparedModels.delete(id);
+    this.pending.delete(id); this.dispatch.waiting.delete(id); this.preparedModels.delete(id);
     if (this.store.tasks.get(id)?.bindingPending) this.applyBinding(id);
     this.streamBuffers.get(id)?.flush();
     this.streamBuffers.get(id)?.close();
@@ -429,6 +564,7 @@ class DurableQATasks {
       conversationId: task.input.conversationId, requestId: id });
     const trace = this.traceTask(finished);
     this.operationsMetrics?.failAsk(trace, reason);
+    if (task.attempts) this.operationsMetrics?.recordTaskOutcome(finished.trace, status);
     this.operationsMetrics?.finishAsk(trace, status, finished.trace.terminalAt);
     this.publish(finished);
   }

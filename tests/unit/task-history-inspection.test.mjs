@@ -51,10 +51,9 @@ test('an upstream completed answer can be inspected after a local protocol failu
   assert.equal(inspected.comparison.localComplete, false); assert.equal(inspected.continuationAuthorized, false);
   assert.deepEqual(paths(f), expectedReads); assert.deepEqual(await snapshot(f), before);
   const restored = await f.sdk.recoverTask({ taskId: f.saved.taskId });
-  assert.equal(restored.status, 'indeterminate'); assert.equal(restored.result.answer, 'Synthetic partial');
+  assert.equal(restored.status, 'indeterminate'); assert.equal(restored.result.answer, 'Synthetic partial'); assert.equal(restored.recovery.status, 'mismatch');
   await f.sdk.ask(f.ask());
-  await assert.rejects(f.sdk.ask(f.ask({ requestKey: 'synthetic_after_inspect', conversationId: f.saved.conversationId })), { code: 'conversation_recovery_required' });
-  assert.deepEqual(paths(f), expectedReads); assert.deepEqual(await snapshot(f), before);
+  assert.deepEqual(paths(f), [...expectedReads, ...expectedReads]); assert.deepEqual(await snapshot(f), before);
 });
 
 test('inspection selects the owned older turn after a later same-session model/mode switch', async t => {

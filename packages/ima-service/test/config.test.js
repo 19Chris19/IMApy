@@ -23,7 +23,6 @@ const {
   DEFAULT_WEB_AGENT_ENROLLMENT_TIMEOUT_MS,
   DEFAULT_WEB_AGENT_ENROLLMENT_SCREENSHOT_INTERVAL_MS,
   DEFAULT_CONVERSATION_TTL_MS,
-  DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_TTL_MS,
   DEFAULT_IMA_OPENAPI_ENRICH_SNIPPET_THRESHOLD,
   DEFAULT_IMA_OPENAPI_MAX_ENRICHED_SOURCES,
   DEFAULT_IMA_OPENAPI_MAX_RETRIES,
@@ -446,18 +445,14 @@ test('getConfig parses persistent conversation settings', () => {
   assert.equal(config.conversations.maxCount, 99);
 });
 
-test('getConfig parses private account pool exercise report settings', () => {
-  const config = getConfig({
-    IMA_QA_PROVIDER: 'ima-web-agent',
-    IMA_QA_EXERCISE_REPORT_STORE_PATH: '/tmp/ima-exercises.json',
-    IMA_QA_EXERCISE_REPORT_TTL_MS: '3600000',
-    IMA_QA_EXERCISE_REPORT_MAX_COUNT: '12',
-  });
-
-  assert.equal(config.exercises.reportStorePath, '/tmp/ima-exercises.json');
-  assert.equal(config.exercises.reportTtlMs, 3600000);
-  assert.equal(config.exercises.reportMaxCount, 12);
-  assert.equal(DEFAULT_ACCOUNT_POOL_EXERCISE_REPORT_TTL_MS, 604800000);
+test('getConfig ignores invalid retired exercise settings', () => {
+  const minimal = { IMA_QA_PROVIDER: 'ima-web-agent' };
+  assert.deepEqual(getConfig({
+    ...minimal,
+    IMA_QA_EXERCISE_REPORT_STORE_PATH: './retired-report.json',
+    IMA_QA_EXERCISE_REPORT_TTL_MS: 'invalid',
+    IMA_QA_EXERCISE_REPORT_MAX_COUNT: 'invalid',
+  }), getConfig(minimal));
 });
 
 test('getConfig validates Web Agent mode requirements', () => {

@@ -190,3 +190,55 @@ test('simultaneous same-key admissions persist one frozen execution and dispatch
   assert.match(record.input.knowledge_scope_ref, /^[a-f0-9]{64}$/);
   assert.equal(f.qa().length, 1);
 });
+
+test('following the official catalog resolves implicit tasks after prepare and keeps the bound selection', async t => {
+  const { makeUpstream } = await import('../test-support/imapy-upstream.mjs');
+  let phase = 'original';
+  const f = await fixture(t, { upstream: makeUpstream({ editModels(payload) {
+    if (phase === 'original') return;
+    const [, second, third] = payload.models;
+    if (phase === 'bound-model-removed') payload.models = [{ ...third, is_default: true }];
+    if (phase === 'new-official-default') payload.models = [{ ...third, is_default: true }, second];
+    if (phase === 'first-default-removed') payload.models = [{ ...second, is_default: true }, third];
+  } }) });
+  const kernel = f.app.locals.imapyKernel;
+  const [first, second, third] = f.models.map(m => m.modelRef);
+  kernel.setPolicy({ followOfficial: true, defaultModelRef: first, allowedModelRefs: [first] });
+  const expire = () => { for (const c of kernel.catalogs.values()) c.expiresAt = 0; };
+
+  phase = 'first-default-removed';
+  expire();
+  const cid = await f.conversation();
+  const created = await f.submit(cid);
+  assert.equal(created.status, 202, JSON.stringify(created.value));
+  assert.equal(created.value.task.modelSelection.modelRef, second);
+  assert.equal((await f.observe(created.id)).task.status, 'succeeded');
+
+  phase = 'new-official-default';
+  expire();
+  const newConversation = await f.conversation();
+  const newTask = await f.submit(newConversation);
+  assert.equal(newTask.status, 202);
+  assert.equal(newTask.value.task.modelSelection.modelRef, third);
+  assert.equal((await f.observe(newTask.id)).task.status, 'succeeded');
+  const followup = await f.submit(cid);
+  assert.equal(followup.status, 202);
+  assert.equal(followup.value.task.modelSelection.modelRef, second);
+  assert.equal((await f.observe(followup.id)).task.status, 'succeeded');
+  assert.equal(f.qa()[2].body.session_id, f.qa()[0].body.session_id);
+
+  phase = 'bound-model-removed';
+  expire();
+  const before = f.qa().length;
+  const removed = await f.submit(cid);
+  assert.equal(removed.status, 409);
+  assert.equal(removed.value.error, 'model_selection_unavailable');
+  const explicitConversation = await f.conversation();
+  const explicit = await f.submit(explicitConversation, randomUUID(), {
+    body: { conversationId: explicitConversation, question: 'Synthetic unavailable model',
+      modelSelection: { modelRef: second, mode: 'quick' } },
+  });
+  assert.equal(explicit.status, 409);
+  assert.equal(explicit.value.error, 'model_selection_unavailable');
+  assert.equal(f.qa().length, before);
+});

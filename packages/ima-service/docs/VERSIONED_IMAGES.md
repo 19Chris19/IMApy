@@ -1,5 +1,7 @@
 # 固定版本：Node 与 Docker
 
+Linux 服务器上的核心、网站与网关部署见 [Linux Docker 部署](../../../docs/LINUX.md)。
+
 同一个 Release 提供同一份源码的 Node 与 Docker 部署路径，不存在另一个
 独立的“本地版本”。v0.4.1 延续 v0.4.0 网站合同，增加已审查的 Docker 与扫码修复。
 

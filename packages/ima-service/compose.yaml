@@ -6,6 +6,9 @@ services:
     restart: unless-stopped
     # Questions already sent may take up to the task idle timeout; unsent ones stay on disk.
     stop_grace_period: 11m
+    read_only: true
+    tmpfs:
+      - /tmp
     env_file:
       - path: .env
         required: false

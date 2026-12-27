@@ -82,8 +82,10 @@ test('CLI partial failure uses nonzero exit, keeps task ID and never repeats an 
   await fs.writeFile(file, JSON.stringify(f.ask()), { mode: 0o600 });
   const first = await run(f, ['ask', '--input', file]); assert.equal(first.code, 1); assert.equal(first.lines[0].status, 'indeterminate');
   const taskId = first.lines[0].taskId; const before = f.upstream.calls.length;
-  assert.equal((await run(f, ['recover-task', '--task-id', taskId])).lines[0].status, 'indeterminate');
-  assert.equal((await run(f, ['ask', '--input', file])).lines[0].taskId, taskId); assert.equal(f.upstream.calls.length, before);
+  const recovered = (await run(f, ['recover-task', '--task-id', taskId])).lines[0];
+  assert.equal(recovered.status, 'indeterminate'); assert.equal(recovered.recovery.status, 'missing');
+  assert.equal((await run(f, ['ask', '--input', file])).lines[0].taskId, taskId);
+  assert.deepEqual(f.upstream.calls.slice(before).map(call => call.pathname.split('/').at(-1)), ['get_knowledge_base_list', 'get_session']);
 });
 test('CLI reports shutdown storage failure without printing exception details or a false success', async () => {
   let stdout = '';

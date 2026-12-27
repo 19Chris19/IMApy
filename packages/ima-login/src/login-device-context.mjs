@@ -59,7 +59,15 @@ export function deviceCaptureExpression(moduleURL) {
   return `(async () => {
     if (location.origin !== ${JSON.stringify(IMA_ORIGIN)}) return null;
     const module = await import(${JSON.stringify(url)});
-    const sdk = new module.default({ appKey: '0WEB0698R9XOG65A', disableDebugger: true, disableConsoleDetection: true });
+    const candidates = (Object.hasOwn(module, 'default') ? [module.default] :
+      Object.values(module).map(value => value?.default)).filter(candidate => {
+      if (typeof candidate !== 'function') return false;
+      // Check whether it can be constructed without running the SDK.
+      try { Reflect.construct(Object, [], candidate); return true; } catch { return false; }
+    });
+    if (candidates.length !== 1) return null;
+    const [SDK] = candidates;
+    const sdk = new SDK({ appKey: '0WEB0698R9XOG65A', disableDebugger: true, disableConsoleDetection: true });
     const { h38 } = await sdk.getQimei36();
     if (typeof h38 !== 'string' || !h38 || h38.length > 128) return null;
     const busInput = h38 + '_' + Date.now();

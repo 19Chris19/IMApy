@@ -49,7 +49,7 @@ async function main() {
       }
       await page.goto(`http://127.0.0.1:${server.address().port}/admin.html`);
       await page.locator('#startEnrollmentButton').click();
-      assert.equal(await page.locator('#exercisePanel').isVisible(), false);
+      assert.equal(await page.locator('#exercisePanel').count(), 0);
       assert.equal(await page.locator('#adminLogin').isVisible(), false);
       assert.equal(await page.locator('#enrollmentDialog').evaluate(el => el.open), true);
       await page.keyboard.press('Escape');

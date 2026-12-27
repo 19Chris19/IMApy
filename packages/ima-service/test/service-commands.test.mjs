@@ -66,6 +66,54 @@ test('wrong arguments give one fixed code and never echo a value', async () => {
   assert.equal((await command(['status', '--config', '/nonexistent/service.env'])).value.error, 'config_missing');
 });
 
+const alpha4Root = process.env.IMA_ALPHA4_SERVICE_ROOT;
+test('alpha.4 starts directly from a new init with no old report file', {
+  skip: !alpha4Root && 'IMA_ALPHA4_SERVICE_ROOT is not set',
+}, async t => {
+  const fixture = await createState(t, { accounts: [] });
+  const state = path.join(fixture.directory, 'fresh');
+  const port = String(await freePort());
+  const initialized = await command(['init', '--state-dir', state, '--knowledge-base-id', '7000000000000001', '--port', port]);
+  assert.equal(initialized.code, 0, initialized.stdout);
+  assert.ok(initialized.value.config);
+  const values = require('dotenv').parse(fs.readFileSync(initialized.value.config));
+  assert.ok(path.isAbsolute(values.IMA_QA_EXERCISE_REPORT_STORE_PATH));
+  assert.equal(fs.existsSync(values.IMA_QA_EXERCISE_REPORT_STORE_PATH), false);
+  const old = await startService({ ...fixture, values }, { serviceRoot: alpha4Root });
+  assert.ok(old.line, old.output());
+  assert.equal((await old.api('/healthz')).status, 200);
+  assert.equal(fs.existsSync(values.IMA_WEB_AGENT_ACCOUNT_STORE_PATH), true);
+  assert.equal(fs.existsSync(values.IMA_QA_EXERCISE_REPORT_STORE_PATH), false);
+  const history = `${values.IMA_WEB_AGENT_ACCOUNT_STORE_PATH}.history.jsonl`;
+  await until(() => fs.existsSync(history) && fs.readFileSync(history, 'utf8').includes('service_started'), 'alpha.4 startup recorded');
+  assert.deepEqual(await old.kill('SIGTERM'), { code: 0, signal: null });
+  assert.deepEqual(fixture.questions(), []);
+});
+
+test('backup restores retired report bytes when present and only its path when absent', async t => {
+  const fixture = await createState(t);
+  const oldFile = fixture.values.IMA_QA_EXERCISE_REPORT_STORE_PATH;
+  const opaque = Buffer.from([0, 255, 128, 10]);
+  for (const present of [false, true]) {
+    if (present) fs.writeFileSync(oldFile, opaque, { mode: 0o600 });
+    const out = path.join(fixture.directory, `backup-${present}`);
+    const target = path.join(fixture.directory, `restored-${present}`);
+    const backup = await command(['backup', '--config', fixture.config, '--out', out]);
+    assert.equal(backup.code, 0, backup.stdout);
+    const restored = await command(['restore', '--from', out, '--state-dir', target]);
+    assert.equal(restored.code, 0, restored.stdout);
+    const values = require('dotenv').parse(fs.readFileSync(restored.value.config));
+    const restoredFile = values.IMA_QA_EXERCISE_REPORT_STORE_PATH;
+    assert.equal(restoredFile, path.join(target, path.basename(oldFile)));
+    assert.equal(fs.existsSync(restoredFile), present);
+    assert.equal(fs.existsSync(oldFile), present);
+    if (present) {
+      assert.deepEqual(fs.readFileSync(restoredFile), opaque);
+      assert.deepEqual(fs.readFileSync(oldFile), opaque);
+    }
+  }
+});
+
 test('adopt finds the real location of relative and omitted paths without writing', async t => {
   const { directory, state, values } = await createState(t);
   const program = path.join(directory, 'releases/one'), config = path.join(program, 'provider-a.env');

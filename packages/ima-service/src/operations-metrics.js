@@ -5,7 +5,7 @@ const TRACE_LIMIT = 512;
 const TIMESTAMPS = ['admittedAt', 'accountAcquiredAt', 'dispatchedAt', 'firstUpstreamEventAt',
   'firstDeltaAt', 'upstreamTerminalAt', 'savedAt', 'disconnectedAt'];
 const TRACE_FAILURES = new Set(['service_draining', 'setup_required', 'unknown', 'invalid_request', 'invalid_task_request', 'conflict', 'not_found',
-  'unavailable', 'rate_limited', 'queue_full', 'client_disconnected', 'maintenance_exercise',
+  'unavailable', 'rate_limited', 'queue_full', 'client_disconnected',
   'idempotency_persist_failed', 'task_store_unavailable', 'task_cancelled', 'execution_failed',
   'execution_interrupted', 'conversation_busy', 'conversation_not_found', 'save_failed',
   'task_not_found', 'model_selection_required', 'idempotency_key_required', 'idempotency_conflict']);
@@ -52,15 +52,24 @@ class OperationsMetrics {
     return trace ? { ...trace } : null;
   }
   observe(context, stage, outcome) {
-    if (stage === 'admitted') { this.pending.set(context, { at: this.now(), first: null }); return; }
-    const sample = this.pending.get(context);
+    const trace = context?.askTrace || context;
+    if (!trace) return;
+    if (stage === 'admitted') { this.pending.set(trace, { at: this.now(), first: null }); return; }
+    const sample = this.pending.get(trace);
     if (!sample) return;
     if (stage === 'first_delta') { sample.first ??= this.now() - sample.at; return; }
     if (outcome !== 'failure' && !['complete', 'answer_generated'].includes(stage)) return;
-    this.pending.delete(context);
+    this.pending.delete(trace);
     const success = outcome === 'success';
+    this.recordSample(success, this.now() - sample.at, sample.first);
+  }
+  recordTaskOutcome(trace, status) {
+    this.recordSample(status === 'succeeded', trace.terminalAt - trace.receivedAt,
+      trace.firstAnswerDeltaAt == null ? null : trace.firstAnswerDeltaAt - trace.receivedAt);
+  }
+  recordSample(success, duration, first) {
     success ? this.completed++ : this.failed++;
-    this.samples.push({ at: this.now(), success, duration: this.now() - sample.at, first: sample.first });
+    this.samples.push({ at: this.now(), success, duration, first });
     if (this.samples.length > 512) this.samples.shift();
   }
   snapshot() {

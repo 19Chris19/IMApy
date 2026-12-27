@@ -7,6 +7,9 @@
 require('./block-real-ima.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
+const { createRequire } = require('node:module');
+const serviceRequire = createRequire(path.join(process.env.SYNTHETIC_SERVICE_ROOT, 'package.json'));
+serviceRequire('playwright-core').chromium.launch = async () => { throw new Error('synthetic_browser_not_configured'); };
 const directory = process.env.SYNTHETIC_CONTROL_DIR;
 const { IMAWebAgentClient } = require(path.join(process.env.SYNTHETIC_SERVICE_ROOT, 'src/ima-web-agent-client.js'));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

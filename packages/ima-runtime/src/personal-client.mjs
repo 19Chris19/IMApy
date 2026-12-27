@@ -52,14 +52,19 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
       if (!state.principal) fail('profile_identity_missing');
       key = await store.privateKey();
       if (closed) fail('sdk_closed');
-      if (network) transport = transportFactory ? transportFactory() : qaFetch ? { fetch: qaFetch, close() {} } : core.createIMAHttpTransport();
-      const sdk = network ? new core.IMAWebProtocolClient({ headers: credentialHeaders(state.credentials),
-        deviceInfo: state.credentials.deviceInfo || undefined, principalFingerprint: state.principal, fetchImpl: transport.fetch, now }) : null;
       let released = false, transportClosed = false, resolveReleased;
       const controller = new AbortController();
       const finished = new Promise(resolve => { resolveReleased = resolve; });
       const closeTransport = () => { if (!transportClosed) { transportClosed = true; transport?.close(); } };
-      const ctx = { lease, state, key, sdk, signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, finished,
+      const ctx = { lease, state, key, sdk: null, signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, finished,
+        startNetwork() {
+          if (!network) authenticate(state, clock(), device);
+          if (ctx.signal.aborted) fail('sdk_cancelled');
+          transport = transportFactory ? transportFactory() : qaFetch ? { fetch: qaFetch, close() {} } : core.createIMAHttpTransport();
+          ctx.sdk = new core.IMAWebProtocolClient({ headers: credentialHeaders(state.credentials),
+            deviceInfo: state.credentials.deviceInfo || undefined, principalFingerprint: state.principal, fetchImpl: transport.fetch, now });
+          return ctx.sdk;
+        },
         stop() { controller.abort(); closeTransport(); },
         async close() {
           if (released) return; released = true;
@@ -67,6 +72,7 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
             try { await lease.release(); } finally { contexts.delete(ctx); resolveReleased(); }
           }
         } };
+      if (network) ctx.startNetwork();
       contexts.add(ctx); return ctx;
     } catch (error) { transport?.close(); key?.fill(0); await lease.release(); throw sdkError(error); }
   }
@@ -78,7 +84,13 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
     const allowed = method === 'getModels' ? ['signal'] : ['signal', 'groups'];
     if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => !allowed.includes(key))) fail('sdk_metadata_options_invalid');
     const ctx = await context({ signal: options.signal });
-    try { if (closed) fail('sdk_closed'); return await ctx.sdk[method]({ ...options, signal: ctx.signal }); } catch (error) { throw sdkError(error); } finally { await ctx.close(); }
+    try {
+      if (closed) fail('sdk_closed');
+      const result = await ctx.sdk[method]({ ...options, signal: ctx.signal });
+      if (method !== 'getModels') return result;
+      const { version, models, digest } = result;
+      return Object.freeze({ version, models, digest });
+    } catch (error) { throw sdkError(error); } finally { await ctx.close(); }
   }
   async function localFiles() {
     if (closed) fail('sdk_closed');
@@ -87,7 +99,13 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
     try { return { state, key, files: await createTaskFiles({ home: store.profileDirectory, key, profile }), close() { key.fill(0); } }; }
     catch (error) { key.fill(0); if (error.code === 'ENOENT') fail('task_not_found'); throw publicError(error); }
   }
-  async function readTask({ taskId, afterEventId = 0, limit = 100 } = {}) {
+  function selectedTaskId({ taskId, requestKey }) {
+    if (requestKey === undefined) return taskId;
+    if (taskId !== undefined || typeof requestKey !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(requestKey)) fail('task_id_invalid');
+    return 't_' + hash([profile, requestKey]);
+  }
+  async function readTask({ taskId: id, requestKey, afterEventId = 0, limit = 100 } = {}) {
+    const taskId = selectedTaskId({ taskId: id, requestKey });
     if (!taskPattern.test(taskId) || !Number.isSafeInteger(afterEventId) || afterEventId < 0 || !Number.isInteger(limit) || limit < 1 || limit > 1000) fail('task_read_options_invalid');
     const local = await localFiles(); let journal;
     try {
@@ -100,6 +118,31 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
       const lock = await store.lockStatus();
       return view.projection(descriptor, { ownerRunning: lock.ownerRunning === true, partialTail: journal?.partialTail || false });
     } finally { await journal?.close(); local.close(); }
+  }
+  async function lookupPrevious(sdk, { checkpoint, library, signal, wait = false }) {
+    return wait ? sdk.reconcileScopedAgentTurn({ checkpoint, library, signal })
+      : sdk.lookUpScopedAgentAnswer({ checkpoint, library, signal });
+  }
+  function answerRecovery(taskId, found, visible) {
+    if (found.status !== 'answered' || !found.answer || !found.answer.startsWith(visible) ||
+        Buffer.byteLength(found.answer) > LIMITS.answerBytes) return null;
+    return { kind: 'answer_recovered', taskId, checkpoint: found.checkpoint, answer: found.answer,
+      done: { type: 'done', complete: true, citationMap: found.citationMap, sources: found.sources,
+        ...(found.knowledgeEvidence ? { knowledgeEvidence: found.knowledgeEvidence } : {}) } };
+  }
+  async function fallbackQuestion(view, question) {
+    let remaining = Math.min(6000, 8000 - question.length - 48);
+    const turns = [];
+    for (const task of Array.from(view.tasks.values()).filter(task => task.status === 'succeeded').slice(-3).reverse()) {
+      const { result } = await readTask({ taskId: task.taskId, limit: 1 });
+      const line = '问：' + result.question.slice(0, 200) + '\n';
+      if (line.length + 3 >= remaining) break;
+      remaining -= line.length + 3;
+      const answer = result.answer.slice(0, remaining);
+      remaining -= answer.length;
+      turns.unshift(line + '答：' + answer + '\n');
+    }
+    return turns.length ? '以下是之前的对话，仅供理解，请勿重复回答。\n' + turns.join('') + '当前提问：' + question : question;
   }
   async function* executeAsk(input) {
     const parsed = request(input), desired = parsed.canonical;
@@ -123,13 +166,40 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
         return;
       }
       authenticate(ctx.state, clock(), true);
-      let conversationId = desired.conversationId || randomUUID();
+      const conversationId = desired.conversationId || randomUUID();
+      let library, rolled = false, wireQuestion = desired.question;
       view = createConversationState({ taskId, limit: 0, knowledgeScopeRef: hash(desired.knowledgeBaseId) });
       if (desired.conversationId) {
         journal = await files.openJournal(conversationId, { mustExist: true, onRecord: view.apply, faultHook: taskFaultHook });
         if (!view.principal || view.principal !== ctx.state.principal) fail('conversation_identity_unproved');
-        if (view.activeTaskId || view.blocked || view.creationPending || view.checkpoint?.attempts.at(-1)?.status === 'pending') fail('conversation_recovery_required');
-        if (!view.checkpoint || view.checkpoint.kind !== desired.kind || view.checkpoint.knowledgeBaseId !== desired.knowledgeBaseId) fail('conversation_scope_pinned');
+        if (journal.partialTail || view.creationPending) fail('conversation_recovery_required');
+        let cp = view.checkpoint;
+        if (cp ? cp.kind !== desired.kind || cp.knowledgeBaseId !== desired.knowledgeBaseId :
+          desired.kind !== 'scoped_agent' || view.detachedScope !== desired.knowledgeBaseId) fail('conversation_scope_pinned');
+        if (!cp) wireQuestion = await fallbackQuestion(view, desired.question);
+        const pending = cp?.attempts.at(-1);
+        if (desired.kind === 'scoped_agent' && pending?.status === 'pending') {
+          if (view.activeTaskId && view.activeTaskId !== pending.clientId) fail('conversation_recovery_required');
+          const prev = await readTask({ taskId: pending.clientId, limit: 1 });
+          const catalog = await ctx.sdk.listKnowledgeBases({ signal: controller.signal });
+          library = ctx.sdk.selectKnowledgeBase({ catalog, knowledgeBaseId: desired.knowledgeBaseId });
+          const found = await lookupPrevious(ctx.sdk, { checkpoint: cp, library, signal: controller.signal, wait: true });
+          await ctx.lease.assertCurrent();
+          if (found.checkpoint) {
+            await journal.append(answerRecovery(pending.clientId, found, prev.result.answer) ||
+              { kind: 'turn_reconciled', taskId: pending.clientId, checkpoint: found.checkpoint }, { durable: true });
+            cp = view.checkpoint;
+          } else {
+            rolled = true;
+          }
+        }
+        if (cp && desired.kind === 'scoped_agent' && (rolled || cp.attempts.length >= 128 ||
+            cp.attempts.some(attempt => attempt.completionCode === 1402))) {
+          wireQuestion = await fallbackQuestion(view, desired.question);
+          await ctx.lease.assertCurrent();
+          await journal.append({ kind: 'session_detached', taskId: cp.attempts.at(-1).clientId, sessionId: cp.sessionId }, { durable: true });
+        }
+        if (view.activeTaskId || view.blocked) fail('conversation_recovery_required');
       }
       descriptor = { schemaVersion: 1, id: taskId, conversationId, principal: ctx.state.principal,
         requestDigest: hash(desired), request: desired, createdAt: clock() };
@@ -141,15 +211,21 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
       if (controller.signal.aborted) fail('sdk_cancelled');
       await ctx.sdk.getModels({ signal: controller.signal });
       ctx.sdk.selectModel(desired);
-      const catalog = await ctx.sdk.listKnowledgeBases({ signal: controller.signal });
-      const library = ctx.sdk.selectKnowledgeBase({ catalog, knowledgeBaseId: desired.knowledgeBaseId });
+      if (!library) {
+        const catalog = await ctx.sdk.listKnowledgeBases({ signal: controller.signal });
+        library = ctx.sdk.selectKnowledgeBase({ catalog, knowledgeBaseId: desired.knowledgeBaseId });
+      }
       let session;
       if (view.checkpoint) {
         const cp = view.checkpoint;
-        if (desired.kind === 'knowledge' && (cp.modelRef !== desired.modelRef || cp.mode !== desired.mode || cp.webSearch !== desired.webSearch)) fail('conversation_selection_pinned');
-        const history = await ctx.sdk[desired.kind === 'knowledge' ? 'getKnowledgeSessionHistory' : 'getScopedAgentSessionHistory']({ sessionId: cp.sessionId, knowledgeBaseId: desired.knowledgeBaseId, library, signal: controller.signal });
-        session = ctx.sdk[desired.kind === 'knowledge' ? 'restoreKnowledgeSession' : 'restoreScopedAgentSession']({ history, checkpoint: cp, library });
-        if (desired.kind === 'scoped_agent') session = ctx.sdk.configureScopedAgentSession({ session, modelRef: desired.modelRef, mode: desired.mode, webSearch: desired.webSearch });
+        if (desired.kind === 'knowledge') {
+          if (cp.modelRef !== desired.modelRef || cp.mode !== desired.mode || cp.webSearch !== desired.webSearch) fail('conversation_selection_pinned');
+          const history = await ctx.sdk.getKnowledgeSessionHistory({ sessionId: cp.sessionId, library, signal: controller.signal });
+          session = ctx.sdk.restoreKnowledgeSession({ history, checkpoint: cp, library });
+        } else {
+          session = ctx.sdk.resumeScopedAgentSession({ checkpoint: cp, library, sessionId: cp.sessionId,
+            modelRef: desired.modelRef, mode: desired.mode, webSearch: desired.webSearch });
+        }
       } else {
         await journal.append({ kind: 'session_creating', taskId }, { durable: true });
         try {
@@ -161,7 +237,7 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
         const checkpoint = ctx.sdk[desired.kind === 'knowledge' ? 'getKnowledgeSessionCheckpoint' : 'getScopedAgentCheckpoint']({ session });
         await journal.append({ kind: 'session_created', taskId, checkpoint }, { durable: true });
       }
-      for await (const event of ctx.sdk.streamAsk({ session, question: desired.question, clientId: taskId, signal: controller.signal,
+      for await (const event of ctx.sdk.streamAsk({ session, question: wireQuestion, clientId: taskId, signal: controller.signal,
         timeoutMs: parsed.timeoutMs, onCheckpoint: async checkpoint => {
           await ctx.lease.assertCurrent(); await journal.append({ kind: 'checkpoint', taskId, checkpoint }, { durable: true });
         } })) {
@@ -230,21 +306,61 @@ export function createPersonalClient({ directory, profile, now = Date.now, qaFet
       return readTask({ taskId });
     },
     async exportTask(options) { return (await readTask(options)).result; },
-    cancelTask({ taskId } = {}) {
+    cancelTask(options = {}) {
+      const taskId = selectedTaskId(options);
       if (!taskPattern.test(taskId)) fail('task_id_invalid');
       const controller = active.get(taskId); controller?.abort();
       return { taskId, localAbortRequested: Boolean(controller), upstreamCancellationConfirmed: false };
     },
-    async recoverTask({ taskId } = {}) {
-      const ctx = await context({ network: false }); let journal;
+    async recoverTask(options = {}) {
+      const taskId = selectedTaskId(options);
+      const ctx = await context({ network: false, signal: options.signal }); let journal;
       try {
         const files = await createTaskFiles({ home: store.profileDirectory, key: ctx.key, profile });
         const descriptor = await files.descriptor(taskId); if (!descriptor) fail('task_not_found');
         if (descriptor.principal !== ctx.state.principal) fail('task_identity_unproved');
-        journal = await files.openJournal(descriptor.conversationId);
+        const desired = descriptor.request;
+        const viewOptions = { taskId, knowledgeScopeRef: hash(desired.knowledgeBaseId) };
+        const view = createConversationState(viewOptions);
+        journal = await files.openJournal(descriptor.conversationId, { onRecord: view.apply });
         await journal.sync();
-      } finally { await journal?.close(); await ctx.close(); }
-      return readTask({ taskId });
+        const saved = view.projection(descriptor, { partialTail: journal.partialTail });
+        if (saved.status !== 'indeterminate') return saved;
+        const unresolved = (status, failureReason) => ({ ...saved, recovery: { status, ...(failureReason ? { failureReason } : {}) } });
+        const checkpoint = view.checkpoint, pending = checkpoint?.attempts.at(-1);
+        if (journal.partialTail || view.creationPending || (view.activeTaskId !== null && view.activeTaskId !== taskId) ||
+          view.principal !== ctx.state.principal || hash(desired) !== descriptor.requestDigest || desired.kind !== 'scoped_agent' ||
+          checkpoint?.kind !== 'scoped_agent' || checkpoint.knowledgeBaseId !== desired.knowledgeBaseId ||
+          pending?.status !== 'pending' || pending.clientId !== taskId ||
+          pending.selection.modelRef !== desired.modelRef || pending.selection.mode !== desired.mode || pending.selection.webSearch !== desired.webSearch) {
+          return unresolved('unsupported');
+        }
+        let found;
+        try {
+          const sdk = ctx.startNetwork();
+          const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(30000)]);
+          const catalog = await sdk.listKnowledgeBases({ signal });
+          const library = sdk.selectKnowledgeBase({ catalog, knowledgeBaseId: desired.knowledgeBaseId });
+          found = await lookupPrevious(sdk, { checkpoint, library, signal });
+        } catch (error) { return unresolved('lookup_failed', sdkError(error).code); }
+        if (found.status !== 'answered') return unresolved(found.status);
+        if (!found.answer || !found.answer.startsWith(saved.result.answer)) return unresolved('mismatch');
+        const record = answerRecovery(taskId, found, saved.result.answer);
+        if (!record) return unresolved('capacity');
+        await journal.close(); journal = undefined;
+        const writable = await createTaskFiles({ home: store.profileDirectory, key: ctx.key, profile, writable: true });
+        const recovered = createConversationState(viewOptions);
+        journal = await writable.openJournal(descriptor.conversationId, { mustExist: true, onRecord: recovered.apply, faultHook: taskFaultHook });
+        await ctx.lease.assertCurrent();
+        try { await journal.append(record, { durable: true }); }
+        catch (error) {
+          if (error.code === 'task_journal_capacity') return unresolved('capacity');
+          throw error;
+        }
+        return recovered.projection(descriptor);
+      } finally {
+        try { await journal?.close(); } finally { await ctx.close(); }
+      }
     },
     async readConversation({ conversationId, limit = 20 } = {}) {
       if (!conversationPattern.test(conversationId) || !Number.isInteger(limit) || limit < 1 || limit > 50) fail('conversation_read_options_invalid');

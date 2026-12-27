@@ -1,12 +1,13 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { VERSION } from '../app/index.mjs';
-import { emptySchema, questionSchema, taskReadSchema, taskSelectorSchema, conversationSchema, exportSchema, agentError } from '../app/contracts.mjs';
+import { emptySchema, questionSchema, serviceQuestionSchema, taskReadSchema, taskSelectorSchema, serviceTaskReadSchema,
+  serviceTaskSelectorSchema, conversationSchema, exportSchema, serviceExportSchema, serviceModelsSchema, agentError } from '../app/contracts.mjs';
 import { PersonalAuthError } from '../../../ima-runtime/src/errors.mjs';
-import { uploadPlanSchema, uploadSelectorSchema, uploadReadSchema } from '../app/upload-contracts.mjs';
 
 export function createMcpServer(app) {
   const server = new McpServer({ name: 'ima-standalone-local', version: VERSION });
+  const service = app.mode === 'service';
   const register = (name, description, schema, action, { readOnly = true, online = false, idempotent = true } = {}) => server.registerTool(name, {
     description, inputSchema: schema,
     annotations: { readOnlyHint: readOnly, destructiveHint: false, idempotentHint: idempotent, openWorldHint: online },
@@ -20,39 +21,38 @@ export function createMcpServer(app) {
       return { isError: true, content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
     }
   });
-  register('ima_status', 'Read local saved-auth status; not proof of online validity. No login, refresh or network.', emptySchema, () => app.status());
-  register('ima_doctor', 'Inspect Node and private-directory metadata locally; no credentials or writes.', emptySchema, () => app.doctor());
-  register('ima_capabilities', 'Read implementation and scoped historical acceptanceEvidence. Candidate default flags do not erase recorded runs; historical runs do not validate this profile or grant authorization. No network.', emptySchema, () => app.capabilities());
-  register('ima_models', 'Explicit online read of current model refs and quick/deep support. Requires personal login.', emptySchema,
-    (_, extra) => app.workflows.getModels({ signal: extra.signal }), { online: true });
-  register('ima_libraries', 'Explicit online read of visible knowledge-base IDs, not material contents or permission proof.', emptySchema,
-    (_, extra) => app.workflows.listKnowledgeBases({ signal: extra.signal }), { online: true });
-  register('ima_ask', 'Start one explicit knowledge question or followup. Save requestKey before calling; reuse the SAME key to recover, never invent a new key after uncertainty. Returns local task ID promptly, not a completed answer. webSearch expresses intent only; scoped historical SDK/CLI evidence is in ima_capabilities.acceptanceEvidence, not a guarantee for this request. Inspect final webEvidenceStatus and each citationReferences entry. Classic knowledge mode pins selection.', questionSchema,
-    (input, extra) => app.workflows.submitQuestion(input, { signal: extra.signal }), { readOnly: false, online: true });
-  register('ima_task', 'Read original local task by taskId OR original requestKey. Default summary; events are paged; result answer is sliced by UTF-16 offsets. No resubmission. Poll running tasks at least 1 second apart.', taskReadSchema,
-    input => app.workflows.readTask(input));
-  register('ima_recover_task', 'Reconcile/read original local task, without re-dispatch or upstream request. Unknown outcomes stay unknown.', taskSelectorSchema,
-    input => app.workflows.recoverTask(input), { readOnly: false });
-  register('ima_conversation', 'Read local conversation summaries, not fresh upstream permission. Use original conversationId for explicit followups.', conversationSchema,
-    input => app.workflows.readConversation(input));
-  register('ima_cancel_task', 'Abort only a task owned by this running SDK process. Does not prove upstream cancellation; another process cannot be killed.', taskSelectorSchema,
-    input => app.workflows.cancelTask(input), { readOnly: false });
-  register('ima_export_task', 'Return saved JSON or Markdown and exact citation map, without writing files. Missing/unknown evidence is not inferred; large results use CLI export.', exportSchema,
-    input => app.workflows.exportTask(input));
-  register('ima_upload_plan', 'LOCAL ONLY: hash/check up to 100 explicit files for a named knowledge base/folder. Static declarations are not verified web support. Does not upload, initialize a profile or contact IMA. Show file list and destination to the human before any submission.', uploadPlanSchema,
-    async input => { const plan = await app.workflows.planUploadBatch(input); return { ...plan,
-      files: plan.files.map(({ originalName, suffix, category, size, sha256, validation, error, contentInspection, durationVerified, withinObservedSizeDefault }) =>
-        ({ originalName, suffix, category, size, sha256, validation, error, contentInspection, durationVerified, withinObservedSizeDefault })) }; });
-  register('ima_upload_batch', 'Explicit authorized upload batch, serial, append-only with stable renamed filenames. Requires a separately verified web upload adapter; the bundled live adapter is CLOSED pending web acceptance. Reuse the original requestKey for reads; never submit a new key after an uncertain result. Returns a local receipt promptly. No automatic question.', uploadPlanSchema,
-    (input, extra) => app.workflows.uploadBatch(input, { signal: extra.signal, waitForCompletion: false }), { readOnly: false, online: true, idempotent: false });
-  register('ima_upload_status', 'Read paged LOCAL encrypted batch state. Transfer, registration, parsing and retrieval verification differ. Startup/read never resumes or polls IMA.', uploadReadSchema,
-    input => app.workflows.readUploadBatch(input));
-  register('ima_upload_reconcile', 'Explicit online READ of the existing batch objects; never uploads or repeats a write. Requires exact scope/digest/identity evidence. Unknown outcomes remain protected; one bounded pass, no polling loop.', uploadSelectorSchema,
-    (input, extra) => app.workflows.reconcileUploadBatch(input, { signal: extra.signal }), { readOnly: false, online: true });
-  register('ima_upload_resume', 'Explicitly resume only proved unfinished steps of the SAME batch. Not an automatic retry; failed items are not resent and uncertain writes require reconciliation first. Requires renewed human authorization and a verified adapter.', uploadSelectorSchema,
-    (input, extra) => app.workflows.resumeUploadBatch(input, { signal: extra.signal, waitForCompletion: false }), { readOnly: false, online: true, idempotent: false });
-  register('ima_upload_cancel', 'Stop only this process transfer and remaining local queue. Retains remote-object evidence and unknown outcomes. Does NOT delete uploaded materials or prove upstream cancellation.', uploadSelectorSchema,
-    input => app.workflows.cancelUploadBatch(input), { readOnly: false });
+  register('ima_status', 'Check the selected profile locally. Shows direct sign-in state or service configuration status. To test service access and token, use ima_models.', emptySchema, () => app.status());
+  register('ima_doctor', 'Check Node and the private state directory. Use before setup or when local state is unavailable. It makes no network request.', emptySchema, () => app.doctor());
+  register('ima_capabilities', 'Read available client workflows and scoped historical evidence. Use to check which tasks this client can attempt with permission.', emptySchema, () => app.capabilities());
+  register('ima_models', service
+    ? 'Check service access and token, and list its available modelRef and quick/deep modes. Optionally pass the original conversationId to see its choices. On access failure check the service profile or ask its operator.'
+    : 'List the signed-in account’s available modelRef and quick/deep modes. On auth failure check ima_status and follow its CLI sign-in or renewal guidance.',
+  service ? serviceModelsSchema : emptySchema, (input, extra) => app.workflows.getModels({ ...input, signal: extra.signal }), { online: true });
+  register('ima_libraries', service
+    ? 'The service operator selects the knowledge base. This tool returns service_managed; omit knowledgeBaseId when asking the service.'
+    : 'List knowledge base IDs visible to the signed-in account. Use the exact ID requested by the user. If several match, ask the user which to use.',
+  emptySchema, (_, extra) => app.workflows.listKnowledgeBases({ signal: extra.signal }), { online: !service });
+  register('ima_ask', service
+    ? 'Start an authorized question against the service’s configured knowledge base. Send a saved requestKey and question; optionally select modelRef with mode. For an intentional followup use the original conversationId and a new requestKey. Returns a durable task receipt. Read ima_task or recover with the original key if disconnected.'
+    : 'Start an authorized question. Save requestKey first and pass question, exact knowledgeBaseId, modelRef and mode. For an intentional followup pass the original conversationId and a new requestKey. Returns a task receipt; use ima_task for results or ima_recover_task after a disconnect.',
+  service ? serviceQuestionSchema : questionSchema,
+  (input, extra) => app.workflows.submitQuestion(input, { signal: extra.signal }), { readOnly: false, online: true });
+  register('ima_task', 'Read an existing task by taskId or original requestKey. Default is summary; view=result returns the answer and citation map, with answerOffset for more text. Use view=events with afterEventId for progress. Poll queued or running tasks at least one second apart. A restart event replaces earlier partial text.', service ? serviceTaskReadSchema : taskReadSchema,
+    input => app.workflows.readTask(input), { online: service });
+  register('ima_recover_task', service
+    ? 'Reconnect by original taskId or requestKey after losing the stream or receipt. Returns task status, answer so far and citations. Poll ima_task if queued or running; keep the same original key on a network error.'
+    : 'Recover an existing task by taskId or original requestKey. If a scoped answer is uncertain, this explicitly checks the original upstream session once and saves the matched answer with citations. If still uncertain, report the recovery status and preserve the original key.',
+  service ? serviceTaskSelectorSchema : taskSelectorSchema,
+  (input, extra) => app.workflows.recoverTask(input, { signal: extra.signal }), { readOnly: false, online: true });
+  register('ima_conversation', 'Read a conversation by its original conversationId. Returns available turn summaries. Reuse the ID for an intentional followup on the same profile.', conversationSchema,
+    input => app.workflows.readConversation(input), { online: service });
+  register('ima_cancel_task', service
+    ? 'Explicitly request cancellation of the service task by taskId or original requestKey. Check the returned status; the upstream may already have acted.'
+    : 'Stop a task owned by this running MCP process. Use taskId or original requestKey. Check localAbortRequested; upstream cancellation remains unconfirmed.',
+  service ? serviceTaskSelectorSchema : taskSelectorSchema,
+  input => app.workflows.cancelTask(input), { readOnly: false, online: service });
+  register('ima_export_task', 'Return the existing task’s JSON result or Markdown with separate citation data. Pass taskId or the original key. For results too large for MCP use CLI export; mark incomplete answers as partial.',
+    service ? serviceExportSchema : exportSchema, input => app.workflows.exportTask(input), { online: service });
   const originalClose = server.close.bind(server); let closing;
   server.close = () => closing ??= (async () => { try { await app.close?.(); } finally { await originalClose(); } })();
   server.server.onclose = () => { void server.close().catch(() => {}); };

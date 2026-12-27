@@ -191,7 +191,7 @@ test('one SDK first turn and one installed fresh CLI followup retain exact evide
   assert.equal(followupCalls, 1); assert.equal(restarts, 2);
   assert.deepEqual(paired.observations[0].result.knowledgeCitations, paired.observations[1].result.knowledgeCitations);
   assert.deepEqual(f.upstream.calls.map(c => c.pathname.split('/').at(-1)), ['get_models', 'get_knowledge_base_list', 'init_session', 'qa']);
-  assert.deepEqual(secondResult.budget.attempts, { models: 1, libraries: 1, history: 1, qa: 1 });
+  assert.deepEqual(secondResult.budget.attempts, { models: 1, libraries: 1, history: 0, qa: 1 });
   assert.ok(secondResult.timing.deltaEvents > 1); assert.ok(secondResult.timing.firstDeltaMs >= 0);
   assert.ok(secondResult.timing.intervalP95Ms >= 0); assert.equal(secondResult.timing.intervalSamplesTruncated, false);
   const lines = (await fs.readFile(path.join(secondResult.output, 'stream-private.jsonl'), 'utf8')).trim().split('\n').map(s => JSON.parse(s));

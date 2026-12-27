@@ -134,6 +134,22 @@ class ConversationStore {
     return this.setUpstream(id, {}, ownerKey);
   }
 
+  rebindTaskUpstream(id, { previous, accountId }, ownerKey = '') {
+    const conversation = this.require(id, ownerKey);
+    const next = { accountId, sessionId: '' };
+    if (JSON.stringify(conversation.upstream) === JSON.stringify(next)) return;
+    if (JSON.stringify(this.getUpstream(id, ownerKey)) !== JSON.stringify(previous)) throw new Error('task_affinity_conflict');
+    const saved = structuredClone(conversation);
+    try {
+      conversation.upstream = next;
+      this.touch(conversation);
+      this._write();
+    } catch (error) {
+      this.conversations.set(id, saved);
+      throw error;
+    }
+  }
+
   bindTaskUpstream(id, upstream, ownerKey = '') {
     const conversation = this.require(id, ownerKey);
     const previous = structuredClone(conversation);
@@ -470,6 +486,7 @@ function normalizeEvidence(value) {
   return {
     source_intent: intent,
     answer_basis: basis || 'agent_general',
+    ...(raw.answer_origin === 'fixed_introduction' ? { answer_origin: raw.answer_origin } : {}),
     source_count: count('source_count'),
     knowledge_source_count: count('knowledge_source_count'),
     web_source_count: count('web_source_count'),

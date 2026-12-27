@@ -68,8 +68,14 @@ test('MCP rejected result pagination preserves the original active question and 
   assert.equal(f.upstream.calls.filter(x => x.pathname.endsWith('/qa')).length, 1);
 });
 test('MCP catalog, followup, local conversation, event pagination and canonical export share the independent SDK', async t => {
-  const f = await setup(t);
-  assert.equal((await f.call('ima_models')).models.length, 4);
+  const f = await setup(t, { editModels(payload) {
+    payload.models[0].is_new = true;
+    payload.models.push({ model_type: 1000000 });
+  } });
+  const catalog = await f.call('ima_models');
+  assert.equal(catalog.models.length, 4);
+  assert.equal(catalog.models[0].isNew, true);
+  assert.equal(Object.hasOwn(catalog, 'skipped'), false);
   assert.ok(await f.call('ima_libraries'));
   const first = await f.call('ima_ask', f.ask()); await finished(f, { taskId: first.taskId });
   const second = await f.call('ima_ask', f.ask({ requestKey: 'synthetic_followup', conversationId: first.conversationId, mode: 'deep' }));
@@ -93,8 +99,9 @@ test('MCP unknown dispatch stays indeterminate, recovery never repeats QA and Ma
   assert.equal(saved.status, 'indeterminate'); assert.equal(saved.result.complete, false);
   const before = f.upstream.calls.length;
   const recovered = await f.call('ima_recover_task', { requestKey: 'synthetic_first' }); assert.equal(recovered.status, 'indeterminate');
+  assert.equal(recovered.recovery.status, 'missing');
   const exported = await f.call('ima_export_task', { taskId: first.taskId, format: 'markdown' }); assert.match(exported.text, /^> Partial answer/u);
-  assert.equal(f.upstream.calls.length, before);
+  assert.deepEqual(f.upstream.calls.slice(before).map(call => call.pathname.split('/').at(-1)), ['get_knowledge_base_list', 'get_session']);
 });
 test('MCP validates credentials, URLs, profile spoofing and duplicate task selectors before dispatch', async t => {
   const f = await setup(t); const before = f.upstream.calls.length;

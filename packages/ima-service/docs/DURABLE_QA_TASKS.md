@@ -30,6 +30,10 @@ This API separates QA execution from HTTP subscribers. Legacy `/api/ask` and
   are not independently fair; configure separate application IDs to distinguish
   them. Legacy asks also pass trusted application/visitor/conversation keys.
 
+internal 通道按请求内容判定，不按来源判定。合法显式模型、匹配服务配置的知识库范围且无机器人合同的提交进入调度。
+旧客户端无需声明新的能力。未声明 `answerRestart: true` 的任务不会保留等待，显示正文后不会自动重答。
+原 Session 由服务绑定到账号和知识库。已确认结束的上一题以持久记录为准。同一账号在产品外写入同一个 Session 的消息可能影响后续上下文。
+
 ## HTTP Contract
 
 `POST /api/tasks` (or the internal equivalent) requires `Idempotency-Key` (1-128
@@ -173,15 +177,6 @@ transport codes, including `upstream_headers_timeout`, `upstream_idle_timeout`
 and `upstream_terminal_missing`. Unknown codes/messages become a generic reason;
 raw upstream error text never enters durable events or trace.
 
-With the optional Air extensions enabled, qualification maintenance (including
-credential preflight) rejects both ordinary and internal task POSTs with 503
-`maintenance_exercise`, even for an existing key. No new task is persisted or
-dispatched. Authenticated GET/status/event replay and explicit cancellation stay
-available. A refused new key can be deliberately retried after maintenance ends.
-Legacy ordinary/internal JSON/SSE asks use the same qualification gate, before
-internal idempotency claims. No account slot or qualification proof is changed
-by admission rejection.
-
 ## Slot Capacity
 
 The companion scheduler commit is required for fair queueing and per-conversation
@@ -261,3 +256,11 @@ whole robot contract suite runs once more with the switch on.
 - With the switch on, history messages carry a `taskId` and long answers are no longer cut
   at 8000 characters. When tasks cannot be stored, new questions get 503
   `task_store_unavailable` and their key is not claimed.
+
+## 完整记录与请求收据
+
+已结束的完整记录一般保留 24 小时。达到 500 条时，新请求可将最老且已处理完收尾的任务提前压成收据。收据保留请求键和双路配对信息。收尾中的任务要等 `completion` 和 `bindingPending` 处理完。
+
+收据在任务结束满 30 天后清理。达到 10,000 条时，新请求优先腾出最老一条已经结束超过 48 小时的可删收据。双路配对在保留期内受保护。仅到了一腿的配对在该任务结束满 30 天后可清理。找不到符合条件的记录时返回 `task_capacity`。一轮自动清理最多处理 16 条。
+
+请求键在收据留存期间仍防重复。收据删除之后，同一个请求键会被当作新提问。

@@ -14,6 +14,7 @@ const CONFIG = 'service.env', NOTE = '.imapy-service-installing', LIBRARY = 'IMA
 const LIBRARY_ID = /^[1-9][0-9]{0,29}$/u;
 const TEMPORARY = '\\.[a-f0-9-]{36}\\.tmp$';
 const NOTE_PART = new RegExp(`^\\${NOTE}${TEMPORARY}`, 'u'), PART = new RegExp(`^(?:service\\.env|ima-web-agent-accounts\\.json\\.setup-required)${TEMPORARY}`, 'u');
+// Includes the report path emitted for rollback to earlier releases.
 const STATE_PATHS = ['IMA_WEB_AGENT_ACCOUNT_STORE_PATH', 'IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH', 'IMA_QA_CONVERSATION_STORE_PATH', 'IMA_QA_EXERCISE_REPORT_STORE_PATH'];
 const protectedDirectory = () => fail('existing_installation_protected', '目录里已有内容，不能当作新安装');
 

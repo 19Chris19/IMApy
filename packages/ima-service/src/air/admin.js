@@ -25,7 +25,6 @@ function registerAirAdminRoutes(app, { config, accountDirectory, manager, polici
   route('get', '/api/admin/qualifications/active', (_req, res) => res.json({ success: true, run: manager.getActive() }));
   route('get', '/api/admin/qualifications/reports', (_req, res) => res.json({ success: true, reports: manager.listReports() }));
   route('get', '/api/admin/qualifications/reports/:reportId', (req, res) => res.json({ success: true, report: manager.getReport(req.params.reportId) }));
-  route('post', '/api/admin/qualifications', async (req, res) => res.status(201).json({ success: true, run: await manager.start(req.body || {}) }));
   route('delete', '/api/admin/qualifications/:runId', (req, res) => {
     manager.cancel(req.params.runId); res.json({ success: true });
   });
@@ -33,12 +32,12 @@ function registerAirAdminRoutes(app, { config, accountDirectory, manager, polici
     const account = accountDirectory.getAccount(req.params.accountId);
     if (!account || account.id !== req.params.accountId) return res.status(404).json({ success: false, code: 'qualification_account_invalid' });
     const mode = req.body?.mode === undefined ? 'basic' : req.body.mode;
-    if (!['basic', 'advanced'].includes(mode)) {
+    if (mode !== 'basic') {
       return res.status(400).json({ success: false, code: 'qualification_mode_invalid', error: 'qualification_mode_invalid' });
     }
     const activateEnrollment = account.runtime?.disabled === true &&
       (account.runtime.disabledReason === 'pending_enrollment_qualification' ||
-        (mode === 'basic' && account.runtime.disabledReason === 'migration_verification_required'));
+        account.runtime.disabledReason === 'migration_verification_required');
     res.status(202).json({ success: true, qualification: await manager.startForAccount(account.id, {
       confirm: req.body?.confirm === true, authorizedRequestCount: req.body?.authorizedRequestCount,
       candidateSetDigest: req.body?.candidateSetDigest, mode, activateEnrollment,

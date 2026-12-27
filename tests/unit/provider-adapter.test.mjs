@@ -61,7 +61,7 @@ test('adapter preserves SDK request keys, same-session continuation, exports and
   assert.deepEqual(await fs.readFile(path.join(f.store.profileDirectory, 'conversations', first.conversationId + '.jsonl')), before);
   const second = await fresh.sdk.ask(f.ask({ requestKey: 'synthetic_followup', conversationId: first.conversationId, mode: 'deep', modelRef: f.models.models[1].modelRef }));
   assert.equal(second.conversationId, first.conversationId); assert.equal(second.status, 'succeeded'); assert.equal(qaCount(), 2);
-  assert.ok(f.upstream.calls.some(c => c.pathname.endsWith('/get_session')));
+  assert.ok(!f.upstream.calls.some(c => c.pathname.endsWith('/get_session')));
   assert.deepEqual(stableExport(await fresh.sdk.exportTask({ taskId: first.taskId })), stableExport(firstExport));
   const after = await fs.readFile(path.join(f.store.profileDirectory, 'conversations', first.conversationId + '.jsonl'));
   assert.deepEqual(after.subarray(0, before.length), before);

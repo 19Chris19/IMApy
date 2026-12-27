@@ -24,8 +24,8 @@ export function preserveCoreEvidence(result, done, citationMap) {
 }
 export function createConversationState({ taskId, afterEventId = 0, limit = 100, knowledgeScopeRef = '' } = {}) {
   const tasks = new Map(), page = [], parts = [], steps = new Map();
-  const privateEvidence = knowledge.createAccumulator(knowledgeScopeRef);
-  let checkpoint = null, principal = null, activeTaskId = null, creationPending = false, blocked = false;
+  let privateEvidence = knowledge.createAccumulator(knowledgeScopeRef);
+  let checkpoint = null, detachedScope = null, principal = null, activeTaskId = null, creationPending = false, blocked = false;
   let answerBytes = 0, sources = [], citationMap = {}, suggestions = [], done = null, failureReason = null;
   function collect(id, event, eventId) {
     if (id !== taskId) return;
@@ -51,6 +51,43 @@ export function createConversationState({ taskId, afterEventId = 0, limit = 100,
       return;
     }
     const task = tasks.get(record.taskId);
+    if (['turn_reconciled', 'session_detached'].includes(record.kind)) {
+      const pending = checkpoint?.attempts.at(-1);
+      if (!task || (activeTaskId !== null && activeTaskId !== record.taskId) || creationPending ||
+          checkpoint?.kind !== 'scoped_agent' || pending?.clientId && pending.clientId !== record.taskId) fail('conversation_checkpoint_invalid');
+      if (record.kind === 'turn_reconciled') {
+        const next = normalizeCheckpoint(record.checkpoint);
+        if (pending?.status !== 'pending' || !core.isScopedAgentCheckpointTransition(checkpoint, next) ||
+            !['succeeded', 'failed'].includes(next.attempts.at(-1)?.status)) fail('conversation_checkpoint_invalid');
+        checkpoint = next;
+      } else {
+        if (record.sessionId !== checkpoint.sessionId || !(pending?.status === 'pending' ||
+            checkpoint.attempts.length >= 128 || checkpoint.attempts.some(attempt => attempt.completionCode === 1402))) fail('conversation_checkpoint_invalid');
+        detachedScope = checkpoint.knowledgeBaseId; checkpoint = null;
+      }
+      if (task.status === 'running') task.status = 'indeterminate';
+      blocked = false; activeTaskId = null;
+      return;
+    }
+    if (record.kind === 'answer_recovered') {
+      const pending = checkpoint?.attempts.at(-1), next = normalizeCheckpoint(record.checkpoint);
+      const last = next?.attempts.at(-1), answer = record.answer;
+      if (!task || (activeTaskId !== record.taskId && !(activeTaskId === null && task.status === 'indeterminate')) ||
+        creationPending || checkpoint?.kind !== 'scoped_agent' || pending?.status !== 'pending' || pending.clientId !== record.taskId ||
+        !core.isScopedAgentCheckpointTransition(checkpoint, next) || last?.status !== 'succeeded' ||
+        typeof answer !== 'string' || !answer || Buffer.byteLength(answer) > LIMITS.answerBytes || hash(answer) !== last.answerDigest ||
+        record.done?.type !== 'done' || record.done.complete !== true) fail('conversation_completion_invalid');
+      checkpoint = next; blocked = false; activeTaskId = null;
+      task.status = 'succeeded'; task.failureReason = null; task.recovered = true;
+      task.answerBytes = Buffer.byteLength(answer); delete task.hash;
+      if (record.taskId === taskId) {
+        parts.length = 0; sources = []; citationMap = {}; suggestions = []; steps.clear(); failureReason = null;
+        privateEvidence = knowledge.createAccumulator(knowledgeScopeRef);
+        parts.push(answer);
+      }
+      collect(record.taskId, { ...record.done, answerReplaced: true }, ++task.eventCount);
+      return;
+    }
     if (!task || activeTaskId !== record.taskId) fail('conversation_record_invalid');
     if (record.kind === 'session_creating') {
       if (checkpoint || creationPending) fail('conversation_record_invalid'); creationPending = true;
@@ -60,7 +97,7 @@ export function createConversationState({ taskId, afterEventId = 0, limit = 100,
       const value = normalizeCheckpoint(record.checkpoint);
       if (!value || value.principalFingerprint && value.principalFingerprint !== principal) fail('conversation_checkpoint_invalid');
       if (record.kind === 'session_created') {
-        if (!creationPending || checkpoint || value.attempts.length) fail('conversation_checkpoint_invalid'); creationPending = false;
+        if (!creationPending || checkpoint || value.attempts.length) fail('conversation_checkpoint_invalid'); creationPending = false; detachedScope = null;
       } else {
         const valid = value.kind === 'scoped_agent' ? core.isScopedAgentCheckpointTransition(checkpoint, value) : core.isKnowledgeSessionCheckpointTransition(checkpoint, value);
         if (!valid || value.attempts.at(-1)?.clientId !== record.taskId) fail('conversation_checkpoint_invalid');
@@ -90,7 +127,7 @@ export function createConversationState({ taskId, afterEventId = 0, limit = 100,
     } else fail('conversation_record_invalid');
   }
   return {
-    apply, tasks, get checkpoint() { return checkpoint; }, get principal() { return principal; },
+    apply, tasks, get checkpoint() { return checkpoint; }, get detachedScope() { return detachedScope; }, get principal() { return principal; },
     get activeTaskId() { return activeTaskId; }, get creationPending() { return creationPending; },
     get blocked() { return blocked; },
     projection(descriptor, { ownerRunning = false, partialTail = false } = {}) {
@@ -111,6 +148,7 @@ export function createConversationState({ taskId, afterEventId = 0, limit = 100,
       const knowledgeCitations = projectKnowledgeCitations({ evidence: privateEvidence.snapshot(result.answer),
         knowledgeBaseId: request.knowledgeBaseId, citationMap: result.citationMap, answer: result.answer });
       return { taskId: descriptor.id, conversationId: descriptor.conversationId, status,
+        ...(task?.recovered ? { recovery: { status: 'answered' } } : {}),
         result: { ...result, ...(knowledgeCitations ? { knowledgeCitations } : {}) },
         events: page.map(event => ({ ...event, taskId: descriptor.id, conversationId: descriptor.conversationId })),
         lastEventId: publicTask.lastEventId,

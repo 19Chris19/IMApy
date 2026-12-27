@@ -12,9 +12,11 @@ test('a full disk stops new questions, keeps old answers and never repeats one a
   const done = await service.submit(await service.conversation(), 'Q0');
   await service.finished(done.value.task.id);
   fixture.hold();
-  const running = await service.submit(await service.conversation(), 'Q1'), queued = await service.submit(await service.conversation(), 'Q2');
-  const conversation = await service.conversation();
+  const running = await service.submit(await service.conversation(), 'Q1');
   await until(async () => (await service.task(running.value.task.id)).value.task.status === 'running', 'running');
+  const queued = await service.submit(await service.conversation(), 'Q2');
+  assert.equal(queued.value.task.status, 'queued');
+  const conversation = await service.conversation();
   fs.writeFileSync(flag, '');
   fixture.release();
   await until(async () => (await service.api('/readyz')).value.reason === 'storage_unavailable', 'storage reported');
@@ -30,7 +32,11 @@ test('a full disk stops new questions, keeps old answers and never repeats one a
   fs.rmSync(flag); expireLocks(fixture);
   const next = await startService(fixture);
   assert.equal((await next.task(done.value.task.id)).value.task.status, 'succeeded');
-  assert.equal((await next.finished(running.value.task.id)).task.status, 'indeterminate');
+  const recovered = await next.finished(running.value.task.id);
+  assert.equal(recovered.task.status, 'succeeded');
+  assert.equal(recovered.snapshot.events.filter(event => event.event === 'delta').map(event => event.data.text).join(''),
+    'Synthetic answer: Q1');
+  assert.equal(fixture.questions().filter(row => row.question === 'Q1').length, 1);
   assert.equal((await next.finished(queued.value.task.id)).task.status, 'succeeded');
   assert.equal((await next.submit(conversation, 'Q3', { key: refused.key })).status, 202);
   await until(() => fixture.questions().length === 4, 'fourth question');

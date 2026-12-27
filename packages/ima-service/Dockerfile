@@ -11,18 +11,29 @@ LABEL org.opencontainers.image.source="https://github.com/19Chris19/ima-qa-web-a
 ENV NODE_ENV=production IMA_QA_RELEASE_REVISION=$SOURCE_REVISION
 WORKDIR /app
 
-COPY packages/ima-service/package.json packages/ima-service/package-lock.json ./
-RUN npm ci --omit=dev
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends chromium \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+ENV XDG_CONFIG_HOME=/tmp/chromium-config XDG_CACHE_HOME=/tmp/chromium-cache
 
-# The service requires ../../ima-core and ../../ima-login relative to src/, which are /ima-core and /ima-login from /app/src.
+COPY packages/ima-service/package.json packages/ima-service/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+# Keep the service's sibling packages one level above /app.
 COPY packages/ima-core /ima-core
 COPY packages/ima-login /ima-login
+COPY packages/ima-dispatch /ima-dispatch
 COPY packages/ima-service/public ./public
 COPY packages/ima-service/src ./src
 COPY packages/ima-service/scripts ./scripts
 COPY packages/ima-service/eval/questions.jsonl ./eval/questions.jsonl
 COPY packages/ima-service/provider-a-server.js packages/ima-service/module.json ./
 COPY packages/ima-service/bin ./bin
+COPY packages/ima-service/LICENSE packages/ima-service/source-provenance.json ./
+
+RUN install -d -m 0700 -o node -g node /app/runtime
+USER node
 
 EXPOSE 3000
 

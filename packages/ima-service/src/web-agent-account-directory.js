@@ -6,11 +6,53 @@ const { commitStore, conflict } = require('./generation-store');
 const { buildRuntimeEnvText } = require('./ima-web-agent-client');
 const { healthMessage } = require('./account-health');
 const { knowledgeAgentContractDigest } = require('./ima-knowledge-agent-contract');
+const { validProof } = require('./knowledge-qualification-proof');
 
 const STORE_VERSION = 1;
 const DEFAULT_EVENT_LIMIT = 80;
 const PENDING_QUALIFICATION = 'pending_enrollment_qualification';
-const bindingDigest = account => crypto.createHash('sha256').update(JSON.stringify(account, (_key,value) => value && typeof value==='object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0)) : value)).digest('hex');
+const qualificationBindingChanged = () => Object.assign(new Error('qualification_binding_changed'),
+  { code: 'qualification_binding_changed', statusCode: 409 });
+
+function qualificationBinding(account) {
+  if (!account?.principalFingerprint || !account.knowledgeBaseId) throw qualificationBindingChanged();
+  return { accountId: account.id, principalFingerprint: account.principalFingerprint,
+    knowledgeBaseId: account.knowledgeBaseId, createdAt: account.createdAt, contract: knowledgeAgentContractDigest() };
+}
+
+function assertQualificationBinding(account, id, expected) {
+  const current = qualificationBinding(account);
+  if (current.accountId !== id || !expected || Object.keys(current).some(key => current[key] !== expected[key])) {
+    throw qualificationBindingChanged();
+  }
+}
+
+async function saveQualification(commit, assertBinding) {
+  let waitedForRecovery = false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assertBinding();
+    try {
+      await commit();
+      return;
+    } catch (error) {
+      if (error.code === 'qualification_binding_changed') throw error;
+      if (error.recovery) {
+        if (waitedForRecovery) break;
+        waitedForRecovery = true;
+        const result = await error.recovery;
+        if (result?.outcome === 'committed') return;
+        if (!result) break;
+      }
+    }
+  }
+  assertBinding();
+  throw Object.assign(new Error('answered_not_saved'), { code: 'answered_not_saved' });
+}
+
+function lastAdminToggle(account) {
+  const event = account.events?.findLast(event => ['account_enabled', 'account_disabled'].includes(event.type));
+  return event ? `${event.type}:${event.at}` : '';
+}
 
 function defaultAccountStorePath() {
   return path.resolve(__dirname, '..', '..', '..', 'runtime', 'ima-web-agent-accounts.json');
@@ -79,18 +121,16 @@ class WebAgentAccountDirectory {
   }
 
   webQualificationBinding(accountId) {
-    return { generation: this.load().generation, digest: bindingDigest(this._requireAccount(accountId)) };
+    return qualificationBinding(this.getAccount(accountId));
   }
 
   commitWebQualification(accountId, proof, expected) {
     this.reload();
-    if (!expected || this.store.generation !== expected.generation) throw conflict();
-    const account = this._requireAccount(accountId);
-    if (bindingDigest(account) !== expected.digest || account.id !== accountId
-        || account.runtime.disabled !== true || account.runtime.enrollmentQualificationRequired !== true
-        || !account.principalFingerprint || account.principalFingerprint !== proof.principalFingerprint
+    const account = this.getAccount(accountId);
+    assertQualificationBinding(account, accountId, expected);
+    if (account.principalFingerprint !== proof.principalFingerprint
         || proof.scope !== crypto.createHash('sha256').update(account.knowledgeBaseId).digest('hex')
-        || proof.contract !== knowledgeAgentContractDigest() || proof.requests !== 1 || proof.terminals !== 1) throw conflict();
+        || proof.contract !== expected.contract || proof.requests !== 1 || proof.terminals !== 1) throw qualificationBindingChanged();
     account.runtime.webQualification = proof;
     account.runtime.enrollmentQualificationRequired = false;
     // A bound answer proves current health; commit it atomically with admission.
@@ -133,6 +173,11 @@ class WebAgentAccountDirectory {
         refreshTokenExpiresAt: account.runtime.refreshTokenExpiresAt,
         refreshSkewMs: account.runtime.refreshSkewMs,
         refreshIntervalMs: account.runtime.refreshIntervalMs,
+        loginFailed: loginFailed(account.runtime),
+        loginFailedBy: account.runtime.loginFailedBy,
+        lastCheckAt: account.runtime.lastCheckAt,
+        knowledgeReady: account.runtime.knowledgeReady,
+        lastAnswerAt: account.runtime.lastAnswerAt,
         disabled: account.runtime.disabled,
         disabledReason: account.runtime.disabledReason,
         activeRequests: account.runtime.activeRequests,
@@ -256,7 +301,8 @@ class WebAgentAccountDirectory {
         message: `Captured ${name} from browser login`,
       },
       { replace: Boolean(options.replace), requireQualification: options.requireQualification === true,
-        prepareExplicitReactivation: internalOptions.prepareExplicitReactivation === true },
+        prepareExplicitReactivation: internalOptions.prepareExplicitReactivation === true,
+        preserveReauthQualification: internalOptions.preserveReauthQualification === true },
     );
     if (runtimeEnvPath) {
       this.writeRuntimeEnvFile(id);
@@ -342,7 +388,8 @@ class WebAgentAccountDirectory {
       source: options.source || 'admin-qr-reauth',
       requireQualification: options.requireQualification === true,
       replace: true,
-    }, target, { prepareExplicitReactivation: options.prepareExplicitReactivation === true });
+    }, target, { prepareExplicitReactivation: options.prepareExplicitReactivation === true,
+      preserveReauthQualification: options.preserveReauthQualification === true });
   }
 
   setDisabled(accountId, disabled, reason = '') {
@@ -411,21 +458,39 @@ class WebAgentAccountDirectory {
 
   recordAccountHealth(accountId, outcome = {}) {
     const account = this._requireAccount(accountId);
-    const operation = outcome.operation === 'refresh' ? 'refresh' : 'check';
+    const operation = ['refresh', 'question'].includes(outcome.operation) ? outcome.operation : 'check';
     const code = cleanText(outcome.code) || 'upstream_temporary';
+    // The pool already persisted the precise outcome before reporting the error.
+    if (!outcome.checkedAt && ['check', 'refresh'].includes(operation) && code !== 'ok'
+        && account.runtime.lastHealthObservation?.code === code
+        && account.runtime.lastHealthObservation?.operation === operation) {
+      return sanitizeAccount(account, { includeEvents: true });
+    }
     const now = this.now();
     const checkedAt = cleanText(outcome.checkedAt) || now;
-    account.runtime.lastCheckAt = checkedAt;
-    account.runtime.lastCheckCode = code;
-    account.runtime.lastCheckMessage = healthMessage(code);
-    if (typeof outcome.sessionValid === 'boolean') {
+    if (operation === 'check' || outcome.checkedAt) account.runtime.lastCheckAt = checkedAt;
+    account.runtime.lastHealthObservation = outcome.checkedAt ? { operation, code } : null;
+    if (outcome.sessionValid === true || outcome.sessionValid === false || !loginFailed(account.runtime)) {
+      account.runtime.lastCheckCode = code;
+      account.runtime.lastCheckMessage = healthMessage(code);
+    }
+    if (outcome.sessionValid === false && ['auth_expired', 'auth_rejected', 'refresh_unconfirmed'].includes(code)) {
+      account.runtime.loginFailedAt = now;
+      account.runtime.loginFailedBy = operation;
+    }
+    if (typeof outcome.sessionValid === 'boolean' || (outcome.sessionValid === null && !loginFailed(account.runtime))) {
       account.runtime.sessionValid = outcome.sessionValid;
     }
+    if (outcome.checkedAt && outcome.code === 'ok') account.runtime.lastSuccessfulCheckAt = checkedAt;
     if (typeof outcome.knowledgeReady === 'boolean') {
       account.runtime.knowledgeReady = outcome.knowledgeReady;
     }
-    if (typeof outcome.webReady === 'boolean') {
+    if (outcome.webReady === null || typeof outcome.webReady === 'boolean') {
       account.runtime.webReady = outcome.webReady;
+    }
+    if (outcome.sessionValid === true && account.runtime.disabledReason === 'auth_failed') {
+      account.runtime.disabled = false;
+      account.runtime.disabledReason = '';
     }
     if (operation === 'refresh') {
       account.runtime.lastRefreshAt = now;
@@ -481,6 +546,16 @@ class WebAgentAccountDirectory {
     account.principalFingerprint = nextIdentityFingerprint || account.principalFingerprint || '';
     account.runtime.lastRefreshAt = this.now();
     account.runtime.lastRefreshError = '';
+    if (clientSnapshot.refreshed === true) {
+      account.runtime.sessionValid = true;
+      account.runtime.lastCheckCode = 'ok';
+      account.runtime.lastCheckMessage = healthMessage('ok');
+      account.runtime.lastRefreshCode = 'ok';
+      if (account.runtime.disabledReason === 'auth_failed') {
+        account.runtime.disabled = false;
+        account.runtime.disabledReason = '';
+      }
+    }
     account.secret = this._encryptText(runtimeEnvText);
     addEvent(account, { type: 'auth_refreshed', message: 'Account auth refreshed' }, this.now);
     this._writeStore();
@@ -560,6 +635,8 @@ class WebAgentAccountDirectory {
     };
   }
 
+  _validReauthQualification(account) { return validProof(account); }
+
   _upsertAccount(nextAccount, runtimeEnvText, event, options = {}) {
     const store = this.load();
     const now = this.now();
@@ -580,13 +657,41 @@ class WebAgentAccountDirectory {
       error.code = 'duplicate_ima_identity';
       throw error;
     }
-    if (options.requireQualification === true || existing?.runtime.enrollmentQualificationRequired === true) {
+    const previousRuntime = existing?.runtime;
+    const preserveQualification = options.preserveReauthQualification && !options.prepareExplicitReactivation &&
+      existing && existing.id === nextAccount.id && nextAccount.principalFingerprint &&
+      existing.principalFingerprint === nextAccount.principalFingerprint && existing.knowledgeBaseId === nextAccount.knowledgeBaseId &&
+      !previousRuntime.enrollmentQualificationRequired &&
+      ![PENDING_QUALIFICATION, 'migration_verification_required', 'knowledge_base_unavailable'].includes(previousRuntime.disabledReason) &&
+      this._validReauthQualification(existing);
+    if (preserveQualification) {
+      Object.assign(nextAccount.runtime, {
+        webQualification: validProof(existing) ? previousRuntime.webQualification : null,
+        enrollmentQualificationRequired: false,
+        lastCheckAt: now,
+        lastCheckCode: 'ok',
+        lastCheckMessage: healthMessage('ok'),
+        lastSuccessfulCheckAt: now,
+        lastHealthObservation: null,
+        sessionValid: true,
+        knowledgeReady: true,
+        webReady: previousRuntime.webReady,
+        loginFailedAt: null,
+        loginFailedBy: '',
+        disabled: previousRuntime.disabled && previousRuntime.disabledReason !== 'auth_failed',
+        disabledReason: previousRuntime.disabledReason === 'auth_failed' ? '' : previousRuntime.disabledReason,
+      });
+    } else if (options.requireQualification === true || existing?.runtime.enrollmentQualificationRequired === true) {
       nextAccount.runtime.disabled = true;
       nextAccount.runtime.disabledReason = !options.prepareExplicitReactivation && existing?.runtime.disabled === true
         && !['auth_failed', 'knowledge_base_unavailable'].includes(existing.runtime.disabledReason)
         ? existing.runtime.disabledReason : PENDING_QUALIFICATION;
       nextAccount.runtime.enrollmentQualificationRequired = true;
       nextAccount.runtime.webQualification = null;
+    }
+    if (existing?.runtime.disabledReason === 'disabled_by_admin' && !options.prepareExplicitReactivation) {
+      nextAccount.runtime.disabled = true;
+      nextAccount.runtime.disabledReason = existing.runtime.disabledReason;
     }
     const account = existing || {
       id: nextAccount.id,
@@ -868,9 +973,15 @@ function getImaPrincipalId(headers) {
   return match ? String(match[1] || '').trim() : '';
 }
 
+function loginFailed(runtime) {
+  return runtime.sessionValid === false && ['auth_expired', 'auth_rejected', 'refresh_unconfirmed'].includes(runtime.lastCheckCode);
+}
+
 function sanitizeAccount(account, options = {}) {
-  const status = account.runtime?.disabled
-    ? 'disabled'
+  const runtime = account.runtime || {};
+  const status = runtime.disabledReason === 'auth_failed' || (!runtime.disabled && loginFailed(runtime))
+    ? 'needs_login' : runtime.disabled
+      ? 'disabled'
     : Number(account.runtime?.activeRequests || 0) > 0
       ? 'busy'
       : Number(account.runtime?.cooldownUntil || 0) > Date.now()
@@ -895,6 +1006,10 @@ function sanitizeAccount(account, options = {}) {
     totalRequests: Number(account.runtime?.totalRequests || 0),
     lastUsedAt: account.runtime?.lastUsedAt ? new Date(account.runtime.lastUsedAt).toISOString() : null,
     lastError: account.runtime?.lastError || null,
+    lastAnswerAt: runtime.lastAnswerAt || null,
+    lastSuccessfulCheckAt: runtime.lastSuccessfulCheckAt || null,
+    loginFailedAt: runtime.loginFailedAt || null,
+    loginFailedBy: runtime.loginFailedBy || null,
     tokenExpiresAt: account.runtime?.tokenExpiresAt
       ? new Date(Number(account.runtime.tokenExpiresAt)).toISOString()
       : null,
@@ -941,12 +1056,13 @@ function defaultRuntimeState() {
 function buildSanitizedHealth(account) {
   const runtime = account.runtime || {};
   const now = Date.now();
-  const localSchedulable = !runtime.disabled &&
+  const localSchedulable = !runtime.disabled && !loginFailed(runtime) &&
     Number(runtime.activeRequests || 0) === 0 &&
     Number(runtime.cooldownUntil || 0) <= now;
   const refreshable = Boolean(runtime.hasRefreshCredentials) &&
     (!runtime.refreshTokenExpiresAt || Number(runtime.refreshTokenExpiresAt) > now);
-  const sessionValid = typeof runtime.sessionValid === 'boolean' ? runtime.sessionValid : null;
+  const sessionValid = runtime.disabledReason === 'auth_failed' ? false
+    : typeof runtime.sessionValid === 'boolean' ? runtime.sessionValid : null;
   const knowledgeReady = typeof runtime.knowledgeReady === 'boolean' ? runtime.knowledgeReady : null;
   const webReady = typeof runtime.webReady === 'boolean' ? runtime.webReady : null;
   const ready = localSchedulable && runtime.lastCheckCode === 'ok' && sessionValid === true && knowledgeReady === true && webReady === true;
@@ -1039,6 +1155,10 @@ function nullableNumber(value) {
 module.exports = {
   WebAgentAccountDirectory,
   defaultAccountStoreKeyPath,
+  lastAdminToggle,
+  qualificationBinding,
+  assertQualificationBinding,
+  saveQualification,
   defaultAccountStorePath,
   getImaPrincipalId,
   parseRuntimeEnvText,

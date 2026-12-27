@@ -28,6 +28,13 @@ const REFERENCE_ITEM_KEYS = new Set([
   'sourceType', 'title', 'type', 'url', 'reference_content_type',
 ]);
 const AUXILIARY_SEMANTIC_KEY = /answer|code|complete|content|description|error|message|result|status|summary|terminal|text/iu;
+const SCOPED_EXTENSIONS = Object.freeze({
+  semanticKey: /answer|code|complete|content|error|message|result|status|terminal|text|source|reference|citation|material|media|url|href|finish|reason|chunk|delta|failure|suggestion/iu,
+  semanticEvent: /^(?:message|blockmessage|completed|searchmedias|contextreferences)$/iu,
+  // These existing controls prove their structure before the unknown fallback.
+  structuredControls: [isProvedStructuredAuxiliaryIndexBlock, isProvedEmptyContentBlock,
+    isProvedEmptyStructuredEnvelope, isProvedStructuredStatusNoticeBlock],
+});
 
 class IMAUpstreamProtocolError extends Error {
   constructor(code, reason = 'protocol_variant_unrecognized', options = {}) {
@@ -181,10 +188,67 @@ function decodeStreamUtf8(decoder, chunk, stream = false) {
   catch { throw new IMAUpstreamProtocolError('upstream_stream_invalid_utf8'); }
 }
 
+function diagnosticNames(names) {
+  const accepted = new Set();
+  let omitted = 0;
+  for (const name of names) {
+    if (typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,39}$/u.test(name)) omitted++;
+    else if (accepted.has(name)) continue;
+    else if (accepted.size < 10) accepted.add(name);
+    else omitted++;
+  }
+  return { names: [...accepted], omitted };
+}
+
+// Reject possible answer, failure, terminal and citation fields at any depth.
+function isOpaqueScopedExtension(data) {
+  if (!data || typeof data !== 'object') return false;
+  const stack = [data];
+  let fields = 0;
+  while (stack.length) {
+    for (const [key, value] of Object.entries(stack.pop())) {
+      if (++fields > 4096 || SCOPED_EXTENSIONS.semanticKey.test(key)) return false;
+      if (value && typeof value === 'object') stack.push(value);
+    }
+  }
+  return true;
+}
+
+function streamStructure(event) {
+  return {
+    events: diagnosticNames([event.eventName]),
+    blocks: diagnosticNames(event.data && Object.hasOwn(event.data, 'Type') ? [event.data.Type] : []),
+    fields: diagnosticNames(event.data && typeof event.data === 'object' && !Array.isArray(event.data) ? Object.keys(event.data) : []),
+  };
+}
+
+function isScopedFileCardEnvelope(block) {
+  if (!block || typeof block !== 'object' || Array.isArray(block) ||
+      !Object.keys(block).every(key => ['Id', 'Type', 'Data', 'UpdateType'].includes(key)) ||
+      !boundedControlString(block.Id, 512)) return false;
+  const key = block.Type === 'fileContent' ? 'file_content' : block.Type === 'fileList' ? 'file_list' : null;
+  if (!key || !block.Data || !exactKeys(block.Data, [key])) return false;
+  const card = block.Data[key];
+  return Boolean(card && typeof card === 'object' && !Array.isArray(card));
+}
+
 function normalizeStreamEvent(event, seenSources, options) {
   try { return normalizeIMAWebAgentEvent(event, seenSources, options); }
   catch (error) {
-    if (error instanceof IMAUpstreamProtocolError) throw error;
+    if (error instanceof IMAUpstreamProtocolError) {
+      if (error.code === 'protocol_variant_unrecognized') {
+        const diagnostic = streamStructure(event);
+        if (options.allowScopedExtensions && !['fileContent', 'fileList'].includes(event.data?.Type) &&
+            eventFamilyFromName(canonicalEventName(event), event.data, options) === 'unknown' &&
+            !SCOPED_EXTENSIONS.semanticEvent.test(String(event.eventName).replace(/[_\s-]/gu, '')) &&
+            isOpaqueScopedExtension(event.data)) {
+          try { options.onStructureDiagnostic?.(diagnostic); } catch {}
+          return { type: 'control' };
+        }
+        Object.defineProperty(error, 'structureDiagnostic', { value: diagnostic });
+      }
+      throw error;
+    }
     throw new IMAUpstreamProtocolError('upstream_event_normalization_failed');
   }
 }
@@ -249,6 +313,12 @@ function normalizeIMAWebAgentEvent(event, seenSources = new Set(), options = {})
   }
   if (eventFamily === 'unknown') {
     observeEventDescriptor(options.onUnknownEventDescriptor, event, options);
+    if (options.allowScopedExtensions &&
+        String(canonicalEventName(event)).replace(/[_\s-]/gu, '').toLowerCase() === 'structuredblock' &&
+        isScopedFileCardEnvelope(event.data)) {
+      try { options.onStructureDiagnostic?.(streamStructure(event)); } catch {}
+      return { type: 'control' };
+    }
     throw new IMAUpstreamProtocolError('protocol_variant_unrecognized');
   }
   if (eventFamily === 'control') {
@@ -450,12 +520,7 @@ function eventFamilyFromName(value, data, options = {}) {
     if (isProvedStructuredFileListBlock(data)) return 'sources';
     if (isProvedStructuredFileContentBlock(data)) return 'sources';
     if (isProvedStructuredReferenceIndexesBlock(data)) return 'sources';
-    if (isProvedStructuredAuxiliaryIndexBlock(data)) return 'control';
-    return isProvedEmptyContentBlock(data)
-      || isProvedEmptyStructuredEnvelope(data)
-      || isProvedStructuredStatusNoticeBlock(data)
-      ? 'control'
-      : 'unknown';
+    return SCOPED_EXTENSIONS.structuredControls.some(proves => proves(data)) ? 'control' : 'unknown';
   }
   if (compact === 'attachedblock') {
     return isProvedAttachedBlock(data) ? 'control' : 'unknown';
@@ -1259,6 +1324,7 @@ function positiveLimit(value, fallback) {
 }
 
 module.exports = {
+  diagnosticNames, isOpaqueScopedExtension,
   IMAUpstreamProtocolError,
   classifyCompletionCode,
   describeIMAWebAgentEvent,

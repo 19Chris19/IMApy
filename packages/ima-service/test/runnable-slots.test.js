@@ -16,6 +16,106 @@ function gate() {
   return { promise, resolve };
 }
 
+test('a new question cannot take the account when the start gap expires during selection', async () => {
+  let now = 1;
+  let advance = false;
+  let timer;
+  const pool = new IMAWebAgentPool({
+    accounts: [{ id: 'synthetic' }],
+    elasticScheduling: { enabled: true, minStartSpacingMs: 10 },
+  }, {
+    now: () => now, setTimeout: wake => { timer = wake; return wake; }, clearTimeout: () => { timer = undefined; },
+  });
+  const queue = createAskQueue({ maxConcurrent: 1, queueLimit: 2, now: () => now });
+  const unsubscribe = pool.onAvailability(queue.wake);
+  const seed = pool.tryAcquireSlot();
+  seed.release();
+  now = 10;
+  const hold = gate();
+  const order = [];
+  const options = {
+    isRunnable: startSpacingAt => pool.canAcquireSlot({ startSpacingAt }),
+    tryAcquire: startSpacingAt => pool.tryAcquireSlot({ startSpacingAt }),
+  };
+  const first = queue.run(async () => { order.push('Q1'); await hold.promise; }, {
+    ...options, isRunnable(startSpacingAt) {
+      const ready = options.isRunnable(startSpacingAt);
+      if (advance && !ready) now = 11;
+      return ready;
+    },
+  });
+  advance = true;
+  const second = queue.run(async () => { order.push('Q2'); await hold.promise; }, options);
+  try {
+    await tick();
+    assert.deepEqual(order, [], 'both requests observe the same start gap during selection');
+    assert.equal(typeof timer, 'function', 'the elapsed start gap still wakes the queue');
+    timer();
+    await tick();
+    assert.deepEqual(order, ['Q1']);
+  } finally {
+    hold.resolve();
+    now = 100;
+    queue.wake();
+    await Promise.all([first, second]);
+    unsubscribe();
+    pool.closeScheduling();
+  }
+  assert.deepEqual(order, ['Q1', 'Q2']);
+});
+
+test('a reentrant submission waits for acquisition to settle even with a zero queue limit', async () => {
+  const queue = createAskQueue({ maxConcurrent: 1, queueLimit: 0 });
+  const abort = new AbortController();
+  let next;
+  let occupied = false;
+  let releases = 0;
+  const first = queue.run(() => assert.fail('aborted job started'), {
+    signal: abort.signal,
+    tryAcquire() {
+      occupied = true;
+      next = queue.run(() => 'next', {
+        tryAcquire() {
+          assert.equal(occupied, false, 'the aborted reservation was rolled back');
+          return { release() { releases++; } };
+        },
+      });
+      next.catch(() => {});
+      abort.abort();
+      return { release() { occupied = false; releases++; throw Error('synthetic release failure'); } };
+    },
+  });
+  await assert.rejects(first, { name: 'RequestAbortedError' });
+  assert.equal(await next, 'next');
+  await tick();
+  assert.equal(releases, 2);
+  assert.equal(queue.stats().activeRequests, 0);
+  assert.equal(queue.stats().queuedRequests, 0);
+  assert.equal(queue.stats().resourceReleaseErrors, 1);
+});
+
+test('reentrant work cannot take an active slot or remain queued above a zero limit', async () => {
+  const queue = createAskQueue({ maxConcurrent: 1, queueLimit: 0 });
+  const hold = gate();
+  let next;
+  let releases = 0;
+  const first = queue.run(() => hold.promise, { tryAcquire() {
+    next = queue.run(() => assert.fail('work exceeding the limit started'));
+    next.catch(() => {});
+    return { release() { releases++; } };
+  } });
+  try {
+    await assert.rejects(next, { name: 'QueueFullError' });
+    assert.equal(queue.stats().activeRequests, 1);
+    assert.equal(queue.stats().queuedRequests, 0);
+  } finally {
+    hold.resolve();
+    await first;
+  }
+  await tick();
+  assert.equal(releases, 1);
+});
+
 test('pinned waiters do not take global slots and retain original session/account', async () => {
   const pool = new IMAWebAgentPool({ accounts: [{ id: 'a' }, { id: 'b' }] }, {
     clientFactory: account => ({ async *streamAsk(options) {

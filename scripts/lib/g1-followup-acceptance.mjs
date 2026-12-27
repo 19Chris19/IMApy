@@ -78,6 +78,7 @@ export async function createG1FollowupGuard({ receiptDirectory, artifactSha256, 
           || typeof options.body !== 'string' || Buffer.byteLength(options.body) > 1024 * 1024 || options.signal?.aborted) {
           stop(); fail('g1_followup_request_forbidden');
         }
+        if (kind === 'qa' && order[position] === 'history') position++;
         if (order[position] !== kind || attempts[kind]) { stop(); fail('g1_followup_order_or_budget'); }
         try { verifyBody(kind, options.body); } catch (e) { stop(); throw e; }
         busy = true;

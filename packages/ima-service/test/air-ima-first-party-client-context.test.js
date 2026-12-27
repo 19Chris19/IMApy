@@ -2,8 +2,10 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { chromium } = require('playwright-core');
 const {
   IMAFirstPartyClientContextProvider,
+  captureFirstPartyClientContext,
   normalizeFirstPartyClientContext,
 } = require('../src/air/ima-first-party-client-context');
 
@@ -17,6 +19,51 @@ const identity = Object.freeze({
 });
 
 const userAgent = 'SyntheticAgent/1.0 (Device; Test)';
+
+for (const [name, base] of [
+  ['original CDN', 'https://static.ima.qq.com/assets/'],
+  ['current chat CDN', 'https://fe-static.ima.myqcloud.com/ima/assets/chat/assets/'],
+]) test(`AIR captures the wrapped device module from the ${name}`, async t => {
+  const moduleURL = new URL('qimeisdk-SYNTHETIC.js', base).href;
+  const observed = { ...identity, 'IMA-GUID': 'guid-synthetic-q36' };
+  const cookie = Object.entries(observed).map(([key, value]) => `${key}=${value}`).join('; ');
+  const sdk = `class SDK {
+    async getQimei36() { return { h38: 'synthetic-q36' }; }
+    getUSKeySync() { return 'synthetic-uskey'; }
+  }
+  export const renamed = { get default() { return SDK; } };`;
+  let onRequest;
+  const page = {
+    async addInitScript() {},
+    async route(pattern) { assert.equal(pattern, '**/cgi-bin/assistant/qa'); },
+    async goto() {
+      onRequest({ url: () => 'https://ima.qq.com/cgi-bin/model_manage/get_models', headers: () => ({ 'x-ima-cookie': cookie }) });
+    },
+    async waitForFunction(findResource) {
+      const run = new Function('performance', `return (${findResource})()`);
+      return { jsonValue: async () => run({ getEntriesByType: () => [{ name: moduleURL }] }) };
+    },
+    async evaluate(expression, arg) {
+      const source = typeof expression === 'function' ? `(${expression})(${JSON.stringify(arg)})` : expression;
+      const run = new Function('location', 'navigator', 'importModule', `return ${source.replace('await import(', 'await importModule(')}`);
+      return run({ origin: 'https://ima.qq.com' }, { userAgent }, url => {
+        assert.equal(url, moduleURL);
+        return import('data:text/javascript,' + encodeURIComponent(sdk));
+      });
+    },
+  };
+  t.mock.method(chromium, 'launch', async () => ({
+    newContext: async () => ({ on: (_event, listener) => { onRequest = listener; }, newPage: async () => page }),
+    close: async () => {},
+  }));
+  const captured = await captureFirstPartyClientContext({ browserPath: process.execPath,
+    account: { headers: { 'x-ima-cookie': 'IMA-UID=synthetic; IMA-TOKEN=synthetic; IMA-REFRESH-TOKEN=synthetic' } },
+    timeoutMs: 1000 });
+  assert.deepEqual(captured.identity, observed);
+  assert.equal(captured.userAgent, userAgent);
+  assert.equal(captured.deviceInfo.uskey, 'synthetic-uskey');
+  assert.match(captured.deviceInfo.uskey_bus_infos_input, /^synthetic-q36_\d+$/u);
+});
 
 test('first-party client context accepts only the explicit identity and device signer fields', () => {
   const context = normalizeFirstPartyClientContext({

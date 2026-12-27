@@ -45,19 +45,18 @@ function environment(directory) {
     IMA_WEB_AGENT_ACCOUNT_STORE_PATH: path.join(directory, 'accounts.json'),
     IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH: path.join(directory, 'account-key'),
     IMA_QA_CONVERSATION_STORE_PATH: path.join(directory, 'conversations.json'),
-    IMA_QA_EXERCISE_REPORT_STORE_PATH: path.join(directory, 'exercise-reports.json'),
     IMA_QA_API_TOKEN: 'your-synthetic-api', IMA_QA_INTERNAL_SERVICE_TOKEN: 'your-synthetic-internal',
     IMA_QA_ADMIN_TOKEN: 'your-synthetic-admin', IMA_QA_RATE_LIMIT_MAX: '0' };
 }
 
 function dockerCopyLayout(t) {
-  // The image keeps the service in /app and its two shared packages in /ima-core and /ima-login; `directory` stands for `/`.
+  // The image keeps the service in /app and its sibling packages next to it; `directory` stands for `/`.
   const directory = temporaryDirectory(t), context = path.resolve(root, '../..');
   const tracked = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', 'packages'], { cwd: context, encoding: 'utf8' })
     .split('\0').filter(file => file && fs.existsSync(path.join(context, file)));
   const instructions = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8').split('\n').filter(line => /^COPY\s/u.test(line));
-  const publicInputs = new Set(['packages/ima-core', 'packages/ima-login', ...['package.json', 'package-lock.json', 'public', 'src', 'scripts',
-    'provider-a-server.js', 'module.json', 'bin', 'eval/questions.jsonl'].map(file => `packages/ima-service/${file}`)]);
+  const publicInputs = new Set(['packages/ima-core', 'packages/ima-login', 'packages/ima-dispatch', ...['package.json', 'package-lock.json', 'public', 'src', 'scripts',
+    'provider-a-server.js', 'module.json', 'bin', 'eval/questions.jsonl', 'LICENSE', 'source-provenance.json'].map(file => `packages/ima-service/${file}`)]);
   const allowed = fs.readFileSync(path.join(root, 'Dockerfile.dockerignore'), 'utf8').split('\n');
   assert.equal(allowed.find(line => line && !line.startsWith('#')), '**', 'The build context starts empty');
   for (const input of publicInputs) assert.ok(allowed.includes(`!${input}`), `Not in the build context: ${input}`);
@@ -65,7 +64,7 @@ function dockerCopyLayout(t) {
   for (const instruction of instructions) {
     const fields = instruction.trim().split(/\s+/u).slice(1);
     const destination = fields.pop();
-    assert.ok(destination && (['/ima-core', '/ima-login'].includes(destination) || !path.isAbsolute(destination)) && !destination.split('/').includes('..'));
+    assert.ok(destination && (['/ima-core', '/ima-login', '/ima-dispatch'].includes(destination) || !path.isAbsolute(destination)) && !destination.split('/').includes('..'));
     for (const source of fields) {
       assert.ok(publicInputs.has(source), `Unreviewed Docker COPY input: ${source}`);
       const directorySource = fs.statSync(path.join(context, source)).isDirectory();
@@ -80,6 +79,10 @@ function dockerCopyLayout(t) {
       }
     }
   }
+  assert.equal(require(path.join(directory, 'ima-dispatch')).LIMITS.sends, 2);
+  for (const file of ['LICENSE', 'source-provenance.json']) {
+    assert.deepEqual(fs.readFileSync(path.join(directory, 'app', file)), fs.readFileSync(path.join(root, file)));
+  }
   // Reuse installed dependencies only; this is COPY-layout acceptance, not an image build.
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(directory, 'app/node_modules'), 'dir');
   return path.join(directory, 'app');
@@ -92,10 +95,12 @@ function standaloneLayout(t) {
   execFileSync('tar', ['-xzf', path.basename(result.archive)], { cwd: directory });
   const unpacked = path.join(directory, 'package'), manifest = JSON.parse(fs.readFileSync(path.join(unpacked, 'standalone.json'), 'utf8'));
   for (const [file, digest] of Object.entries(manifest.files)) assert.equal(hash(fs.readFileSync(path.join(unpacked, file))), digest, file);
-  for (const file of ['packages/ima-core/index.js', 'packages/ima-login/src/index.mjs', 'packages/ima-service/package-lock.json', 'packages/ima-service/provider-a-server.js']) {
+  for (const file of ['packages/ima-core/index.js', 'packages/ima-login/src/index.mjs', 'packages/ima-dispatch/index.js',
+    'packages/ima-dispatch/rules.js', 'packages/ima-dispatch/package.json', 'packages/ima-service/package-lock.json', 'packages/ima-service/provider-a-server.js']) {
     assert.ok(manifest.files[file], file);
   }
   assert.doesNotMatch(Object.keys(manifest.files).join('\n'), /(?:^|\/)(?:node_modules|runtime|vendor\/imapy-core|\.env)(?:\/|$)/mu);
+  assert.equal(require(path.join(unpacked, 'packages/ima-dispatch')).LIMITS.sends, 2);
   const service = path.join(unpacked, 'packages/ima-service');
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(service, 'node_modules'), 'dir');
   return service;
@@ -229,7 +234,6 @@ for (const [layout, locate] of [['real Air entrypoint', () => root], ['Docker CO
     assert.equal(capacity.answer_profile_ready, false);
     const bootstrap = await json(base, '/api/admin/bootstrap', { token: 'your-synthetic-admin' });
     assert.equal(bootstrap.qualification.totalAccounts, 0);
-    assert.equal(bootstrap.qualification.authorizedRequestCount, 0);
     assert.ok(bootstrap.enrollment);
     assert.deepEqual(bootstrap.enrollment.qualification,
       { required: true, automatic: true, requestsPerTarget: 1 });
@@ -374,7 +378,7 @@ test('five Air basic proofs mount through app and execute five native durable HT
       assert.equal(row.headers.extension_version, '5.11.2');
     }
     assert.equal(pool.accounts.reduce((sum, row) => sum + row.activeRequests, 0), 0);
-    assert.equal(readiness.snapshot().schedulable, 5);
+    await until(() => readiness.snapshot().schedulable === 5, 'all five leases are schedulable after the start gap');
     assert.deepEqual(accounts.getPoolAccounts().map(row => row.knowledgeAgentQualification), proofsBefore);
     assert.ok(accounts.getPoolAccounts().every(row => row.webQualification === null));
   } finally {

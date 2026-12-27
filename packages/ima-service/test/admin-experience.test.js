@@ -239,7 +239,7 @@ test('classic layout has no sidebar or drawer and retains mobile and focus rules
   const { document } = await setup(t);
   assert.equal(document.querySelector('.admin-sidebar'), null);
   assert.equal(document.querySelector('#accountDrawer'), null);
-  assert.equal(document.querySelector('#exercisePanel').hidden, true);
+  assert.equal(document.querySelector('#exercisePanel'), null);
   const css = fs.readFileSync(path.join(__dirname, '../public/admin.css'), 'utf8');
   assert.ok(css.includes('@media (max-width: 680px)'));
   assert.match(css, /prefers-reduced-motion: reduce/);

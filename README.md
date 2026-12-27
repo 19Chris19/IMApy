@@ -11,8 +11,8 @@
   <a href="CHANGELOG.md">更新记录</a>
 </p>
 
-**用代码和 Agent 使用你自己的 IMA 知识库。** 扫码登录一次，就能提问、连续追问、切换模型，
-并拿到能逐条对应的引用。
+**用代码和 Agent 使用你自己的 IMA 知识库。** 可扫码直连个人账号，也可连接自己部署的 IMApy 服务，
+提问、连续追问、切换模型，并拿到逐条对应的引用。
 
 > **`v0.1.0-alpha.3` · 开发预览版，不是稳定版。** 本项目不是腾讯官方 SDK。
 > IMA 网页变化、账号权限和登录过期都可能影响使用。
@@ -27,12 +27,14 @@
 | --- | --- | --- |
 | 适合 | 自己用，或给自己的 Agent 用 | 给网站、团队或其他程序提供问答 |
 | 账号 | 一个 | 多个，排队提问 |
-| 怎么拿 | [下载安装包](https://github.com/19Chris19/IMApy/releases/tag/v0.1.0-alpha.3) | [随源码公开](https://github.com/19Chris19/IMApy/tree/v0.1.0-alpha.3/packages/ima-service)，暂不提供安装包 |
-| 现在的状态 | 8 类能力有旧版本的真实记录 | 合并后只用合成数据测过，**先别用于生产** |
+| 怎么拿 | [下载安装包](https://github.com/19Chris19/IMApy/releases/tag/v0.1.0-alpha.3) | [下载测试版](https://github.com/19Chris19/IMApy/releases/tag/service-v0.9.0-alpha.7)，按[说明](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-alpha.7/packages/ima-service/README.md)安装 |
+| 现在的状态 | 8 类能力有旧版本的真实记录 | 测试版，主要用合成数据测过，**先别用于生产** |
 
-不确定就用个人版。下面的安装步骤也是个人版的。
+两个连接模式共用 SDK、CLI、MCP 和 Skill。下面是直连的安装步骤，自建服务的令牌配置见[使用指南](docs/USAGE.md#连接自己的-imapy-服务)。
 
 ## 三步跑起来
+
+> 已发布的 `v0.1.0-alpha.3` 目前扫码会失败：IMA 官网改了页面。仓库代码已修好，等下一个个人版安装包。
 
 需要 **Node.js 22**。扫码只在 macOS（Apple 芯片）加 Chrome、Edge 或 Chromium 上真实测过；
 Windows 见[安装与限制](docs/WINDOWS.md)。
@@ -91,7 +93,7 @@ JSON 怎么写，以及 SDK、MCP 和 Skill 怎么接，见[使用指南](docs/U
 *三张图都是示意动画，非真实问答录像。系统开启“减少动态效果”时会静止显示。*
 
 - **断线后，用原来的请求键读回同一个任务**，不要换键重发。
-- **看到 `outcome_unknown` 就停下**，它表示不能确认 IMA 有没有收到。不要删除保护文件强行继续。
+- **结果不明时用原键恢复。** 直连可到原会话查找已生成的答案，服务模式可接回原任务。找不到时保留原键和保护文件。
 - **不要把 Cookie、token、二维码或 profile 文件**发给 Agent，或贴进 Issue。
 
 ## 还不能做什么

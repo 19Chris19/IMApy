@@ -7,7 +7,8 @@ import { IMA_ORIGIN, LOGIN_SNAPSHOT_EXPRESSION, assertDeviceModuleURL, deviceCap
 //   evaluate(expression, { awaitPromise, timeoutMs }) -> value, or undefined when the page threw
 //   cookies(timeoutMs) -> cookies of the IMA origin
 // and reports every request of the login page through observeRequest().
-export function createLoginCapture({ evaluate, cookies, userAgent, deviceCaptureTimeoutMs = 25000, onProgress = () => {} }) {
+export function createLoginCapture({ evaluate, cookies, userAgent, deviceCaptureTimeoutMs = 25000,
+  allowDeviceTimeout = false, allowDeviceFailure = false, deviceSetupFailed = false, onProgress = () => {} }) {
   let carrier, observationError, deadline, bounded = false, initialAccount, capturedDevice, result;
   // Once an account is seen, every further step shares one deadline.
   const budget = (maximum = 10000) => {
@@ -18,6 +19,50 @@ export function createLoginCapture({ evaluate, cookies, userAgent, deviceCapture
     return Math.min(maximum, remaining);
   };
   const wait = { retry: true }, again = { retry: true, immediately: true };
+  async function readCredentials(snapshot, timeoutMs) {
+    userAgent ??= snapshot.userAgent;
+    if (snapshot.userAgent !== userAgent) fail('login_device_identity_mismatch');
+    const found = await cookies(timeoutMs);
+    let credentials;
+    try { credentials = captureCredentials({ cookies: found, accountInfo: snapshot.accountInfo, userAgent }); }
+    catch (error) {
+      onProgress({ phase: 'capture_fields_rejected', shape: describeCaptureShape({ cookies: found, accountInfo: snapshot.accountInfo }) });
+      throw error;
+    }
+    if (initialAccount && (!credentials || !sameAccount(credentials.accountInfo, initialAccount))) fail('login_capture_conflict');
+    return credentials;
+  }
+  async function advance() {
+    if (observationError) fail(observationError);
+    if (deadline !== undefined && Date.now() >= deadline) fail('login_device_context_timeout');
+    const snapshot = await evaluate(LOGIN_SNAPSHOT_EXPRESSION, { timeoutMs: budget() });
+    if (snapshot === undefined) return wait;
+    if (!snapshot || snapshot.origin !== IMA_ORIGIN) {
+      if (initialAccount) fail('login_device_origin_changed');
+      return wait;
+    }
+    const credentials = await readCredentials(snapshot, budget());
+    if (!credentials) return wait;
+    if (!initialAccount) {
+      initialAccount = credentials.accountInfo; deadline = Date.now() + deviceCaptureTimeoutMs;
+      onProgress('capturing_device_context');
+    }
+    if (deviceSetupFailed) fail('login_device_setup_failed');
+    if (!capturedDevice) {
+      if (!Array.isArray(snapshot.modules) || snapshot.modules.length > 1) fail('login_device_resource_ambiguous');
+      if (!snapshot.modules.length) return wait;
+      capturedDevice = await evaluate(deviceCaptureExpression(assertDeviceModuleURL(snapshot.modules[0])),
+        { awaitPromise: true, timeoutMs: budget(25000) });
+      if (!capturedDevice) fail('login_device_context_failed');
+      // Re-read the account/origin after the async device SDK completed.
+      return again;
+    }
+    if (!carrier) return wait;
+    if (Date.now() >= deadline) fail('login_device_context_timeout');
+    if (observationError) fail(observationError);
+    result = { credentials: { ...credentials, ...verifyDeviceCapture(capturedDevice, carrier, credentials.accountInfo, userAgent) } };
+    return result;
+  }
   return {
     budget,
     timedOut: () => deadline !== undefined && (bounded || Date.now() >= deadline),
@@ -29,46 +74,25 @@ export function createLoginCapture({ evaluate, cookies, userAgent, deviceCapture
       try { const observed = observedClientCarrier(headers); if (observed) carrier = observed; }
       catch { observationError = 'login_capture_conflict'; }
     },
-    // Returns { credentials } once complete, otherwise { retry, immediately }.
+    // Returns { credentials } when complete, with deviceContextMissing on an opt-in login-only result.
     async next() {
-      if (result) return { credentials: result };
-      if (observationError) fail(observationError);
-      if (deadline !== undefined && Date.now() >= deadline) fail('login_device_context_timeout');
-      const snapshot = await evaluate(LOGIN_SNAPSHOT_EXPRESSION, { timeoutMs: budget() });
-      if (snapshot === undefined) return wait;
-      if (!snapshot || snapshot.origin !== IMA_ORIGIN) {
-        if (initialAccount) fail('login_device_origin_changed');
-        return wait;
-      }
-      userAgent ??= snapshot.userAgent;
-      if (snapshot.userAgent !== userAgent) fail('login_device_identity_mismatch');
-      const found = await cookies(budget());
-      let credentials;
-      try { credentials = captureCredentials({ cookies: found, accountInfo: snapshot.accountInfo, userAgent }); }
+      if (result) return result;
+      try { return await advance(); }
       catch (error) {
-        onProgress({ phase: 'capture_fields_rejected', shape: describeCaptureShape({ cookies: found, accountInfo: snapshot.accountInfo }) });
-        throw error;
-      }
-      if (initialAccount && (!credentials || !sameAccount(credentials.accountInfo, initialAccount))) fail('login_capture_conflict');
-      if (!credentials) return wait;
-      if (!initialAccount) {
-        initialAccount = credentials.accountInfo; deadline = Date.now() + deviceCaptureTimeoutMs;
-        onProgress('capturing_device_context');
-      }
-      if (!capturedDevice) {
+        const timedOut = allowDeviceTimeout && error.code === 'login_device_context_timeout';
+        const missing = allowDeviceFailure && ['login_device_context_failed', 'login_device_setup_failed'].includes(error.code);
+        if (!initialAccount || (!timedOut && !missing)) throw error;
+        const snapshot = await evaluate(LOGIN_SNAPSHOT_EXPRESSION, { timeoutMs: 10000 });
+        if (snapshot?.origin !== IMA_ORIGIN) fail('login_device_origin_changed');
+        const credentials = await readCredentials(snapshot, 10000);
+        if (observationError) fail(observationError);
         if (!Array.isArray(snapshot.modules) || snapshot.modules.length > 1) fail('login_device_resource_ambiguous');
-        if (!snapshot.modules.length) return wait;
-        capturedDevice = await evaluate(deviceCaptureExpression(assertDeviceModuleURL(snapshot.modules[0])),
-          { awaitPromise: true, timeoutMs: budget(25000) });
-        if (!capturedDevice) fail('login_device_context_failed');
-        // Re-read the account/origin after the async device SDK completed.
-        return again;
+        if (snapshot.modules.length) assertDeviceModuleURL(snapshot.modules[0]);
+        if (carrier && !sameAccount(carrier.account, credentials.accountInfo)) fail('login_device_identity_unproved');
+        if (capturedDevice && carrier) verifyDeviceCapture(capturedDevice, carrier, credentials.accountInfo, userAgent);
+        result = { credentials, deviceContextMissing: true, deviceContextIssue: error.code };
+        return result;
       }
-      if (!carrier) return wait;
-      if (Date.now() >= deadline) fail('login_device_context_timeout');
-      if (observationError) fail(observationError);
-      result = { ...credentials, ...verifyDeviceCapture(capturedDevice, carrier, credentials.accountInfo, userAgent) };
-      return { credentials: result };
     },
   };
 }

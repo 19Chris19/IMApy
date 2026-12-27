@@ -10,7 +10,7 @@ function normalizeGeneralSelection(v) {
   if (!exact(v, ['modelRef', 'mode', 'webSearch', 'catalogDigest', 'modelInfo']) || !digest(v.modelRef) || !digest(v.catalogDigest)
     || !['quick', 'deep'].includes(v.mode) || typeof v.webSearch !== 'boolean'
     || !exact(v.modelInfo, ['model_id', 'model_type', 'enable_enhancement']) || !id(v.modelInfo.model_id, 256)
-    || !Number.isSafeInteger(v.modelInfo.model_type) || v.modelInfo.model_type < 0 || v.modelInfo.model_type > 65535
+    || !Number.isSafeInteger(v.modelInfo.model_type) || v.modelInfo.model_type < 0 || (v.modelInfo.model_type > 65535 && v.modelInfo.model_type !== 1000000)
     || v.modelInfo.enable_enhancement !== v.webSearch) return null;
   return freeze({ modelRef: v.modelRef, mode: v.mode, webSearch: v.webSearch, catalogDigest: v.catalogDigest,
     modelInfo: { model_id: v.modelInfo.model_id, model_type: v.modelInfo.model_type, enable_enhancement: v.webSearch } });

@@ -192,8 +192,8 @@ test('missing account, device, catalog selection and library are pre-dispatch fa
   const failure = attempt.status === 202 ? (await noLibrary.observe(attempt.value.task.id)).snapshot.events.find(row => row.event === 'error').data.failureReason : attempt.value.error;
   assert.equal(failure, 'model_knowledge_scope_mismatch');
   const repeat = await noLibrary.submit(rejectedId);
-  assert.ok(repeat.value.task.modelSelection);
-  assert.equal((await noLibrary.observe(repeat.value.task.id)).task.trace.terminalReason, 'model_knowledge_scope_mismatch');
+  assert.equal(repeat.status, 503);
+  assert.ok(['model_account_unavailable', 'model_device_context_missing'].includes(repeat.value.error));
   assert.equal(noLibrary.qa().length, 0);
 });
 

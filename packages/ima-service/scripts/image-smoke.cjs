@@ -18,8 +18,7 @@ async function main() {
       `IMA_QA_INTERNAL_SERVICE_TOKEN=${secret()}`,
       'IMA_WEB_AGENT_ACCOUNT_STORE_PATH=/app/runtime/accounts.json',
       'IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH=/app/runtime/accounts.key',
-      'IMA_QA_CONVERSATION_STORE_PATH=/app/runtime/conversations.json',
-      'IMA_QA_EXERCISE_REPORT_STORE_PATH=/app/runtime/exercises.json'];
+      'IMA_QA_CONVERSATION_STORE_PATH=/app/runtime/conversations.json'];
     writeFileSync(join(dir, 'config'), env.join('\n') + '\n', { mode: 0o600 });
     run(['run', '-d', '--name', name, '--network', 'none', '--platform', platform, '--env-file', join(dir, 'config'), image,
       'sh', '-c', 'if [ -f scripts/init-state.mjs ]; then node scripts/init-state.mjs || exit 1; fi; exec node provider-a-server.js']);

@@ -3,7 +3,10 @@
 const { createHash } = require('node:crypto');
 const express = require('express');
 const chat = require('./chat-presentation');
-const { fault } = require('./durable-qa-store');
+const { snapshotEvents } = require('./task-dispatch');
+const { identifier, requestKey } = require('./account-history');
+const { fault, hash } = require('./durable-qa-store');
+const { NoAvailableWebAgentAccountError } = require('./ima-web-agent-pool');
 const { selection, VERSION } = require('./imapy-kernel');
 
 function registerDurableQARoutes(app, { tasks, config, conversations, webReadiness,
@@ -23,12 +26,27 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
       return res.status(isNew ? 202 : 200).json({ task });
     };
     router.use(auth);
+    router.post('/', (req, res, next) => {
+      res.once('finish', () => {
+        if (res.statusCode < 400) return;
+        const key = req.get('Idempotency-Key');
+        app.locals.accountHistory?.append({ kind: 'refused', code: res.locals.askFailureReason || 'task_request_failed',
+          application: req.applicationKey || scope, conversationId: identifier(req.body?.conversationId),
+          requestKey: requestKey(key) || (typeof key === 'string' && /^[A-Za-z0-9._:-]{1,128}$/u.test(key) ? hash(key) : null) });
+      });
+      next();
+    });
     if (observeAskRequest) router.post('/', observeAskRequest(base, true));
     router.use((req, res, next) => {
       res.setHeader('Cache-Control', 'no-store');
-      if (!tasks?.available) return res.status(503).json({ error: 'task_store_unavailable', failureReason: 'task_store_unavailable' });
-      if (req.query.presentation !== undefined && req.query.presentation !== 'chat_v1')
+      if (!tasks?.available) {
+        res.locals.askFailureReason = 'task_store_unavailable';
+        return res.status(503).json({ error: 'task_store_unavailable', failureReason: 'task_store_unavailable' });
+      }
+      if (req.query.presentation !== undefined && req.query.presentation !== 'chat_v1') {
+        res.locals.askFailureReason = 'invalid_presentation';
         return res.status(400).json({ error: 'invalid_presentation' });
+      }
       req.taskOwner = getConversationOwnerKey(req, res);
       next();
     });
@@ -36,7 +54,8 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
       try { await handler(req, res); }
       catch (error) {
         if (res.headersSent) { res.end(); return; }
-        const code = /^[a-z_]{1,64}$/u.test(error.code || '') ? error.code :
+        const code = error instanceof NoAvailableWebAgentAccountError ? 'no_ready_account' :
+          /^[a-z_]{1,64}$/u.test(error.code || '') ? error.code :
           error.statusCode === 404 ? 'conversation_not_found' : error.statusCode === 409 ? 'conversation_busy' : 'task_request_failed';
         res.locals.askFailureReason = code;
         res.status(error.statusCode || 503).json({ error: code, failureReason: code });
@@ -58,7 +77,18 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         retrieval_policy: validation.retrievalPolicy, knowledge_scope_ref: validation.knowledgeScopeRef, source_intent: validation.sourceIntent,
         ...(validation.botContract ? { botContract: validation.botContract } : {}),
         ...(req.body.modelSelection !== undefined ? { modelSelection: selection(req.body.modelSelection) } : {}) };
-      if (input.modelSelection) {
+      const kernel = app.locals.imapyKernel;
+      const ordinary = scope === 'ordinary' && !validation.botContract;
+      const website = scope === 'internal' && !validation.botContract && Boolean(input.modelSelection) &&
+        Boolean(configuredScope) && input.knowledge_scope_ref === configuredScope;
+      const dispatch = website || (ordinary && (Boolean(input.modelSelection) ||
+        (kernel?.enabled && kernel.policyReady && Boolean(configuredScope))));
+      if (dispatch && !configuredScope) throw fault('setup_required');
+      if (dispatch && req.body.answerRestart !== undefined) {
+        if (typeof req.body.answerRestart !== 'boolean') throw fault('invalid_task_request', 400);
+        if (req.body.answerRestart) input.answerRestart = true;
+      }
+      if (input.modelSelection || dispatch) {
         if (validation.botContract || (req.body.webSearch !== undefined && typeof req.body.webSearch !== 'boolean')) throw fault('model_selection_invalid', 400);
         if (scope === 'internal' && req.body.webSearch !== undefined && req.body.webSearch !== (input.source_intent === 'web_requested')) throw fault('model_selection_invalid',400);
         if (req.body.webSearch === true) input.source_intent = 'web_requested';
@@ -73,13 +103,15 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         Boolean(input.botContract.sourceDecisionDigest) && !input.botContract.parallelPairRef;
       const contractFree = !input.botContract && !input.retrieval_policy && !input.source_intent && !input.knowledge_scope_ref;
       const web = input.source_intent === 'web_requested';
-      if (scope === 'internal' && defaultApps.has(applicationKey) && !input.modelSelection && (extended || contractFree)) {
+      const assistant = app.locals.assistantFor?.(input.question, input.botContract, input.source_intent);
+      if (!assistant?.fixed && scope === 'internal' && defaultApps.has(applicationKey) && !input.modelSelection && (extended || contractFree)) {
         const replay = tasks.store.find(owner, scope, key, input, applicationKey);
         if (replay) return sendTask(res, tasks.store.publicTask(replay), false);
         const conversation = conversations.require(input.conversationId, owner);
         const upstream = conversations.getUpstream(input.conversationId, owner);
         const bound = upstream.kernelVersion === VERSION;
-        const empty = !upstream.sessionId && !upstream.accountId && !upstream.kernelVersion && !conversation.turns.length;
+        const empty = !upstream.sessionId && !upstream.accountId && !upstream.kernelVersion &&
+          !conversation.turns.some(turn => turn.evidence?.answer_origin !== 'fixed_introduction');
         if (bound || (config.imapy.defaultTasksEnabled && empty &&
             (contractFree || config.imapy.defaultKnowledgeAgentTasksEnabled))) {
           req.askProtocol = 'imapy';
@@ -88,14 +120,11 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
           }
           const kernel = app.locals.imapyKernel;
           if (!kernel?.enabled || !kernel.policyReady) throw fault('model_kernel_unavailable', 409);
-          const choice = bound ? upstream.kernelCheckpoint?.selection :
-            { modelRef: kernel.policy.defaultModelRef, mode: 'quick' };
-          if (bound && (!upstream.accountId || !upstream.sessionId || !choice ||
+          const checkpointSelection = upstream.kernelCheckpoint?.selection;
+          if (bound && (!upstream.accountId || !upstream.sessionId || !checkpointSelection ||
               upstream.kernelCheckpoint.attempts?.at(-1)?.status === 'pending')) {
             throw fault('ima_web_dispatch_uncertain', 409);
           }
-          if (!choice.modelRef) throw fault('model_selection_unavailable', 409);
-          const modelSelection = selection({ modelRef: choice.modelRef, mode: choice.mode });
           const scopeRef = bound && upstream.kernelCheckpoint.knowledgeBaseId
             ? createHash('sha256').update(upstream.kernelCheckpoint.knowledgeBaseId).digest('hex') : configuredScope;
           if (!scopeRef || scopeRef !== configuredScope || (input.knowledge_scope_ref && input.knowledge_scope_ref !== scopeRef)) {
@@ -104,22 +133,29 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
           await kernel.prepare(upstream, undefined, scopeRef, extended ? input.retrieval_policy : undefined);
           const concurrentReplay = tasks.store.find(owner, scope, key, input, applicationKey);
           if (concurrentReplay) return sendTask(res, tasks.store.publicTask(concurrentReplay), false);
+          const choice = bound ? { ...checkpointSelection, modelRef: kernel.externalSelection(checkpointSelection, upstream.accountId, conversation.turns.at(-1)?.modelSelection) } : {
+            modelRef: kernel.effectivePolicy(kernel.eligibleAccounts(upstream, scopeRef, extended ? input.retrieval_policy : undefined)).defaultModelRef,
+            mode: 'quick',
+          };
+          if (!choice.modelRef) throw fault('model_selection_unavailable', 409);
+          const modelSelection = selection({ modelRef: choice.modelRef, mode: choice.mode });
           kernel.validateRequest(modelSelection, upstream, web, scopeRef, extended ? input.retrieval_policy : undefined);
           defaultUpstream = upstream;
           effectiveInput = { ...input, knowledge_scope_ref: scopeRef, modelSelection };
         }
       }
       const existing = input.modelSelection && tasks.store.find(req.taskOwner, scope, key, input, req.applicationKey || scope);
-      if (!existing && input.modelSelection) {
+      if (!assistant?.fixed && !dispatch && !existing && input.modelSelection) {
         const kernel = app.locals.imapyKernel;
         if (!kernel) throw fault('model_kernel_unavailable', 409);
         await kernel.prepare(conversations.getUpstream(input.conversationId, req.taskOwner));
       }
       const result = tasks.submit({ ownerKey: owner, scope, applicationKey, key, input: effectiveInput, requestInput: input,
+        dispatchScopeRef: dispatch && !assistant?.fixed ? configuredScope : undefined, assistant,
       validateInput() {
         if (!validation.botContract) return;
         assertBotMode(validation.botContract, conversations.require(input.conversationId, req.taskOwner).mode);
-        assertBotPolicy(validation.botContract, botCompatibility);
+        if (!assistant?.fixed) assertBotPolicy(validation.botContract, botCompatibility);
       }, validateNew() {
         if (!effectiveInput.modelSelection && scope === 'internal' && tasks.hasUnfinishedKernelTask(input.conversationId, owner)) {
           throw fault('conversation_busy', 409);
@@ -130,9 +166,14 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         if (defaultUpstream) {
           if (conversation.activeRequest || tasks.hasUnfinishedConversation(input.conversationId, owner) ||
               JSON.stringify(defaultUpstream) !== JSON.stringify(upstream) ||
-              (!upstream.kernelVersion && conversation.turns.length)) throw fault('conversation_busy', 409);
+              (!upstream.kernelVersion && conversation.turns.some(turn => turn.evidence?.answer_origin !== 'fixed_introduction'))) throw fault('conversation_busy', 409);
           app.locals.imapyKernel.validateRequest(effectiveInput.modelSelection, upstream, web,
             effectiveInput.knowledge_scope_ref, extended ? input.retrieval_policy : undefined);
+        } else if (assistant?.fixed) {
+          // The local answer does not select or bind an upstream model.
+        } else if (dispatch) {
+          if (!kernel) throw fault('model_kernel_unavailable', 409);
+          if (input.modelSelection) kernel.validateDispatchSelection(input.modelSelection);
         } else if (input.modelSelection) app.locals.imapyKernel?.validateRequest(input.modelSelection, upstream, input.source_intent === 'web_requested');
         else if (upstream.kernelVersion) throw fault('model_selection_required', 409);
         if (!validation.botContract && input.retrieval_policy === 'knowledge_agent' && conversation.mode !== 'knowledge_agent') throw fault('conversation_mode_conflict', 409);
@@ -148,7 +189,7 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
     }));
     router.get('/:id', route((req, res) => {
       const task = tasks.store.owned(req.params.id, req.taskOwner, scope, req.applicationKey || scope);
-      const result = { task: tasks.store.publicTask(task), snapshot: { events: task.events,
+      const result = { task: tasks.store.publicTask(task), snapshot: { events: snapshotEvents(task),
         ...(task.eventsExpired ? { eventsExpired: true, history: { conversationId: task.input.conversationId, taskId: task.id } } : {}) } };
       res.json(req.query.presentation === 'chat_v1' ? chat.projectSnapshot(result) : result);
     }));

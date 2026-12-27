@@ -15,7 +15,7 @@ public release acceptance are recorded separately.
   bypass enable command. Verification retains its real-request confirmation;
   delete retains its confirmation. Duplicate clicks are blocked while running.
 - The management sidebar and account drawer are removed. Existing enrollment,
-  exercise, report and review handlers remain. State refresh is read-only.
+  handlers remain. State refresh is read-only.
 - Motion is disabled under `prefers-reduced-motion: reduce`; visible focus
   indicators and text labels accompany status colors.
 

@@ -1,26 +1,25 @@
+const { accountEligibility, websiteCapacity } = require('./ima-web-agent-pool');
 const { POLICIES } = require('./bot-compat');
 
 function providerAExecutionCapacity({ pool, webReadiness, airPolicyCapacity }) {
   if (pool?.persistenceReady?.() === false) return 0;
   if (airPolicyCapacity) {
-    const website = webReadiness?.snapshot();
-    const classicAccounts = new Set(website?.mode === 'classic_knowledge'
-      ? website.accounts.filter(account => account.state !== 'needs_login').map(account => account.id) : []);
-    const now = pool.now();
+    const classic = webReadiness?.mode === 'classic_knowledge';
     const seen = new Set();
     // Policy capacities overlap. Count operational account slots, including busy
     // slots, once; individual reservations still enforce the requested policy.
     return cap(pool, airPolicyCapacity.accounts().reduce((sum, account) => {
       if (seen.has(account.id)) return sum;
       seen.add(account.id);
-      if (account.disabled || account.maintenanceOperation || account.cooldownUntil > now) return sum;
       const slots = [];
-      if (classicAccounts.has(account.id)) slots.push(pool.accountCapacity?.(account, { mode: 'classic_knowledge' }) ?? account.maxConcurrent);
+      if (classic && accountEligibility.call(pool, account, 'knowledge', { mode: 'classic_knowledge' }).ok)
+        slots.push(pool.accountCapacity?.(account, { mode: 'classic_knowledge' }) ?? account.maxConcurrent);
       for (const policy of POLICIES) {
-        if (!airPolicyCapacity.eligible(account, policy)
-            || (policy === 'knowledge_agent' && pool.webReadiness && !pool.webReadiness(account))) continue;
-        slots.push(pool.accountCapacity?.(account, { retrievalPolicy: policy }) ?? account.maxConcurrent);
+        if (airPolicyCapacity.eligible(account, policy))
+          slots.push(pool.accountCapacity?.(account, { retrievalPolicy: policy }) ?? account.maxConcurrent);
       }
+      const current = pool.accounts?.find(a => a.id === account.id) || account;
+      slots.push(websiteCapacity(pool, current));
       return sum + Math.max(0, ...slots);
     }, 0));
   }

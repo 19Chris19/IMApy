@@ -24,13 +24,14 @@ async function checkedDirectory(directory, create = false) {
   privateStat(await fs.lstat(directory), true);
   await assertPlatformPrivatePath(directory, { directory: true, protect: created });
 }
-async function readPrivate(file) {
+async function readPrivate(file, { mode } = {}) {
   const before = process.platform === 'win32' ? await fs.lstat(file) : undefined;
   if (before) privateStat(before);
   await assertPlatformPrivatePath(file);
   const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0));
   try {
     const stat = await handle.stat(); privateStat(stat);
+    if (mode !== undefined && process.platform !== 'win32' && (stat.mode & 0o7777) !== mode) fail('profile_path_unsafe');
     if (before && (stat.dev !== before.dev || stat.ino !== before.ino)) fail('profile_path_unsafe');
     if (stat.size > MAX_FILE) fail('profile_state_too_large');
     const bytes = await handle.readFile();
@@ -220,6 +221,27 @@ export function createProfileStore({ directory, profile, now = Date.now, faultHo
       } finally { key.fill(0); await fs.rm(staging, { recursive: true, force: true }); }
     });
   }
+  async function initializeService(config) {
+    return exclusive(async lease => {
+      try { await fs.lstat(home); fail('profile_already_exists'); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      const staging = await fs.mkdtemp(path.join(profiles, `.init-${profile}-`));
+      try {
+        await assertPlatformPrivatePath(staging, { directory: true, protect: true });
+        await exclusiveFile(path.join(staging, 'service.json'), JSON.stringify(config));
+        await syncDirectory(staging); await lease.assertCurrent();
+        await fs.rename(staging, home); await syncDirectory(profiles);
+        return { initialized: true, profile, mode: 'service' };
+      } finally { await fs.rm(staging, { recursive: true, force: true }); }
+    });
+  }
+  async function serviceConfig() {
+    const file = path.join(home, 'service.json');
+    try { await fs.lstat(file); }
+    catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null; throw error; }
+    await roots(false); await checkedDirectory(home);
+    return JSON.parse(await readPrivate(file));
+  }
   async function lockStatus() {
     try {
       for (let sample = 0; sample < 2; sample++) {
@@ -253,7 +275,7 @@ export function createProfileStore({ directory, profile, now = Date.now, faultHo
       return { recovered: true, credentialsChanged: false, pendingOperationCleared: false };
     });
   }
-  return Object.freeze({ initialize, load, exclusive, acquire: lock, commit, reconcile, lockStatus, recoverLock,
+  return Object.freeze({ initialize, initializeService, serviceConfig, load, exclusive, acquire: lock, commit, reconcile, lockStatus, recoverLock,
     async privateKey() { return (await material()).key; }, profileDirectory: home });
 }
 // Internal runtime helpers, never exported from the public package entry.

@@ -21,7 +21,7 @@ function normalizeKnowledgeSessionCheckpoint(value) {
     || !id(value.sessionId, 512) || !id(value.knowledgeBaseId, 512) || !digest(value.modelRef)
     || !digest(value.catalogDigest) || !['quick', 'deep'].includes(value.mode) || typeof value.webSearch !== 'boolean'
     || !exact(value.modelInfo, ['model_id', 'model_type', 'enable_enhancement']) || !id(value.modelInfo.model_id, 256)
-    || !Number.isSafeInteger(value.modelInfo.model_type) || value.modelInfo.model_type < 0 || value.modelInfo.model_type > 65535
+    || !Number.isSafeInteger(value.modelInfo.model_type) || value.modelInfo.model_type < 0 || (value.modelInfo.model_type > 65535 && value.modelInfo.model_type !== 1000000)
     || value.modelInfo.enable_enhancement !== value.webSearch || !Array.isArray(value.attempts) || value.attempts.length > 128) return null;
   const seen = new Set(), attempts = [];
   for (const [index, attempt] of value.attempts.entries()) {

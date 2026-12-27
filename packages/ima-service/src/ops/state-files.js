@@ -43,6 +43,9 @@ function stateFiles(env) {
     { role: 'accountStoreBeforeGenerations', file: `${accounts}.pre-generation-backup`, secret: true },
     { role: 'refreshMarker', file: accounts + REFRESH_MARKER, secret: true },
     { role: 'setupMarker', file: setupMarkerPath(accounts) },
+    { role: 'capacityEvidence', file: accounts + '.capacity.json', secret: true },
+    { role: 'accountHistory', file: `${accounts}.history.jsonl` },
+    { role: 'serviceHealthHistory', file: `${accounts}.health-history`, directory: true },
     { role: 'accountStatistics', file: `${accounts}.runtime-stats.json` },
     { role: 'qualificationReports', file: path.join(path.dirname(accounts), 'qualification-reports.json') },
     { role: 'conversations', env: 'IMA_QA_CONVERSATION_STORE_PATH', file: conversations, secret: true },
@@ -50,6 +53,7 @@ function stateFiles(env) {
     { role: 'requestReceipts', file: `${conversations}.internal-idempotency.json` },
     ...setting('modelPolicy', 'IMA_IMAPY_MODEL_POLICY_PATH', `${conversations}.model-policy.json`),
     ...setting('deviceContext', 'IMA_IMAPY_DEVICE_CONTEXT_PATH', '', { secret: true }),
+    // Legacy report is an opaque optional file carried through rollback backups.
     ...setting('exerciseReports', 'IMA_QA_EXERCISE_REPORT_STORE_PATH', ''),
     ...setting('runtimeEnv', 'IMA_WEB_AGENT_RUNTIME_ENV_PATH', '', { secret: true }),
   ];
@@ -67,8 +71,17 @@ function taskFiles(directory) {
 // Everything present, one entry per real file.
 function presentFiles(env) {
   return stateFiles(env).flatMap(entry => entry.directory
-    ? taskFiles(entry.file).map(name => ({ ...entry, name, file: path.join(entry.file, name) }))
+    ? (entry.role === 'tasks' ? taskFiles(entry.file) : healthFiles(entry.file))
+      .map(name => ({ ...entry, name, file: path.join(entry.file, name) }))
     : regular(entry.file) ? [entry] : []);
+}
+
+function healthFiles(directory) {
+  const found = stat(directory);
+  if (!found) return [];
+  if (!found.isDirectory()) throw fail('state_file_unsafe', '服务历史目录必须是普通目录');
+  return fs.readdirSync(directory).filter(name =>
+    /^\d{4}-\d{2}-\d{2}\.jsonl$/u.test(name) && regular(path.join(directory, name))).sort();
 }
 
 // `configFile` is the configuration in use; a backup carries its content under its own name.

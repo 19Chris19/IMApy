@@ -1,8 +1,9 @@
 'use strict';
 
 const { createHash, randomUUID } = require('node:crypto');
+const timers = require('node:timers/promises');
 const { buildIMAInitSessionBody, buildIMAQuestionBody, ANSWER_PROFILE_CLASSIC, ANSWER_PROFILE_AGENT_AUTO } = require('./ima-answer-profile');
-const { parseIMAWebAgentStream, normalizeIMAWebAgentEvent, normalizeIMASourceType } = require('./ima-upstream-protocol');
+const { parseIMAWebAgentStream, normalizeIMAWebAgentEvent, normalizeIMASourceType, diagnosticNames, isOpaqueScopedExtension } = require('./ima-upstream-protocol');
 const { classifyIMAKnowledgeAgentSource } = require('./ima-knowledge-agent-contract');
 const chat = require('./chat-presentation');
 const { inspectWebEvidence } = require('./source-evidence-contract');
@@ -27,6 +28,13 @@ class IMAWebContractError extends Error {
 }
 const fail = code => { throw new IMAWebContractError(code); };
 function refuseUncertain(code) { const error = new IMAWebContractError(code); error.outcomeUnknown = true; error.retryAllowed = false; throw error; }
+const historyStructure = Symbol('historyStructure');
+const historyTerminal = Symbol('historyTerminal');
+function unprovedHistory(reason, structure) {
+  const error = new IMAWebContractError('ima_web_restore_history_unproved');
+  Object.defineProperty(error, 'structureDiagnostic', { value: { reason, ...structure } });
+  throw error;
+}
 const object = v => v && typeof v === 'object' && !Array.isArray(v);
 function text(v, max = 512, empty = false) {
   if (typeof v !== 'string' || v.length > max || /[\u0000-\u001f\u007f]/u.test(v) || (!empty && !v.trim())) fail('ima_web_field_invalid');
@@ -46,26 +54,98 @@ function checkedSignal(signal) {
 function deviceToken(v) { if (typeof v !== 'string' || !v.length || v.length > 4096) fail('ima_web_device_context_invalid'); return v; }
 const hash = v => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 
-function modelInfo(v) {
+const CUSTOM_MODEL_TYPE = 1000000;
+const modelType = v => v === CUSTOM_MODEL_TYPE ? v : integer(v);
+function modelInfo(v, type = modelType) {
   if (!object(v)) fail('ima_web_model_invalid');
-  return { model_id: text(v.model_id, 256), model_type: integer(v.model_type), enable_enhancement: boolean(v.enable_enhancement) };
+  return { model_id: text(v.model_id, 256), model_type: type(v.model_type), enable_enhancement: boolean(v.enable_enhancement) };
 }
-function parseModelCatalog(payload) {
-  if (!object(payload) || payload.code !== 0 || !Array.isArray(payload.models) || !payload.models.length || payload.models.length > 64) fail('ima_web_models_invalid');
-  const models = payload.models.map(m => {
-    const base = modelInfo(m), modes = {};
-    if (!object(m.sub_model_infos) || !object(m.sub_model_types)) fail('ima_web_modes_missing');
-    for (const [key, mode] of [['0', 'quick'], ['1', 'deep']]) {
-      if (!Object.hasOwn(m.sub_model_infos, key)) continue;
-      const value = modelInfo(m.sub_model_infos[key]);
-      if (value.model_type !== m.sub_model_types[key]) fail('ima_web_modes_conflicted');
-      modes[mode] = value;
+function customModel(m) {
+  const read = value => modelInfo({ enable_enhancement: false, ...value });
+  const base = read(m), modes = {};
+  const infos = Object.hasOwn(m, 'sub_model_infos') ? m.sub_model_infos : {};
+  const types = Object.hasOwn(m, 'sub_model_types') ? m.sub_model_types : {};
+  if (!object(infos) || !object(types)) fail('ima_web_modes_missing');
+  const keys = Object.keys(infos);
+  if (keys.length !== Object.keys(types).length || keys.some(key => !['0', '1'].includes(key) || !Object.hasOwn(types, key))) {
+    fail('ima_web_modes_conflicted');
+  }
+  for (const key of keys) {
+    if (!object(infos[key])) fail('ima_web_model_invalid');
+    const info = read(infos[key]);
+    if (info.model_type !== types[key]) fail('ima_web_modes_conflicted');
+    modes[key === '0' ? 'quick' : 'deep'] = info;
+  }
+  if (!keys.length) modes.quick = base;
+  return { modelRef: hash({ base, modes }), name: text(m.model_name, 256), isDefault: false, base, modes, isNew: m.is_new === true };
+}
+
+function customFieldTypes(record) {
+  const fields = [];
+  const valid = key => /^[a-z_0-9]{1,40}$/u.test(key);
+  const type = value => value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+  for (const [key, value] of Object.entries(record)) {
+    if (!valid(key)) continue;
+    fields.push([key, type(value)]);
+    if (object(value)) for (const [child, nested] of Object.entries(value)) {
+      const field = `${key}_${child}`;
+      if (valid(child) && valid(field)) fields.push([field, type(nested)]);
+      if (fields.length >= 40) break;
     }
-    if (!Object.keys(modes).length) fail('ima_web_modes_missing');
-    return { modelRef: hash({ base, modes }), name: text(m.model_name, 256), isDefault: m.is_default === true, base, modes };
-  });
+    if (fields.length >= 40) break;
+  }
+  return { fields: Object.fromEntries(fields.slice(0, 40)) };
+}
+
+function parseModelCatalog(payload, { customModels: allowCustomOnly = false } = {}) {
+  if (!object(payload) || payload.code !== 0 || !Array.isArray(payload.models) || !payload.models.length || payload.models.length > 64) fail('ima_web_models_invalid');
+  const models = [], skipped = { custom: 0, paid: 0, unavailable: 0, invalid: 0 };
+  const customModels = [], customUnreadable = [];
+  let firstError;
+  for (const m of payload.models) {
+    if (m?.model_type === CUSTOM_MODEL_TYPE) {
+      skipped.custom++;
+      try {
+        const model = customModel(m);
+        if (!customModels.some(item => item.modelRef === model.modelRef)) customModels.push(model);
+      } catch (error) {
+        if (!(error instanceof IMAWebContractError)) throw error;
+        if (customUnreadable.length < 4) customUnreadable.push(customFieldTypes(m));
+      }
+      continue;
+    }
+    if (m?.model_type === 110000) { skipped.paid++; continue; }
+    if (Array.isArray(m?.tags) && m.tags.some(tag =>
+      typeof tag?.copywriting === 'string' && tag.copywriting.replace(/\s/gu, '') === '暂不可用')) {
+      skipped.unavailable++;
+      continue;
+    }
+    try {
+      const base = modelInfo(m, integer), modes = {};
+      if (!object(m.sub_model_infos) || !object(m.sub_model_types)) fail('ima_web_modes_missing');
+      for (const [key, mode] of [['0', 'quick'], ['1', 'deep']]) {
+        if (!Object.hasOwn(m.sub_model_infos, key)) continue;
+        const value = modelInfo(m.sub_model_infos[key], integer);
+        if (value.model_type !== m.sub_model_types[key]) fail('ima_web_modes_conflicted');
+        modes[mode] = value;
+      }
+      if (!Object.keys(modes).length) fail('ima_web_modes_missing');
+      models.push({ modelRef: hash({ base, modes }), name: text(m.model_name, 256),
+        isDefault: m.is_default === true, base, modes, isNew: m.is_new === true });
+    } catch (error) {
+      if (!(error instanceof IMAWebContractError)) throw error;
+      firstError ??= error;
+      skipped.invalid++;
+    }
+  }
+  if (!models.length && !(allowCustomOnly && skipped.custom)) {
+    if (firstError) throw firstError;
+    fail('ima_web_models_invalid');
+  }
   if (new Set(models.map(m => m.modelRef)).size !== models.length) fail('ima_web_models_conflicted');
-  return freeze({ version: text(payload.version || '', 256, true), models, digest: hash(models) });
+  // Preserve the digest of the selectable model metadata when display flags change.
+  const digest = hash(models.map(({ isNew, ...model }) => model));
+  return freeze({ version: text(payload.version || '', 256, true), models, digest, skipped, customModels, customUnreadable });
 }
 function buildLibraryListRequest(groups = [1001, 1002, 1004, 1005]) {
   if (!Array.isArray(groups) || !groups.length || groups.length > 4) fail('ima_web_groups_invalid');
@@ -177,7 +257,7 @@ function projectGeneralHistory(payload, expectedSessionId) {
     const completionStatus = qa.can_get_stream ? 'in_progress'
       : !Number.isInteger(completeCode) ? 'unverified'
       : completeCode !== 0 ? 'failed' : contentStatus === 'verified' ? 'succeeded' : 'unverified';
-    if (question.model_type !== undefined) integer(question.model_type);
+    if (question.model_type !== undefined) modelType(question.model_type);
     return { clientId, messageId, question: historyText(question.text), answer,
       representation: 'structured_blocks', contentStatus, completionStatus,
       ...(question.model_type !== undefined ? { reportedModelType: question.model_type } : {}),
@@ -205,7 +285,7 @@ function projectKnowledgeHistory(payload, expectedSessionId, expectedKnowledgeBa
 // Both observed knowledge paths store ordered fragments, including repeated
 // block IDs. Scope/identity validation belongs to the distinct outer contracts;
 // share only decoding, never manufacture a bound-session wrapper for an Agent.
-function projectKnowledgeHistoryTurns(session, kb) {
+function projectKnowledgeHistoryTurns(session, kb, { allowScopedExtensions = false, scopedHistory = false } = {}) {
   if (typeof session.is_msgs_end !== 'boolean' || !Array.isArray(session.msgs) || session.msgs.length > 5) fail('ima_web_history_invalid');
   const clients = new Set(), messages = new Set(), scopeRef = knowledge.hash(kb);
   const turns = session.msgs.map(msg => {
@@ -224,7 +304,8 @@ function projectKnowledgeHistoryTurns(session, kb) {
       }
     }
     const blockTypes = new Map(), seenSources = new Set(), privateEvidence = knowledge.createAccumulator(scopeRef);
-    const sources = []; let answer = '', citationMap = {}, unsupported = false, textFragments = 0;
+    const sources = [], unknownTypes = [], unknownFields = [];
+    let answer = '', citationMap = {}, unsupported = false, textFragments = 0;
     for (const raw of format.block_list) {
       if (typeof raw !== 'string' || raw.length > 512 * 1024) fail('ima_web_history_invalid');
       let block; try { block = JSON.parse(raw); } catch { fail('ima_web_history_invalid'); }
@@ -254,9 +335,22 @@ function projectKnowledgeHistoryTurns(session, kb) {
         for (const key of ['Message','Tips']) if (Object.hasOwn(value,key)) historyText(value[key], key === 'Tips' ? 2048 : 512 * 1024);
         continue;
       }
-      if (!['fileList','referenceIndexes'].includes(block.Type)) { unsupported = true; continue; }
+      const fileContent = scopedHistory && block.Type === 'fileContent';
+      if (!fileContent && !['fileList','referenceIndexes'].includes(block.Type)) {
+        unsupported ||= !allowScopedExtensions || !isOpaqueScopedExtension(block);
+        unknownTypes.push(block.Type);
+        for (const key of Object.keys(block)) if (!['Id', 'Type', 'Data'].includes(key)) unknownFields.push(key);
+        continue;
+      }
+      // History also stores completed cards without the live update marker.
+      const data = fileContent && !Object.hasOwn(block, 'UpdateType') ? { ...block, UpdateType: 'update' } : block;
       let event;
-      try { event = normalizeIMAWebAgentEvent({eventName:'STRUCTURED_BLOCK',data:block}, seenSources, {
+      try { event = normalizeIMAWebAgentEvent({eventName:'STRUCTURED_BLOCK',data}, seenSources, {
+        allowScopedExtensions,
+        onStructureDiagnostic() {
+          unknownTypes.push(block.Type);
+          unknownFields.push(...Object.keys(block));
+        },
         knowledgeScopeRef: scopeRef, thinkingBlocks:'phase_only_v1', sourceClassifier:(item, context = {}) => classifyIMAKnowledgeAgentSource(item, {
           expectedKnowledgeScopeRef:scopeRef,sourceEventName:typeof context === 'string' ? context : context.sourceEventName || context.eventName || '',
         }).kind,
@@ -273,6 +367,10 @@ function projectKnowledgeHistoryTurns(session, kb) {
       : completeCode !== 0 ? 'failed' : contentStatus === 'verified' ? 'succeeded' : 'unverified';
     const evidence = privateEvidence.snapshot(answer);
     return {clientId,messageId,question:historyText(question.text),answer,representation:'ordered_block_fragments_v1',textFragments,
+      ...(allowScopedExtensions && !qa.can_get_stream && Number.isSafeInteger(completeCode) ? { [historyTerminal]: completeCode } : {}),
+      ...(unknownTypes.length ? { [historyStructure]: freeze({
+        blocks: diagnosticNames(unknownTypes), fields: diagnosticNames(unknownFields),
+      }) } : {}),
       contentStatus,completionStatus,...(Number.isInteger(completeCode)?{completionCode:completeCode}:{}),
       ...(Number.isInteger(question.model_type)?{reportedModelType:question.model_type}:{}),
       flatAnswerDiffers:typeof format.answer === 'string' ? format.answer !== answer : null,
@@ -280,7 +378,7 @@ function projectKnowledgeHistoryTurns(session, kb) {
   });
   return turns;
 }
-function projectScopedAgentHistory(payload, expectedSessionId, expectedKnowledgeBaseId) {
+function projectScopedAgentHistory(payload, expectedSessionId, expectedKnowledgeBaseId, options) {
   if (payload?.code !== 0) fail('ima_web_history_invalid');
   const session = payload?.session, kb = exactId(expectedKnowledgeBaseId);
   if (!object(session) || session.id !== exactId(expectedSessionId)) fail('ima_web_history_identity_unproved');
@@ -305,9 +403,9 @@ function projectScopedAgentHistory(payload, expectedSessionId, expectedKnowledge
       || !['attachments','folder_info_list','tags'].every(key => Array.isArray(question[key]) && question[key].length === 0)) {
       fail('ima_web_history_scope_unproved');
     }
-    integer(question.model_type);
+    modelType(question.model_type);
   }
-  const turns = projectKnowledgeHistoryTurns(session, kb).map(turn => ({ ...turn,
+  const turns = projectKnowledgeHistoryTurns(session, kb, { ...options, scopedHistory: true }).map(turn => ({ ...turn,
     scopeEvidence:'per_turn_command14_and_knowledge_id',modelSelectionEvidence:'reported_mode_type_only' }));
   return freeze({sessionId:session.id,kind:'scoped_agent',knowledgeBaseId:kb,turns,isEnd:session.is_msgs_end,requestLimit:5,
     paginationSupported:false,continuationAuthorized:false,identityVerified:false,ordering:'upstream',
@@ -385,14 +483,15 @@ async function boundedJSON(response, signal) {
 // Trusted SDK only: this module does not register routes, advertise MCP tools,
 // access an account directory, refresh credentials, or persist private results.
 class IMAWebProtocolClient {
-  #headers; #fetch; #now; #busy = false; #catalog = null; #catalogAt = 0; #sessions = new WeakMap(); #attempts = new WeakMap(); #invalidSessions = new WeakSet(); #sessionIds = new Set(); #uncertainCreations = new Set(); #creationRequests = 0; #creating = false; #device;
+  #headers; #customModels; #fetch; #now; #busy = false; #catalog = null; #catalogAt = 0; #sessions = new WeakMap(); #attempts = new WeakMap(); #invalidSessions = new WeakSet(); #sessionIds = new Set(); #uncertainCreations = new Set(); #creationRequests = 0; #creating = false; #device;
   #libraryCatalogs = new WeakMap(); #librarySelections = new WeakMap();
   #materialPages = new WeakMap();
   #checkpointStates = new WeakMap(); #knowledgeHistories = new WeakMap(); #generalHistories = new WeakMap(); #scopedAgentHistories = new WeakMap(); #principal;
-  constructor({ headers, deviceInfo, principalFingerprint, fetchImpl = fetch, now = Date.now } = {}) {
+  constructor({ headers, deviceInfo, principalFingerprint, fetchImpl = fetch, now = Date.now, customModels = false } = {}) {
     if (!object(headers) || typeof fetchImpl !== 'function') fail('ima_web_auth_missing');
     if (principalFingerprint !== undefined && !generalCheckpoints.validPrincipalFingerprint(principalFingerprint)) fail('ima_web_principal_unproved');
     this.#principal = principalFingerprint;
+    this.#customModels = customModels === true;
     const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
     this.#headers = freeze({ 'x-ima-cookie': text(h['x-ima-cookie'], 32768), 'x-ima-bkn': text(h['x-ima-bkn'], 256),
       // Native H5 sends an explicit empty version; this is different from a
@@ -450,14 +549,16 @@ class IMAWebProtocolClient {
     if (this.#busy) fail('ima_web_client_busy');
     checkedSignal(options.signal);
     this.#catalog = null;
-    const catalog = parseModelCatalog(await this.#json(PATHS.models, { scene: 0 }, options));
+    const catalog = parseModelCatalog(await this.#json(PATHS.models, { scene: 0 }, options), { customModels: this.#customModels });
     this.#catalog = catalog; this.#catalogAt = this.#now(); return catalog;
   }
   selectModel({ modelRef, mode, webSearch = false } = {}) {
     const age = this.#now() - this.#catalogAt;
     if (!this.#catalog || !Number.isFinite(age) || age < 0 || age > 300000) fail('ima_web_models_stale');
     if (!['quick', 'deep'].includes(mode)) fail('ima_web_mode_invalid');
-    const model = this.#catalog.models.find(m => m.modelRef === modelRef), value = model?.modes[mode];
+    const model = this.#catalog.models.find(m => m.modelRef === modelRef)
+      || (this.#customModels ? this.#catalog.customModels.find(m => m.modelRef === modelRef) : undefined);
+    const value = model?.modes[mode];
     if (!value) fail('ima_web_model_unavailable');
     boolean(webSearch); if (webSearch && value.enable_enhancement !== true) fail('ima_web_search_unavailable');
     return freeze({ modelRef, mode, catalogDigest: this.#catalog.digest,
@@ -559,15 +660,96 @@ class IMAWebProtocolClient {
     this.#knowledgeHistories.set(history, { at: this.#now(), consumed: false });
     return history;
   }
+  async #readScopedAgentHistory(sessionId, knowledgeBaseId, signal, missingOnInvalid = false, options) {
+    const request = buildGeneralHistoryRequest({ sessionId });
+    const payload = await this.#json(PATHS.history, request, { signal });
+    try {
+      return projectScopedAgentHistory(payload, sessionId, knowledgeBaseId, options);
+    } catch (error) {
+      if (missingOnInvalid && error instanceof IMAWebContractError) return null;
+      throw error;
+    }
+  }
   async getScopedAgentSessionHistory({ sessionId, knowledgeBaseId, library, signal } = {}) {
-    const request = buildGeneralHistoryRequest({sessionId});
     const kb = this.#resolveLibrary(knowledgeBaseId, library);
     // Reading itself grants no lease or pending reconciliation. Only the
     // distinct scoped restore path may combine this private, short-lived
     // receipt with host-owned principal and per-turn checkpoint evidence.
-    const history = projectScopedAgentHistory(await this.#json(PATHS.history, request, {signal}), request.session_id, kb);
+    const history = await this.#readScopedAgentHistory(sessionId, kb, signal);
     this.#scopedAgentHistories.set(history, {at:this.#now(),consumed:false});
     return history;
+  }
+  async lookUpScopedAgentAnswer({ checkpoint, library, signal, reconcileTerminal = false } = {}) {
+    const saved = scopedCheckpoints.normalizeScopedAgentCheckpoint(checkpoint);
+    const pending = saved?.attempts.at(-1);
+    if (pending?.status !== 'pending') fail('ima_web_checkpoint_invalid');
+    if (!this.#principal || saved.principalFingerprint !== this.#principal) fail('ima_web_principal_unproved');
+    this.validateKnowledgeBaseSelection({ library });
+    if (library.knowledgeBaseId !== saved.knowledgeBaseId) return { status: 'missing' };
+
+    const history = await this.#readScopedAgentHistory(saved.sessionId, saved.knowledgeBaseId, signal, true, { allowScopedExtensions: reconcileTerminal });
+    const turn = history?.turns.find(turn => turn.clientId === pending.clientId);
+    if (!turn || checkpoints.digestText(turn.question) !== pending.questionDigest ||
+      (!reconcileTerminal && turn.reportedModelType !== pending.selection.modelInfo.model_type)) return { status: 'missing' };
+    if (turn.completionStatus === 'in_progress') return { status: 'generating' };
+    const diagnostic = reconcileTerminal && turn[historyStructure] ? { reason: 'unknown_block', ...turn[historyStructure] } : undefined;
+    const provedAnswer = turn.contentStatus === 'verified' && turn.completionStatus === 'succeeded' &&
+      turn.reportedModelType === pending.selection.modelInfo.model_type;
+    const completionCode = reconcileTerminal ? turn[historyTerminal] : turn.completionCode;
+    if (!Number.isSafeInteger(completionCode) ||
+        (!reconcileTerminal && (turn.contentStatus === 'unsupported' || !['succeeded', 'failed'].includes(turn.completionStatus)))) {
+      return { status: 'missing', ...(diagnostic ? { structureDiagnostic: diagnostic } : {}) };
+    }
+    // An empty digest represents the absence of a recoverable successful answer.
+    // It never grants display or export of a reconstructed answer.
+    const settled = { ...pending, status: completionCode === 0 ? 'succeeded' : 'failed', completionCode,
+      answerDigest: checkpoints.digestText(provedAnswer || completionCode !== 0 ? turn.answer : '') };
+    const next = scopedCheckpoints.normalizeScopedAgentCheckpoint({
+      ...saved, attempts: [...saved.attempts.slice(0, -1), settled],
+    });
+    if (!next) return { status: 'missing' };
+    if (settled.status === 'failed') return { status: 'failed', completionCode: settled.completionCode, checkpoint: next,
+      ...(diagnostic ? { structureDiagnostic: diagnostic } : {}) };
+    if (!provedAnswer) return { status: 'terminal', checkpoint: next, ...(diagnostic ? { structureDiagnostic: diagnostic } : {}) };
+    const { answer, citationMap, sources, knowledgeEvidence } = turn;
+    return { status: 'answered', answer, citationMap, sources, ...(knowledgeEvidence ? { knowledgeEvidence } : {}), checkpoint: next, ...(diagnostic ? { structureDiagnostic: diagnostic } : {}) };
+  }
+  async reconcileScopedAgentTurn({ checkpoint, library, signal, onStructureDiagnostic } = {}) {
+    checkedSignal(signal);
+    const start = Date.now(), maximum = 110000;
+    const budget = operationDeadline(maximum, signal);
+    let missing = 0, firstMissAt, result;
+    try {
+      while (!budget.signal.aborted) {
+        const lookup = operationDeadline(10000, budget.signal);
+        try {
+          result = await this.lookUpScopedAgentAnswer({ checkpoint, library, reconcileTerminal: true, signal: lookup.signal });
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (error.code === 'ima_web_auth_denied' || error.code === 'ima_web_principal_unproved') throw error;
+          result = { status: 'unreachable' };
+        } finally { lookup.dispose(); }
+        signal?.throwIfAborted();
+        if (result.structureDiagnostic) onStructureDiagnostic?.(result.structureDiagnostic);
+        if (result.checkpoint) return result;
+        const now = Date.now();
+        if (result.status === 'generating') {
+          missing = 0; firstMissAt = undefined;
+        } else {
+          firstMissAt ??= now;
+          if (++missing >= 2 && now - firstMissAt >= 5000) break;
+        }
+        const elapsed = now - start;
+        const wait = Math.min(elapsed < 30000 ? 3000 : 5000, maximum - elapsed);
+        if (wait <= 0 || budget.signal.aborted) break;
+        try { await timers.setTimeout(wait, undefined, { signal: budget.signal }); }
+        catch (error) { if (!budget.signal.aborted) throw error; }
+      }
+      signal?.throwIfAborted();
+      return result ?? { status: 'unreachable' };
+    } finally {
+      budget.dispose();
+    }
   }
   getKnowledgeSessionCheckpoint({ session } = {}) {
     const selection = this.#sessions.get(session);
@@ -641,6 +823,29 @@ class IMAWebProtocolClient {
     if (!checkpoint) fail('ima_web_checkpoint_invalid');
     return checkpoint;
   }
+  // For hosts that validate durable checkpoint ownership and Session binding.
+  resumeScopedAgentSession({ checkpoint, library, sessionId, modelRef, mode, webSearch = false } = {}) {
+    if (this.#busy || this.#creating) fail('ima_web_client_busy');
+    const saved = scopedCheckpoints.normalizeScopedAgentCheckpoint(checkpoint);
+    if (!saved || saved.sessionId !== sessionId) fail('ima_web_checkpoint_invalid');
+    if (!this.#principal || saved.principalFingerprint !== this.#principal) fail('ima_web_principal_unproved');
+    if (!this.#device) fail('ima_web_device_context_missing');
+    this.validateKnowledgeBaseSelection({ library, knowledgeBaseId: saved.knowledgeBaseId });
+    if (saved.attempts.some(attempt => attempt.status === 'pending')) refuseUncertain('ima_web_dispatch_uncertain');
+    if (saved.attempts.some(attempt => attempt.completionCode === 1402)) fail('ima_web_session_invalid');
+    if (saved.attempts.length >= 128 || this.#sessionIds.size >= 128) fail('ima_web_session_limit');
+    const last = saved.attempts.findLast(attempt => attempt.status !== 'rejected');
+    if (last && !['succeeded', 'failed'].includes(last.status)) fail('ima_web_session_unproved');
+    if (this.#sessionIds.has(saved.sessionId)) fail('ima_web_session_reused');
+    const selection = this.selectModel({ modelRef, mode, webSearch });
+    const lease = freeze({ sessionId, kind: 'scoped_agent', knowledgeBaseId: saved.knowledgeBaseId,
+      modelRef, mode, webSearch, catalogDigest: selection.catalogDigest });
+    this.#sessions.set(lease, selection);
+    this.#attempts.set(lease, new Set(saved.attempts.map(attempt => attempt.clientId)));
+    this.#checkpointStates.set(lease, { attempts: saved.attempts.map(attempt => ({ ...attempt })) });
+    this.#sessionIds.add(sessionId);
+    return lease;
+  }
   restoreScopedAgentSession({ history, checkpoint, library } = {}) {
     if (this.#busy || this.#creating) fail('ima_web_client_busy');
     const receipt = object(history) && this.#scopedAgentHistories.get(history), age = receipt && this.#now() - receipt.at;
@@ -664,14 +869,18 @@ class IMAWebProtocolClient {
     const attempts = new Map(saved.attempts.map(attempt => [attempt.clientId,attempt]));
     for (const turn of history.turns) {
       const attempt = attempts.get(turn.clientId);
-      if (!attempt || !['succeeded','failed'].includes(attempt.status) || turn.completionStatus !== attempt.status
-        || turn.completionCode !== attempt.completionCode || turn.contentStatus === 'unsupported'
-        || checkpoints.digestText(turn.question) !== attempt.questionDigest || checkpoints.digestText(turn.answer) !== attempt.answerDigest
-        || turn.reportedModelType !== attempt.selection.modelInfo.model_type) fail('ima_web_restore_history_unproved');
+      if (!attempt) unprovedHistory('extra_turn');
+      if (turn.contentStatus === 'unsupported') unprovedHistory(turn[historyStructure] ? 'unknown_block' : 'unsupported_content', turn[historyStructure]);
+      if (!['succeeded','failed'].includes(attempt.status) || turn.completionStatus !== attempt.status ||
+          turn.completionCode !== attempt.completionCode) unprovedHistory('completion_mismatch');
+      if (checkpoints.digestText(turn.question) !== attempt.questionDigest) unprovedHistory('question_mismatch');
+      if (checkpoints.digestText(turn.answer) !== attempt.answerDigest) unprovedHistory('answer_mismatch');
+      if (turn.reportedModelType !== attempt.selection.modelInfo.model_type) unprovedHistory('model_type_mismatch');
     }
     const visible = new Set(history.turns.map(turn => turn.clientId));
     const settled = saved.attempts.filter(attempt => attempt.status !== 'rejected'), last = settled.at(-1);
-    if (!last || !visible.has(last.clientId) || (history.isEnd && settled.some(attempt => !visible.has(attempt.clientId)))) fail('ima_web_restore_history_unproved');
+    if (!last || !visible.has(last.clientId)) unprovedHistory('missing_last_turn');
+    if (history.isEnd && settled.some(attempt => !visible.has(attempt.clientId))) unprovedHistory('missing_prior_turn');
     const lease = freeze({sessionId:saved.sessionId,kind:'scoped_agent',knowledgeBaseId:saved.knowledgeBaseId,
       modelRef:saved.selection.modelRef,mode:saved.selection.mode,webSearch:saved.selection.webSearch,catalogDigest:saved.selection.catalogDigest});
     this.#sessions.set(lease,freeze({...selection,catalogDigest:saved.selection.catalogDigest}));
@@ -856,7 +1065,7 @@ class IMAWebProtocolClient {
         sessionId: session.sessionId, question, clientId: exactId(clientId, 128), modelId: selection.modelInfo.model_id, modelType: selection.modelInfo.model_type });
     q.model_info = { ...selection.modelInfo }; q.device_info = { ...this.#device }; return q;
   }
-  async *streamAsk({ session, question, clientId = randomUUID(), signal, timeoutMs = 180000, onCheckpoint } = {}) {
+  async *streamAsk({ session, question, clientId = randomUUID(), signal, timeoutMs = 180000, onCheckpoint, onStructureDiagnostic } = {}) {
     checkedSignal(signal);
     if (onCheckpoint !== undefined && (typeof onCheckpoint !== 'function' || !['knowledge', 'general', 'scoped_agent'].includes(session?.kind))) fail('ima_web_checkpoint_callback_invalid');
     if (onCheckpoint && ['general', 'scoped_agent'].includes(session.kind) && !this.#principal) fail('ima_web_principal_unproved');
@@ -889,6 +1098,7 @@ class IMAWebProtocolClient {
       let citationMap = {}, ambiguousSources = false;
       const privateEvidence = knowledge.createAccumulator(knowledgeScopeRef);
       for await (const event of parseIMAWebAgentStream(response, { knowledgeScopeRef, thinkingBlocks: 'phase_only_v1',
+        allowScopedExtensions: session.kind === 'scoped_agent', onStructureDiagnostic,
         onNormalizationDiagnostic: category => {
           if (category === 'source_kind_unknown') ambiguousSources = true;
         },
@@ -920,7 +1130,7 @@ class IMAWebProtocolClient {
         if (event.type === 'delta' && event.text) { answerSeen = true; answer += event.text; }
         yield event;
       }
-      if (!terminalEvent || !answerSeen) fail('ima_web_answer_missing');
+      if (!terminalEvent || !answerSeen || (session.kind === 'scoped_agent' && !answer.trim())) fail('ima_web_answer_missing');
       citationMap = chat.withDisplayNumbers(citationMap, answer);
       const uncertain = Object.values(citationMap).some(entry => entry.type === 'unknown' || entry.conflicted === true);
       const webEntrySeen = Object.values(citationMap).some(entry => entry.type === 'web');

@@ -145,7 +145,7 @@ test('new client restores checkpoint and changes model/deep mode in the same ses
     taskId: 'synthetic_task_b', modelRef: models.models[1].modelRef, mode: 'deep' })));
   const calls = f.upstream.calls;
   assert.equal(calls.filter(c => c.pathname.endsWith('/init_session')).length, 1);
-  assert.equal(calls.filter(c => c.pathname.endsWith('/get_session')).length, 1);
+  assert.equal(calls.filter(c => c.pathname.endsWith('/get_session')).length, 0);
   const qa = calls.filter(c => c.pathname.endsWith('/qa'));
   assert.equal(qa.length, 2); assert.equal(qa[0].body.session_id, qa[1].body.session_id);
   assert.notEqual(qa[0].body.client_id, qa[1].body.client_id);

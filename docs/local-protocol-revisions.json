@@ -15,8 +15,8 @@
     {
       "file": "packages/ima-core/src/ima-web-protocol-client.js",
       "originalSha256": "420b09e44583ae4dd60b56eb1ec765a9baa88ec745e22361f5db25c27b1eac8a",
-      "currentSha256": "e128f28ca37abf0a50ec324ef284a22da7928312273c9df8693d94654ef93bb2",
-      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration."
+      "currentSha256": "8b49f655b443237c84143dfc913a0bd6db2d41a6e235d0ea1f7386f79d0e56c8",
+      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration. Filter the official built-in model catalog per row while preserving model references and the catalog digest format; synthetic only. Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only. Reconcile a scoped pending attempt from exact read-only Session history. Synthetic only. Add scoped Session continuation and bounded redacted structure diagnostics. Synthetic only. Recognize proved scoped history fileContent and diagnose incompatible display card interiors without granting source evidence."
     },
     {
       "file": "packages/ima-core/src/scoped-agent-checkpoint.js",
@@ -45,8 +45,8 @@
     {
       "file": "packages/ima-core/src/ima-upstream-protocol.js",
       "originalSha256": "accd2179ae58ab058337796803b32ecbc911ec6290c80945f63017df1780dded",
-      "currentSha256": "06bce75350c596f4ad4459492b666bcde143c035bafbc2450cc6f9739a304e55",
-      "reason": "Share context-envelope selection across citation, knowledge and source projections; deduplicate independently of citation keys; join a same-kind reference without ID/URL to an identified source only when its exact name has one candidate; require exact source-type values and keep unproved references out of source counts. Preserve bounded opaque cards and explicit reference associations."
+      "currentSha256": "e141ab3d22bf7f651696055ff1bf6c665f4d989ed593825b4bbc22821cdd80cb",
+      "reason": "Share context-envelope selection across citation, knowledge and source projections; deduplicate independently of citation keys; join a same-kind reference without ID/URL to an identified source only when its exact name has one candidate; require exact source-type values and keep unproved references out of source counts. Preserve bounded opaque cards and explicit reference associations. Add scoped Session continuation and bounded redacted structure diagnostics. Synthetic only. Recognize proved scoped history fileContent and diagnose incompatible display card interiors without granting source evidence."
     },
     {
       "file": "packages/ima-core/src/ima-knowledge-agent-contract.js",
@@ -65,6 +65,18 @@
       "originalSha256": "2cc6a9021c5808c7392f5fa97c06637275368c970a13acc78beca5c6d17241c1",
       "currentSha256": "3e5b305796bbaa69517f41ff4e0fb3ccf9081e74ae7bf46b573f6a3298076255",
       "reason": "Release metadata version only; protocol behavior unchanged."
+    },
+    {
+      "file": "packages/ima-core/src/general-session-checkpoint.js",
+      "originalSha256": "51cb0dafce05f2b95c92c7ff9dea7275faeaab0b9e9b69ef141d7630af7fca7e",
+      "currentSha256": "16f719b1eef74c4d6d536bcb370223be451f7065ec3fcabe4f3e5f53a5d96a17",
+      "reason": "Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only."
+    },
+    {
+      "file": "packages/ima-core/src/session-checkpoint.js",
+      "originalSha256": "56be8be82cdcf22c836c80a6bdf8842ad4c8b05fdc34813fce0b6f28007caddb",
+      "currentSha256": "6d3b0b5a1d12b658017f017f9d3d57a69aced5ae0b781cd68a4b2a84c2266506",
+      "reason": "Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only."
     }
   ],
   "addedFiles": [

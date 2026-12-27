@@ -1,10 +1,12 @@
 # Provider A 高级部署与维护
 
+Linux 服务器上的核心、网站与网关部署见 [Linux Docker 部署](../../../docs/LINUX.md)。以下保留既有安装的兼容说明。
+
 本版本 v0.6.0 的新安装统一使用 [Agent 部署与扫码引导](AGENT_DEPLOYMENT.md)，将分享链接解析与扫码通路准备纳入初始化，并包含持久任务能力。先核对实际稳定 Release 及固定镜像清单；旧 v0.5.0-rc.1 tag 保留为历史灰度版，见[升级边界](PRERELEASE_UPGRADES.md)。以下是既有安装/手工 Node/源码 Docker 的高级兼容路径，不是新用户必须追加的步骤，不会自动改动原安装。数字 ID 仅在这些手工路径使用，引导安装从官方分享链接解析。
 
 无账号的容器部署与已复现的初始化注意事项见 [Docker 演练记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/DOCKER_REHEARSAL.md)。这不代替真实 IMA 验收。
 
-首次部署或升级版本后的检查、真实 IMA 单账号验收和可选并发演练见[部署与真实验收指南](./ACCEPTANCE_TESTING.md)。请先在独立目录和端口验证，不要让测试实例与生产实例共用 `runtime/`。
+首次部署或升级版本后的检查、真实 IMA 单账号验收见[部署与真实验收指南](./ACCEPTANCE_TESTING.md)。请先在独立目录和端口验证，不要让测试实例与生产实例共用 `runtime/`。
 
 ## 运行模型
 
@@ -53,7 +55,7 @@ Provider A 有两种支持的首次接入方式。它们使用同一套加密账
 
 | 情况 | 结果 |
 | --- | --- |
-| 下面四个路径有一个没写，或写成相对路径 | 拒绝启动：`state_path_required`、`state_path_not_absolute` |
+| 账号库、密钥、会话这三个路径有一个没写，或写成相对路径 | 拒绝启动：`state_path_required`、`state_path_not_absolute` |
 | 账号库文件不存在 | 拒绝启动：`account_store_missing` |
 | 登记为新安装，但已有密钥、会话或任务 | 拒绝启动：`new_install_state_not_empty` |
 
@@ -61,6 +63,7 @@ Provider A 有两种支持的首次接入方式。它们使用同一套加密账
 IMA_WEB_AGENT_ACCOUNT_STORE_PATH=/app/runtime/ima-web-agent-accounts.json
 IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH=/app/runtime/ima-web-agent-accounts.key
 IMA_QA_CONVERSATION_STORE_PATH=/app/runtime/ima-qa-conversations.json
+# 仅为回退到旧版保留。当前版问答服务不使用此设置。
 IMA_QA_EXERCISE_REPORT_STORE_PATH=/app/runtime/ima-qa-account-pool-exercises.json
 ```
 
@@ -142,23 +145,19 @@ IMA_WEB_AGENT_ENROLLMENT_BROWSER_LAUNCH_TIMEOUT_MS=75000
 IMA_WEB_AGENT_ENROLLMENT_BROWSER_MODE=visible
 ```
 
-#### 登录时保存设备信息（默认关闭）
+#### 登录时保存设备信息
 
-新内核提问需要账号自己的设备信息。打开下面的开关后，扫码会一并保存；不打开时登录行为与以前一致。只用合成页面测过，没有用真实 IMA 扫过码；后台无界面模式取得的设备信息能否用于提问也没有验证，建议用 `visible`。
+网站默认模型需要账号自己的设备信息。配置下列路径后，网站内核会在启动、续期或扫码保存后后台补录有效账号缺失的设备信息。扫码默认也会尝试采集，`IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE=0` 只关闭扫码窗口采集，设为 `1` 时必须配置设备路径。
 
 ```env
-IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE=1
 IMA_IMAPY_DEVICE_CONTEXT_PATH=<数据目录>/ima-device-contexts.json
 ```
 
-- 没给 `IMA_IMAPY_DEVICE_CONTEXT_PATH` 时拒绝启动。文件权限 `0600`，内容属于凭证，不进日志和接口输出，备份与恢复会带上。
-- 登录身份、页面自己的请求和设备信息三者必须是同一个人；对不上或读不到就不保存账号，并说明原因。
-- 以前接入的账号没有设备信息，后台照实显示“缺少本账号设备上下文”。重新登录该账号即可补上，不会借用别的账号的。
-- 账号已保存、设备信息没写成时，任务带 `device_context_save_failed`，该账号重新登录一次即可。原文件无法识别时不覆盖它。
-- 删除账号会同时删除它的设备信息。开关关着时不改这个文件。
-- 远程命令行接入（`onboard`）仍走旧登录，不保存设备信息。
-
-受控浏览器接入要求 Node 进程本机可启动浏览器。默认 Docker 镜像没有桌面浏览器，纯 Linux 服务器继续使用下方“远程服务器 + 本机扫码”的 CLI 路径，不要把 `/api/admin/` 暴露到公网。
+- 文件权限为 `0600`。设备信息属于凭证，备份与恢复会带上，日志和接口不输出内容。正常删除账号时一并删除对应设备信息。
+- 扫码设备读取失败时，已通过身份与知识库核对的登录照常保存。身份冲突、页面来源异常或意外提问会拒绝保存。损坏的设备文件会保留，管理页会显示保存失败。
+- 后台补录由本地无界面 Chromium 串行完成。扫码期间等待，登录不足五分钟时等待原有续期。失败后分别等一分钟、十分钟、一小时，再每六小时重试。设备保存后由原有模型目录预读接续。
+- Linux 主部署使用容器里的 Chromium、独立沙箱配置和临时目录。桌面引导部署的扫码助手使用维护机的可见浏览器，后台补录仍用服务所在环境中的无界面 Chromium。Linux 远程维护的 CLI 扫码留在维护机上。
+- 扫码与无界面浏览器使用同一设备字段和文件格式，各保存自己实际观察到的 User-Agent。后台页面收到无效的续期占位，浏览器会拦截登录接口和提问请求。真实页面是否因占位跳回登录，以及无界面浏览器生成的设备能否用于真实问答，尚待真实账号验证。
 
 服务不以维护者填写的名称识别 IMA 账号。它会由 `IMA-UID` 派生仅服务端可用的不可逆指纹，阻止同一 IMA 账号被重复接入为多个并发槽。旧账号库在首次加载时也会检查重复身份；重复条目会被自动停用而不删除，确认后可从管理页删除。
 
@@ -249,29 +248,6 @@ npm run admin:seal-runtime -- --apply
 IMA_QA_ACCOUNT_POOL_CAPACITY_MODE=fixed
 IMA_QA_MAX_CONCURRENT_ASK=5
 ```
-
-## 账号池并发演练
-
-`/admin.html` 提供仅管理员可用的真实 IMA 演练。它不是本地 mock：演练脚本会经过当前的账号池、全局队列、IMA session 粘滞和共享知识库问答链路，用于验证新增账号是否带来独立稳定并发、排队是否正常，以及追问是否仍回到原账号和原上游 session。
-
-启动前，普通问答队列必须为空。启动后服务进入短时维护演练状态，公开 `/api/ask` 返回 `503` 和 `maintenance_exercise`，不进入普通队列；内部 内部服务 深查入口不受此锁影响。完成、取消或进程重启都会释放维护状态。演练不会触发管理页“刷新”、不会重试失败请求、不会自动停用账号，也不会读取、导出或覆盖凭证。
-
-建议每次新增账号后按以下顺序验收：
-
-1. 在账号池对新账号执行“检查”，确认身份独立且有目标共享库权限。
-2. 执行“基线并发”，客户数等于可用独立账号数；确认账号覆盖、会话隔离和追问连续性均通过。
-3. 执行“排队压力”，客户数等于可用账号数两倍；确认出现预期排队、最终清空且失败分类可解释。
-4. 在报告里按相关性、完整性、来源可信度和追问连贯性各评 `0-2` 分；不要将系统指标当作质量评分。
-
-报告位于 `IMA_QA_EXERCISE_REPORT_STORE_PATH`，必须写明绝对路径，原子写入并尝试设置为 `0600`；默认保留 7 天，最多保留 30 份。可通过以下私有配置调整：
-
-```env
-IMA_QA_EXERCISE_REPORT_STORE_PATH=/app/runtime/ima-qa-account-pool-exercises.json
-IMA_QA_EXERCISE_REPORT_TTL_MS=604800000
-IMA_QA_EXERCISE_REPORT_MAX_COUNT=30
-```
-
-报告只保存模拟用户脚本、回答、最多 10 条精选来源、性能指标、脱敏错误文本和人工评分；不会保存内部账号 ID、IMA session、cookie、token、二维码或真实客户身份。`runtime/` 必须保持 Git 忽略。
 
 ## Nginx
 

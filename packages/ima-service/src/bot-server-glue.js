@@ -33,16 +33,15 @@ function createBotServerDependencies({ config, constructors = {} }) {
 
 // Construct only; no qualification run or enrollment starts here.
 function createBotQualificationDependencies({ config, app, accountDirectory, pool,
-  accountPoolExerciseManager, synchronizeQueueCapacity, constructors = {} }) {
+  synchronizeQueueCapacity, constructors = {} }) {
   let knowledgeAgentQualificationManager = null;
   if (accountDirectory && pool) {
     const Manager = required(constructors, 'KnowledgeAgentQualificationManager');
     const Store = required(constructors, 'KnowledgeAgentQualificationReportStore');
     knowledgeAgentQualificationManager = new Manager({
-      askQueue: app.locals.imaQaAskQueue, accountDirectory, pool,
+      accountDirectory, pool,
       requestTimeoutMs: config.concurrency.requestTimeoutMs,
       onAccountsSynced: synchronizeQueueCapacity,
-      conflictManagers: accountPoolExerciseManager ? [accountPoolExerciseManager] : [],
       reportStore: new Store({
         storePath: path.join(path.dirname(config.webAgent.accountStorePath), 'qualification-reports.json'),
       }),

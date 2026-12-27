@@ -62,9 +62,13 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 选对库 | 两个库，确认不会串 | 原项目 `480d7d3` 的 `docs/IMAPY_BOT_TWO_LIBRARY_ACCEPTANCE.md` |
 | 问答 | 机器人走新内核 | 原项目 `480d7d3` 的 `test/bot-knowledge-imapy.test.js` |
 | 问答 | 服务版 `deep-ask` 转持久任务（默认关闭）：响应和事件与旧路逐项对照；断开、排队、停止、三处崩溃、开关前后切换和换回旧程序，同一请求键都只问一次 | `packages/ima-service/test/deep-ask-task.test.mjs`、`deep-ask-task-contract.test.js` |
+| 兜底账号 | 服务版用合成名单和本机假 IMA 验证官方优先、额度拒绝后下一题改派、恢复官方、同账号续问和重启、旧模型消失时保留恢复错误，以及管理接口和普通用户模型标识 | `packages/ima-service/test/backup-account.test.js` |
 | 引用 | 最近几次来源计数修复，含旧协议漏计；服务版换用 `ima-core` 前后逐字段对照 | `tests/unit/context-reference-sources.test.mjs`、`packages/ima-service/test/core-replacement.test.js` |
 | 续期 | 服务版续期先记录再发出（默认关闭）：发出前、发出后没收到、收到后没存好三处崩溃，重启后都不再续期，账号标成等人重新登录；退回检查会拒绝 | `packages/ima-service/test/refresh-journal.test.mjs` |
 | 断线恢复 | 问题已发出后进程崩溃，不重复提问 | [持久任务测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/durable-qa-tasks.test.js) |
+| 个人直连找回答案 | 合成 IMA 原会话查回完整正文及准确引用，SDK、CLI、MCP 一致；缺失、查询失败和内容不符时保留未知，同一问均只发一次 | tests/unit/direct-answer-recovery.test.mjs |
+| 个人入口连接自建服务 | 打包客户端与真实服务子进程、合成 IMA：提问、追问、流断线与回执丢失、服务重启、并发及同键去重、排队与取消、两种重答结果、令牌脱敏 | tests/integration/service-client.test.mjs |
+| Claude Code 与 Codex 接入 | 只生成本机注册与撤回计划，临时私有配置上核对确认和回滚；STDIO 初始化、列工具与合成问答 | tests/unit/registration.test.mjs、tests/integration/artifact.test.mjs、tests/integration/service-client.test.mjs |
 | 账号过期提醒 | 后台标出“需要重新登录”，容量接口给出过期数 | [接口测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/app.test.js)（`expiredAccounts`） |
 | 停止 | 服务版：停止接单、等任务做完、超时报剩余数量；进程被杀和磁盘写满后不重复提问 | `packages/ima-service/test/service-process.test.mjs`、`service-disk-full.test.mjs` |
 | 安装 | 服务版：中途被杀或写满后重跑能装完；装好后重跑不改数据；端口不一致拒绝启动；启动方给的令牌不留在配置、日志和备份里；单独安装包根目录的 `module.json` 可用 | `packages/ima-service/test/local-module.test.mjs` |
@@ -76,6 +80,10 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 备份与恢复 | 服务版恢复成新实例：先写临时目录再改名启动；备份时没做完的问题一个都不重问，同一请求键也不重问；被杀或写满后换目录重来；恢复出的数据原项目 `480d7d3` 能读 | `packages/ima-service/test/restore-instance.test.mjs` |
 | 能不能答 | 服务版 `/readyz`：没核对过的账号写“未知”，不当成 0 | `packages/ima-service/test/service-readiness.test.mjs` |
 | 升级与退回的数据 | 原项目 `480d7d3` 与服务版轮流接手同一份合成数据，六种没做完的情形，两个方向；两个新开关都关、都开各一遍；不含真实切换 | `packages/ima-service/test/data-round-trip.test.mjs` |
+| 升级与退回的数据 | 服务版上一个测试版与当前版轮流接手同一份合成数据：更新、退回、再更新，同一 IMA Session 续问，被强杀的问题找回，切换不重复提问 | `packages/ima-service/test/previous-release-round-trip.test.mjs` |
+| 自我介绍 | 服务版可设置名字和介绍：中英文身份问法、诱导问法、回答里的自称替换，任意切分的流式结果一致；固定介绍不发给 IMA。真实诱导提问未验证 | `packages/ima-service/test/assistant-identity.test.js`、`site-dispatch.test.mjs` |
+| 服务状态记录 | 服务版按时间记录网站提问、机器人和数据保存三项，单个账号休息不算故障，没有记录的时间单独标出 | `packages/ima-service/test/health-history.test.mjs` |
+| Linux Docker 部署 | 服务版核心、网站和网关三个容器，原生 amd64 和 arm64：流式首答、追问、换容器后历史还在、升级、退回 alpha.3、停机时在答问题不重发。真实扫码、问答、域名证书和长期运行未验证 | [演练记录](https://github.com/19Chris19/IMApy/actions/runs/52135868482) |
 | 退回 | 服务版早期版本，合成账号库演练 | [v0.3.0 准备记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/releases/v0.3.0-preparation.md) |
 
 ### 没测过
@@ -85,6 +93,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 扫码 | 服务版新登录对真实 IMA 扫码；后台无界面浏览器取得的设备信息能不能用来提问 | 没有 |
 | 装机引导接口 | 主程序的引导页；对真实 IMA 扫码和测试提问；真实 IMA 对不属于该库的账号、额度用完时怎么回答 | 没有 |
 | 问答 | 服务版 `deep-ask` 转持久任务接真实机器人和真实 IMA | 没有 |
+| 兜底账号 | 真实自定义模型条目结构、真实共享知识库问答、真实端点调用和费用 | 没有 |
 | 续期 | 服务版续期先记录再发出，对真实 IMA 续期 | 没有 |
 | 续期 | 跨天自动续期 | [refresh.json](../reports/public/refresh.json) 写明未验证；服务版没有找到专门记录 |
 | 账号过期提醒 | 主动通知到人；目前没有这个功能 | [后台说明](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/ADMIN_OPERATIONS.md)写明不具备 |
@@ -103,6 +112,15 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 调研中，尚未打通 | 报告、PPT、播客、长期记忆、资料增删改 | 仅研究普通网页能力，不承诺客户端专属路径或交期 |
 | 已有实现，待真实验收 | 当前候选 Agent/Skill 完整取材、跨天自动维护、其他平台 | 按各自范围单独验收后再提升支持等级 |
 | 服务版，另行验收 | 账号池、后台、机器人接口、生产切换 | 按[迁移方案](https://github.com/19Chris19/IMApy/blob/main/docs/plans/one-product.md)并入；不属于个人版安装包 |
+
+服务版调度目前有合成证据。普通持久任务通过本机假上游验证断线查答、
+同账号换 Session、换账号、取消和恢复。限流及登录失效换号、额度用尽
+转兜底、保留问题及恢复、旧对话带上下文进入新 Session 均有离线测试。
+测试逐次检查上游收到的问题、对外事件和对话历史。真实 IMA 上的调度
+效果仍待验收。管理台用本机模拟问答测试了两个有顺序的兜底、
+并发名额保留、补救路径和七天统计。容量实测工具通过离线 HTTP 验证计划、
+授权、题数上限、取消、普通题优先和阶段恢复。隐藏上限和调度性能用合成
+上游和逻辑时钟测量。这些结果不能作为真实 IMA 的吞吐或用量承诺。
 
 只有完成对应路径的验收后，才在后续版本中纳入正式提供范围。代码、工具或路线图
 出现某项能力，不表示已经向用户承诺可用；上述项目按可行性和证据陆续推进。

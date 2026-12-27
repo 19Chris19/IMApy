@@ -9,9 +9,9 @@ not a deployment tool.
 
 Dependency direction is enforced by tests/unit/package-boundaries.test.mjs. ima-core
 depends on nothing. Personal and service code never import each other. The service may
-use only ima-core and ima-login. The root package keeps zero runtime
+use only ima-core, ima-login and ima-dispatch. ima-dispatch has no dependencies. The root package keeps zero runtime
 dependencies and no workspaces. A new package needs a rule there and an explicit entry
-in release/source-policy.json; the service is withheld from the personal export.
+in release/source-policy.json; the service and ima-dispatch are withheld from the personal export.
 
 Only the eight core capability groups in README/ACCEPTANCE are in the personal alpha's
 supported scope, limited to their recorded evidence. Do not promote roadmap,
@@ -32,6 +32,9 @@ Starting the service on real state checks and may refresh accounts: never do it 
 Real login, refresh, queries, original reads, host registration and deployment need
 the human's explicit scope. Never import another profile or production pool as a
 fallback. Preserve original request keys and uncertain-dispatch fences; no blind retry.
+For ordinary user durable tasks and internal website-shaped tasks, the dispatcher may check the original Session
+after an uncertain send and automatically send the question at most once more
+in a new Session when the dispatch rules allow it.
 Do not alter installed Agent configs or existing services during normal tests.
 Moving service code must not change its interfaces, environment variable names or
 stored data formats unless that change is the stated purpose.
