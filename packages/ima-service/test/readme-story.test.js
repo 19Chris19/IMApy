@@ -8,14 +8,16 @@ const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 
 test('README explains the stable service before operational detail', () => {
   const text = read('README.md');
-  assert.match(text, /^# IMA QA Web Agent$/m);
-  assert.ok(text.length < 15000);
-  for (const value of ['v0.8.2', 'v0.6.1', 'durable_qa_tasks_v1', '合成演示', '不自动重问', 'Windows', 'Linux',
-    'sh onboard.sh doctor', 'docs/AGENT_DEPLOYMENT.md']) {
+  assert.match(text, /^# IMApy 服务版$/m);
+  assert.ok(text.length < 8000);
+  const { version } = JSON.parse(read('package.json'));
+  for (const value of [version, 'service-v' + version, '480d7d3', 'v0.8.2', 'durable_qa_tasks_v1', '合成演示', '最多向 IMA 发送两次',
+    'Windows', 'Linux', 'bin/imapy-service.js init', 'docs/CORE_UPDATES.md']) {
     assert.ok(text.includes(value), value);
   }
-  assert.ok(text.indexOf('screenshots/qa-desktop.png') < text.indexOf('## 开始部署'));
-  assert.doesNotMatch(text, /若 v0\.7\.0 尚未发布|本分支.*v0\.5\.0-rc\.1|超过 5 个账号前/);
+  assert.ok(text.indexOf('screenshots/console.png') < text.indexOf('## 安装'));
+  // The dispatcher may ask once more, so the old promise must not come back.
+  assert.doesNotMatch(text, /不自动重问/);
   assert.ok(read('docs/AGENT_DEPLOYMENT.md').includes('v0.7.0'));
 });
 

@@ -321,8 +321,8 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
   });
 
   // Same shapes as the real updater and the two-way lookup; nothing is downloaded or replaced.
-  const core = { version: '0.9.0-alpha.3', previous: null, checkedAt: now() - 1_800_000, operation: null };
-  const NEXT = '0.9.0-alpha.4';
+  const core = { version: '0.9.0-alpha.4', previous: null, checkedAt: now() - 1_800_000, operation: null };
+  const NEXT = '0.9.0-alpha.5';
   const coreSteps = ['downloading', 'verifying', 'preparing', 'draining', 'backing_up', 'switching', 'starting', 'confirming'];
   function coreView() {
     const run = core.operation;

@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 服务版测试版 `0.9.0-alpha.4`：单个账号出错不再拖停整个账号池，管理页新增服务状态时间条和每个账号的经过，可设置自我介绍。只用合成数据测过，见[服务版更新日志](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-alpha.4/packages/ima-service/CHANGELOG.md)。
 - 服务版测试候选 `0.9.0-alpha.3` 接入网站续问调度，已完成的 scoped Agent 对话从持久检查点在原 Session 续问。个人版包版本维持现有编号。
 - 服务版单独发布测试版 `0.9.0-alpha.2`，附带可直接安装的服务包，个人版版本不变。新增出错后的调度、兜底账号、性能测量、一页管理和核心更新，只用合成数据测过，见[服务版更新日志](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-alpha.2/packages/ima-service/CHANGELOG.md)。
 - `ima-core` 新增只读方法，按原请求编号到原会话里找回答案，不重新提问。
