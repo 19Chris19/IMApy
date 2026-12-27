@@ -301,6 +301,9 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       officialPolicy: { defaultModelRef: modelItems[2].modelRef, allowedModelRefs: modelItems.map(row => row.modelRef) },
       accounts: [{ models: modelItems }] });
   };
+  let assistant = { name: '示例助手', intro: '我是示例助手。我会先查知识库里的资料，再回答你的问题，并尽量标出依据。' };
+  app.get('/api/admin/assistant', (_req, res) => res.json(assistant));
+  app.put('/api/admin/assistant', async (req, res) => { await wait(300); assistant = { name: String(req.body?.name || ''), intro: String(req.body?.intro || '') }; res.json(assistant); });
   app.get('/api/admin/model-policy', modelStatus);
   app.post('/api/admin/model-policy/refresh', async (req, res) => { if (req.body?.fresh) { await wait(1200); modelsAt = now(); } modelStatus(req, res); });
   app.put('/api/admin/model-policy', (req, res) => {

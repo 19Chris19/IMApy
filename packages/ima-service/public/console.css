@@ -288,6 +288,7 @@ h1, h2, h3, p { margin: 0; }
 .kind-head b { display: block; font-size: 14px; font-weight: 600; }
 .kind-head small { display: block; font-size: 12px; color: var(--soft); }
 .kind { max-width: 640px; }
+.set .intro { min-width: 0; color: var(--mid); line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; }
 .kind .set { min-height: 46px; border: 0; }
 .note:empty { display: none; }
 .note { font-size: 12px; color: var(--soft); }
@@ -342,6 +343,7 @@ h1, h2, h3, p { margin: 0; }
 .pop b { display: block; font-size: 14px; font-weight: 600; }
 .pop p { margin-top: 4px; font-size: 13px; color: var(--mid); }
 .pop input { width: 100%; min-height: 40px; margin-top: 12px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 9px; font-size: 16px; }
+.pop textarea { display: block; width: 100%; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 9px; font: inherit; font-size: 16px; line-height: 1.6; color: inherit; resize: vertical; }
 .pop .acts { justify-content: flex-end; margin-top: 14px; }
 
 .login { max-width: 340px; margin: 12vh auto; }

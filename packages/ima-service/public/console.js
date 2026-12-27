@@ -199,7 +199,7 @@
     ui.filters = el('div', { class: 'find' });
     ui.asks = el('ul', { class: 'asks' }); ui.asksNote = el('div');
     ui.asksPart = el('section', { hidden: true }, el('div', { class: 'bar' }, el('h2', {}, '提问'), ui.filters), ui.asks, ui.asksNote);
-    ui.default = el('div', { class: 'default' }); ui.settings = el('div', { class: 'kind' }); ui.backup = el('div', { class: 'kind' }); ui.library = el('div'); ui.core = el('div', { class: 'core' }); ui.log = el('ul', { class: 'log' });
+    ui.default = el('div', { class: 'default' }); ui.settings = el('div', { class: 'kind' }); ui.backup = el('div', { class: 'kind' }); ui.library = el('div'); ui.intro = el('div'); ui.core = el('div', { class: 'core' }); ui.log = el('ul', { class: 'log' });
     ui.top = el('header', { class: 'top' }, el('div', { class: 'say' }, ui.lamp, el('div', {}, ui.title, ui.sub)), ui.nums);
     ui.news = el('div', { class: 'news' }, el('div'));
     ui.health = el('section', { class: 'health', hidden: true });
@@ -216,7 +216,7 @@
     page.replaceChildren(ui.top, ui.news, ui.health, ui.line,
       el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '账号'), ui.uses, ui.add), ui.grid),
       el('div', { class: 'pair' }, ui.asksPart, el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '答得怎么样')), el('div', { class: 'pulse' }, ui.weekPart, el('div', {}, ui.day, ui.axis)))),
-      el('section', { class: 'folds' }, fold('models', '模型', ui.default, ui.settings), fold('backup', '兜底账号', ui.backup), fold('core', '知识库和版本', ui.library, ui.core), fold('log', '最近发生', ui.log)),
+      el('section', { class: 'folds' }, fold('models', '模型', ui.default, ui.settings), fold('backup', '兜底账号', ui.backup), fold('intro', '自我介绍', ui.intro), fold('core', '知识库和版本', ui.library, ui.core), fold('log', '最近发生', ui.log)),
       embedded ? '' : el('p', { class: 'old' }, el('a', { href: 'admin.html' }, '旧版后台')));
     let typing;
     ui.find.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => setFilter({ q: ui.find.value.trim(), account: '', status: '' }), 350); });
@@ -945,6 +945,29 @@
   const LATER = 'ima-qa-update-later', CHECK_MS = 600000;
   let checking = false, coreProblem = '', later = '', firstVersion = '';
   try { later = sessionStorage.getItem(LATER) || ''; } catch { /* Ask again. */ }
+  // What the assistant says when someone asks who it is. Older cores do not have this.
+  let assistant = null;
+  async function loadAssistant() {
+    try { assistant = await api('assistant'); } catch (error) { if (error.status === 404) assistant = null; }
+    if (ui.ready) drawAssistant();
+  }
+  function drawAssistant() {
+    const { head, value } = ui.folds.get('intro'), set = Boolean(assistant?.intro);
+    head.parentNode.hidden = !assistant; if (!assistant) return;
+    value.textContent = set ? assistant.name || '已设置' : '没设置';
+    if (pop && ui.intro.contains(pop.from)) return;
+    ui.intro.replaceChildren(el('div', { class: 'set' }, el('span', { class: 'intro' }, set ? assistant.intro : '没设置时，由 IMA 自己回答“你是谁”。'),
+      el('button', { class: 'do', type: 'button', 'aria-haspopup': 'dialog', onclick: event => editAssistant(event.currentTarget) }, set ? '修改' : '填写')));
+  }
+  function editAssistant(from) {
+    const name = el('input', { type: 'text', maxlength: '80', value: assistant.name, placeholder: '名字', 'aria-label': '名字' });
+    const intro = el('textarea', { maxlength: '1000', rows: '5', placeholder: '我是……', 'aria-label': '介绍' }); intro.value = assistant.intro;
+    openPop(from, { title: '有人问“你是谁”，就这样答', wide: true, extra: el('div', { class: 'fields' }, name, intro), ok: '保存', run: async () => {
+      assistant = await api('assistant', { method: 'PUT', body: { name: name.value.trim(), intro: intro.value.trim() } });
+      queueMicrotask(() => { closePop(true); drawAssistant(); });
+    } });
+  }
+
   async function loadCore() {
     try { core = await api('core'); } catch (error) { if (error.status === 404) core = null; }
     if (!core || !board) return;
@@ -1058,6 +1081,7 @@
       draw();
       // Questions refresh with the board; the core version rarely changes unless it is being replaced.
       if (!trail?.pages && !filter.q) void loadTrail();
+      if (rounds % 20 === 0) void loadAssistant();
       if (rounds++ % 20 === 0 || operationRunning()) void loadCore();
       wake(operationRunning() ? 1000 : POLL_MS);
     } catch (error) {
