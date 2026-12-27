@@ -712,7 +712,8 @@
       add(item.at, !i ? item.kind === 'backup' ? `官方答不了，交给兜底账号 ${name}` : `交给 ${name}` : `${stepName(item.step)}：${name}`);
       if (item.trouble) add(item.endedAt, `${troubleName(item.trouble)}${item.sentAt ? '' : '，还没发出去'}`, 'warn');
       if (item.lookup) add(item.lookup.at, item.lookup.result === 'answered' ? '回原 Session 查到了完整答案' : '回原 Session 查过，没有答案', item.lookup.result === 'answered' ? 'good' : '');
-    } else { add(row.startedAt, who ? `交给 ${who}` : '开始处理'); add(row.sentAt, row.backup ? '官方答不了，用兜底账号里你自己的模型' : '发给 IMA'); }
+    } else if (row.answer_origin === 'fixed_introduction') add(row.startedAt || row.finishedAt, '按“自我介绍”直接回答，没发给 IMA');
+    else { add(row.startedAt, who ? `交给 ${who}` : '开始处理'); add(row.sentAt, row.backup ? '官方答不了，用兜底账号里你自己的模型' : '发给 IMA'); }
     add(row.firstTextAt, '开始出字');
     for (const change of row.accountChanges || []) if (change.from || change.to !== 'available') add(change.at, `${change.accountName || who} ${CHANGES[change.to] || CHANGES[change.kind] || '状态变化'}`, ['available', 'login_restored', 'renewed'].includes(change.to) ? 'good' : 'warn');
     if (row.finishedAt) add(row.finishedAt, row.status === 'succeeded' ? `答完，共用 ${span(time(row.finishedAt) - time(row.receivedAt))}` : `${ENDS[row.status]?.[0] || '结束'}${row.reason ? `：${reasonText(row.reason)}` : ''}`, row.status === 'succeeded' ? 'good' : 'bad');
@@ -721,7 +722,7 @@
     return el('div', { class: 'path' }, el('p', { class: 'model-name' }, `${row.model?.name || '—'}${row.web ? ' · 联网' : ''} · ${ref(row)}`), el('ol', {}, ...steps.map(([, at, text, tone]) => el('li', { class: tone }, el('time', {}, clock(at, true)), el('span', {}, text)))),
       el('div', { class: 'last' }, now && el('span', { 'data-tone': now[1] }, `${who} 现在：`, el('span', { class: 'state' }, now[0])),
         row.account && !row.account.deleted && el('button', { class: 'link', type: 'button', onclick: () => { closePop(); showAccount(row.account.id); } }, '去看这个账号'),
-        !row.account && !row.heldAt && el('span', {}, '没有记下用了哪个账号'),
+        !row.account && !row.heldAt && !row.answer_origin && el('span', {}, '没有记下用了哪个账号'),
         el('button', { class: 'link', type: 'button', onclick: event => copy(event.currentTarget, row.taskId) }, '复制问题编号')));
   }
   async function copy(from, text) {
@@ -735,7 +736,7 @@
     const fine = row.status === 'succeeded', reason = ['failed', 'indeterminate'].includes(row.status) && !way ? reasonText(row.reason) : '';
     return el('li', {}, el('button', { class: 'ask', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': String(pop?.task === row.taskId), onclick: event => openAsk(event.currentTarget, row) },
       el('time', { title: day(row.receivedAt) }, clock(row.receivedAt)),
-      el('span', { class: 'way' }, (way || [[row.account ? row.account.name || '已删除的账号' : '账号未知'], ...(reason ? [[reason, 'bad']] : [])]).map(([text, tone]) => el('i', tone ? { 'data-tone': tone } : {}, text))),
+      el('span', { class: 'way' }, (way || [[row.account ? row.account.name || '已删除的账号' : row.answer_origin ? '自我介绍' : '账号未知'], ...(reason ? [[reason, 'bad']] : [])]).map(([text, tone]) => el('i', tone ? { 'data-tone': tone } : {}, text))),
       fine ? el('span', { class: 'took' }, el('span', { class: 'sr' }, label), row.finishedAt ? span(time(row.finishedAt) - time(row.receivedAt)) : label) : el('span', { class: `state ${row.status === 'running' ? 'live' : ''}`, 'data-tone': tone }, label)));
   }
   function drawTrail() {

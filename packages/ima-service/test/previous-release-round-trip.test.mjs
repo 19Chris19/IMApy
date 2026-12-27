@@ -71,6 +71,12 @@ test('an update from the previous release and a rollback keep every answer, Sess
   assert.ok(['succeeded', 'indeterminate'].includes(recovered.task.status), recovered.task.status);
   assert.ok(sends('interrupted by a power cut').length <= 2);
   await ask(cid, 'asked after the update');
+  const intro = 'A synthetic introduction.';
+  assert.equal((await service.api('/api/admin/assistant', { token: TOKENS.admin, method: 'PUT', body: { name: 'Juniper', intro } })).status, 200);
+  const introduced = await end((await send(cid, 'who are you?')).id);
+  assert.equal(introduced.task.status, 'succeeded', JSON.stringify(introduced.task));
+  assert.equal(turns(cid).at(-1).answer, intro);
+  assert.equal(sends('who are you?').length, 0, 'the introduction is never sent upstream');
   await stop();
   const updated = turns(cid), resent = sends('interrupted by a power cut').length;
   const history = fs.readFileSync(file('accounts.json.history.jsonl'));
@@ -93,7 +99,7 @@ test('an update from the previous release and a rollback keep every answer, Sess
   await stop();
 
   const questions = ['written before the update', 'asked after the update', 'asked after the rollback', 'asked after updating again'];
-  assert.deepEqual(turns(cid).map(row => row.question), questions);
+  assert.deepEqual(turns(cid).map(row => row.question), questions.toSpliced(2, 0, 'who are you?'));
   assert.equal(new Set(questions.map(question => sends(question)[0].session)).size, 1, 'one IMA Session throughout');
   assert.equal(sends('interrupted by a power cut').length, resent, 'switching never sends it again');
   assert.deepEqual(accounts(), credentials);

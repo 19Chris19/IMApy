@@ -27,8 +27,8 @@
 | --- | --- | --- |
 | 适合 | 自己用，或给自己的 Agent 用 | 给网站、团队或其他程序提供问答 |
 | 账号 | 一个 | 多个，排队提问 |
-| 怎么拿 | [下载安装包](https://github.com/19Chris19/IMApy/releases/tag/v0.1.0-alpha.3) | [随源码公开](https://github.com/19Chris19/IMApy/tree/v0.1.0-alpha.3/packages/ima-service)，暂不提供安装包 |
-| 现在的状态 | 8 类能力有旧版本的真实记录 | 合并后只用合成数据测过，**先别用于生产** |
+| 怎么拿 | [下载安装包](https://github.com/19Chris19/IMApy/releases/tag/v0.1.0-alpha.3) | [下载测试版](https://github.com/19Chris19/IMApy/releases/tag/service-v0.9.0-alpha.4)，按[说明](packages/ima-service/README.md)安装 |
+| 现在的状态 | 8 类能力有旧版本的真实记录 | 测试版，主要用合成数据测过，**先别用于生产** |
 
 两个连接模式共用 SDK、CLI、MCP 和 Skill。下面是直连的安装步骤，自建服务的令牌配置见[使用指南](docs/USAGE.md#连接自己的-imapy-服务)。
 

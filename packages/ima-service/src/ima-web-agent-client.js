@@ -332,12 +332,7 @@ class IMAWebAgentClient {
   }
 
   async *_streamAskOnce({ question, signal, sessionId, mode, onDispatch, onActivity, transportTimeouts }) {
-    signal?.throwIfAborted();
-    onDispatch?.();
-    const response = await this._fetch(`${IMA_WEB_BASE_URL}${QA_PATH}`, {
-      method: 'POST',
-      headers: mode === 'knowledge_agent' ? buildIMAKnowledgeAgentHeaders(this.headers, { knowledgeBaseId: this.knowledgeBaseId }) : this._headers(),
-      body: JSON.stringify(mode === 'knowledge_agent' ? buildIMAKnowledgeAgentRequest({ question, sessionId, knowledgeBaseId: this.knowledgeBaseId, clientId: crypto.randomUUID(), modelId: this.modelId, modelType: this.modelType }) : {
+    const body = mode === 'knowledge_agent' ? buildIMAKnowledgeAgentRequest({ question, sessionId, knowledgeBaseId: this.knowledgeBaseId, clientId: crypto.randomUUID(), modelId: this.modelId, modelType: this.modelType }) : {
         session_id: sessionId,
         robot_type: ROBOT_TYPE_KNOWLEDGE,
         question,
@@ -358,7 +353,13 @@ class IMAWebAgentClient {
         },
         history_info: {},
         client_tools: [],
-      }),
+    };
+    signal?.throwIfAborted();
+    onDispatch?.(undefined, body.question);
+    const response = await this._fetch(`${IMA_WEB_BASE_URL}${QA_PATH}`, {
+      method: 'POST',
+      headers: mode === 'knowledge_agent' ? buildIMAKnowledgeAgentHeaders(this.headers, { knowledgeBaseId: this.knowledgeBaseId }) : this._headers(),
+      body: JSON.stringify(body),
       signal,
       transportTimeouts,
       onActivity,

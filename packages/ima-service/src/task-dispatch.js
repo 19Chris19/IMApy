@@ -1,7 +1,7 @@
 'use strict';
 
 const { classify, decide, LIMITS } = require('../../ima-dispatch');
-const { createAnswerTextStream } = require('./answer-text-stream');
+const { sanitizeIMAAnswerText } = require('./answer-text-stream');
 const { safeTaskFailureReason } = require('./durable-qa-failure');
 const { reasonOf } = require('./trail');
 const REPLAN = Symbol('dispatch_replan');
@@ -37,6 +37,7 @@ function snapshotEvents(task) {
 
 function upstreamQuestion(task, turns) {
   const question = task.input.question;
+  turns = turns.filter(turn => turn.evidence?.answer_origin !== 'fixed_introduction');
   if (lastAttempt(task).session !== 'new' || !turns.length) return question;
   const intro = '以下是之前的对话，仅供理解，请勿重复回答。\n';
   const end = '\n当前提问：';
@@ -235,11 +236,12 @@ class TaskDispatch {
     tasks.store.update(id, row => { delete row.rebinding; }, true);
   }
 
-  sent(id, backup) {
+  sent(id, backup, sentQuestion) {
     const { tasks } = this;
     const updated = tasks.store.running(id, backup, row => {
       const attempt = lastAttempt(row);
       attempt.sentAt = tasks.store.now();
+      if (typeof sentQuestion === 'string') attempt.sentQuestion = sentQuestion;
       attempt.binding = row.upstreamBinding;
       if (attempt.binding?.kernelCheckpoint?.attempts.at(-1)?.status !== 'pending') throw fault('kernel_session_conflict');
     });
@@ -291,8 +293,7 @@ class TaskDispatch {
       }
       if (found.status === 'answered') {
         try {
-          const text = createAnswerTextStream({ preserveCitations: true });
-          const answer = text.push(found.answer) + text.finish();
+          const answer = sanitizeIMAAnswerText(found.answer, { preserveCitations: !task.input.botContract, assistant: task.assistant });
           if (!answer) throw fault('upstream_empty_answer');
           const shown = shownText(tasks.store.tasks.get(task.id));
           const mismatch = !answer.startsWith(shown);

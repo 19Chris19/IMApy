@@ -204,7 +204,7 @@ class DurableQATaskStore {
   }
 
   // `sent` records a question that is about to leave: its first bytes on disk already say "running".
-  create({ ownerKey, scope, key, input, requestInput = input, applicationKey = scope, dispatchScopeRef, sent = false, accountId = null, accountAcquiredAt = null, backup = false }) {
+  create({ ownerKey, scope, key, input, requestInput = input, applicationKey = scope, dispatchScopeRef, sent = false, accountId = null, accountAcquiredAt = null, backup = false, assistant, sentQuestion }) {
     if (!validApplicationKey(applicationKey)) throw fault('invalid_application_identity', 400);
     const existing = this.find(ownerKey, scope, key, requestInput, applicationKey);
     if (existing) return { task: existing, isNew: false };
@@ -216,6 +216,8 @@ class DurableQATaskStore {
         lastUpstreamEventAt: null, rawUpstreamBytes: 0, rawUpstreamChunks: 0,
         terminalAt: null, terminalReason: null, subscriptions: 0, disconnects: 0, rotations: 0 }, events: [] };
     if (dispatchScopeRef) { task.attempts = []; task.dispatchScopeRef = dispatchScopeRef; }
+    if (assistant) task.assistant = assistant;
+    if (typeof sentQuestion === 'string') task.sentQuestion = sentQuestion;
     this.addEvent(task, 'task.status', { status: 'queued' });
     if (sent) {
       if (accountId) Object.assign(task, { accountId, accountAcquiredAt });

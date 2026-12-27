@@ -767,7 +767,10 @@
   },
   {
    "path": "src/air/ima-web-agent-client.js",
-   "sourceSha256": "f552e0619717c9042d8f88f16cf58a52a985f0376746b42a449f1c6d8ce66bf5"
+   "sourceSha256": "f552e0619717c9042d8f88f16cf58a52a985f0376746b42a449f1c6d8ce66bf5",
+   "changed": true,
+   "sha256": "85611fcd7048e6d44a1d7e2ad3fb7a2efd03a76c0869ee9b5f1a1ffc8cb1442f",
+   "reason": "服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/air/knowledge-agent-qualification-job.js",
@@ -819,14 +822,17 @@
   },
   {
    "path": "src/answer-text-stream.js",
-   "sourceSha256": "bab202998e5a85eef29104fc113b19818c7e03ae4b45870f946b589c12549d99"
+   "sourceSha256": "bab202998e5a85eef29104fc113b19818c7e03ae4b45870f946b589c12549d99",
+   "changed": true,
+   "sha256": "928c634da15342102aaf80965d8134559acfe107f8de5efaac5ebe6b7c7a839e",
+   "reason": "服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "018d619e7736dcace2c031cef3d866920ee421d114960cea42853ba6470be080",
-   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态；普通提问到达即暂停容量实测探针；支持网站任务调度和原 Session 续接的合成验收；存储恢复通知传给历史记录"
+   "sha256": "c82af3c67997b6bd722f4d0cb1323f258ea018dd729dff8cef604bd3447d4d48",
+   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态；普通提问到达即暂停容量实测探针；支持网站任务调度和原 Session 续接的合成验收；存储恢复通知传给历史记录；服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/application-identity.js",
@@ -872,7 +878,10 @@
   },
   {
    "path": "src/chat-presentation.js",
-   "sourceSha256": "3776a7ebf33375bb6eb332a7992e4d27d1ebc241dc7d5b1a6f343611eaaeb7da"
+   "sourceSha256": "3776a7ebf33375bb6eb332a7992e4d27d1ebc241dc7d5b1a6f343611eaaeb7da",
+   "changed": true,
+   "sha256": "2fe7d6996e27673d7c372ceb385edff66f85f70600e4f174ec3a86d091bb7a9f",
+   "reason": "服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/config.js",
@@ -885,8 +894,8 @@
    "path": "src/conversation-store.js",
    "sourceSha256": "65400619d9b1e07fd55ce07371c4a997a790c92d8e176129de98926bfc1f30e7",
    "changed": true,
-   "sha256": "3696afe72d1f3e95fe91bfccd8bc61fc9352cda8c63c88119eda19ccd4db7b96",
-   "reason": "改用 packages/ima-core；增加调度专用可重放改绑"
+   "sha256": "2649451d436e34e88dfda56bd7b59f05e77058b4b8b1fc768a437f85a1717218",
+   "reason": "改用 packages/ima-core；增加调度专用可重放改绑；服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/durable-qa-failure.js",
@@ -903,15 +912,15 @@
    "path": "src/durable-qa-routes.js",
    "sourceSha256": "0ac6ac69079c7ea423ee7d8896936e69ebd86fb7be35c615ed8b2388d974eb5c",
    "changed": true,
-   "sha256": "34b585808f64a88286ec12e5d07b7ee51e9cca86cf40abd76bdc538fe75768c2",
-   "reason": "补运维命令；任务列表不列正在进行的直接提问；在准备目录后再解析默认模型，保留会话检查点选择；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；保存客户端重答能力并按最终尝试投影任务快照；接收默认模型普通任务与暂时无可用路线的任务；支持网站任务调度和原 Session 续接的合成验收"
+   "sha256": "18c46cf9a77652f7ce740834154eef150d44639dbfcf271c5385357dbe3214c3",
+   "reason": "补运维命令；任务列表不列正在进行的直接提问；在准备目录后再解析默认模型，保留会话检查点选择；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；保存客户端重答能力并按最终尝试投影任务快照；接收默认模型普通任务与暂时无可用路线的任务；支持网站任务调度和原 Session 续接的合成验收；服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/durable-qa-store.js",
    "sourceSha256": "c36a052df0edc6bd8319ee75aa0b1378316f66be02d5f6cd41a2d2f4b675f123",
    "changed": true,
-   "sha256": "93445da61f9a79f39659bb26110a3da66d2eaf94a0b247110a8c09a9f4367754",
-   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者；可一次写成已发出的记录，做完即删；持锁时记下持有者；结束任务的写法供恢复共用；增加持久提交后的只读看板通知；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；发送前记录调度尝试并保留任务事件编号；保存任务保留期限和对外保留时间；汇总启动回执清理"
+   "sha256": "d19a67110bfd38df8c1ed5ef65b04630b905ffb125ff3df70c5340f06889e5b6",
+   "reason": "可一次写成已发出的记录，做完即删；持锁时记下持有者；可一次写成已发出的记录，做完即删；持锁时记下持有者；结束任务的写法供恢复共用；增加持久提交后的只读看板通知；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；发送前记录调度尝试并保留任务事件编号；保存任务保留期限和对外保留时间；汇总启动回执清理；服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/durable-qa-stream-buffer.js",
@@ -921,8 +930,8 @@
    "path": "src/durable-qa-tasks.js",
    "sourceSha256": "d4d781e7c40d210504c4b0f6558cfc06c7b25cf132f1767109113f1c131d5f9b",
    "changed": true,
-   "sha256": "1c85df5efb38495dd5bc5ea314a47e833e78550e1c2a90f219ae25f0a2bd4e7c",
-   "reason": "改用 packages/ima-core；补运维命令；直接提问也能作为任务记录：发出前落盘，答案先存再写历史；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；接入普通持久任务的排队、查答和重启恢复；保留题计入队列容量但不阻塞停机；支持网站任务调度和原 Session 续接的合成验收；保留普通任务的原有队列准入行为"
+   "sha256": "59cdc52f7c65802a1bc4730ca7bd29efddb11bed535a80347cc58358d12785d1",
+   "reason": "改用 packages/ima-core；补运维命令；直接提问也能作为任务记录：发出前落盘，答案先存再写历史；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；接入普通持久任务的排队、查答和重启恢复；保留题计入队列容量但不阻塞停机；支持网站任务调度和原 Session 续接的合成验收；保留普通任务的原有队列准入行为；服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/elastic-account-scheduler.js",
@@ -979,22 +988,22 @@
    "path": "src/ima-web-agent-client.js",
    "sourceSha256": "989baeba9391d21a837cc70f6e04bcaf6f6dc4ba70c2a4cb8fd3758f84042630",
    "changed": true,
-   "sha256": "1d4224541d8af4086db5357ff3068cc831e38a8ed30dfe619a42ae50866d9e1a",
-   "reason": "续期先记录再发出；区分明确拒绝和结果不明；模型范围调度、登录拒绝停派及账号健康证据"
+   "sha256": "9bb54e7c90b8374e48e92d0248ecc96f94e51f6013192ad99c08f6ed489bd6df",
+   "reason": "续期先记录再发出；区分明确拒绝和结果不明；模型范围调度、登录拒绝停派及账号健康证据；服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/ima-web-agent-pool.js",
    "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703",
    "changed": true,
-   "sha256": "e56c4723c146f002fd530478153a47ff39d183fafd6ec73cc791923629e2c3fa",
-   "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；提供按现有优先顺序排列的调度路线及指定路线名额；普通任务切换账号、明确区分休息和忙碌；按兜底顺序派题并保留一个实测名额；实测结果立即生效并保留全局容量限制；支持网站任务调度和原 Session 续接的合成验收；集中判断知识库和网站用途的账号状态"
+   "sha256": "ebd6fcc9dede482613082c08f181b3359f67ab5bcda58c466335ada81a1e89e4",
+   "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；提供按现有优先顺序排列的调度路线及指定路线名额；普通任务切换账号、明确区分休息和忙碌；按兜底顺序派题并保留一个实测名额；实测结果立即生效并保留全局容量限制；支持网站任务调度和原 Session 续接的合成验收；集中判断知识库和网站用途的账号状态；服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/imapy-kernel.js",
    "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
    "changed": true,
-   "sha256": "d17e6b39bf2cd50f2dba704021a93f98132010a0685c872c35725dfcfb7368af",
-   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识；普通任务按官方默认模型选择及查询全部候选路线；保存和应用两个有顺序的兜底账号；实测账号在实际发出问答前保持启动间隔；支持网站任务调度和原 Session 续接的合成验收；网站默认模型状态和路由复用同一设备与模型条件；模型目录核对时间和状态变化通知"
+   "sha256": "8bc7d8c3c4601d5f53338f0e2afbcd1d33a5ef5e19154491172997d57488b13c",
+   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识；普通任务按官方默认模型选择及查询全部候选路线；保存和应用两个有顺序的兜底账号；实测账号在实际发出问答前保持启动间隔；支持网站任务调度和原 Session 续接的合成验收；网站默认模型状态和路由复用同一设备与模型条件；模型目录核对时间和状态变化通知；服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/internal-ask-idempotency.js",
@@ -1311,14 +1320,17 @@
   },
   {
    "path": "test/answer-text-stream.test.js",
-   "sourceSha256": "0b7d5eae035308a8bdb1f04774edc25431fc5d03a0c03944377e77b2b1fdc1df"
+   "sourceSha256": "0b7d5eae035308a8bdb1f04774edc25431fc5d03a0c03944377e77b2b1fdc1df",
+   "changed": true,
+   "sha256": "69ccdea1e758aaf2674522bf3e43e9d4f19de0b072a85344d67652f17a70e18e",
+   "reason": "合成验收覆盖回答清理、固定介绍或原发送文字的找回。"
   },
   {
    "path": "test/app.test.js",
    "sourceSha256": "106b6b9bafd8abbe605d03f6e073c904ae2c8f51173248193eadc63b907c083e",
    "changed": true,
-   "sha256": "d9e54a243073d2e2074ad4392ae6f4fa7d2f57e41f01eff829dc8fb96b02face",
-   "reason": "只改额度错误类的引用路径；模型范围调度、登录拒绝停派及账号健康证据"
+   "sha256": "d7b8bb86f1129fabdbd2234dc50dd351a402f80fb9128205c4916d78bb2a6e23",
+   "reason": "只改额度错误类的引用路径；模型范围调度、登录拒绝停派及账号健康证据；合成验收覆盖回答清理、固定介绍或原发送文字的找回。"
   },
   {
    "path": "test/application-identity.test.js",
@@ -2106,7 +2118,7 @@
    "path": "src/trail.js",
    "reason": "账号和任务双向查询及收据清理；按所有尝试账号查询并显示补救路径；按时间合并账号和全局变更",
    "changed": true,
-   "sha256": "35a849640a4b9d14414606419c06f29bd28938407cf7670da9a8c02c0719ea9b"
+   "sha256": "ed375f8d1fbdfe2fc598af271fb025533fefb49e2fdc43c76ba104f1f62d35b0"
   },
   {
    "path": "test/durable-qa-capacity.test.js",
@@ -2183,6 +2195,18 @@
    "path": "test/health-history.test.mjs",
    "reason": "合成服务历史、回执及容量验收",
    "sha256": "7217c34707025eca82eeb46a210054607d4fd09b0da2b27feafe609dd6fc9c13"
+  },
+  {
+   "path": "src/assistant-identity.js",
+   "reason": "私有助手设置、整句身份识别与身份说明。"
+  },
+  {
+   "path": "test/assistant-identity.test.js",
+   "reason": "身份识别与回答过滤的合成用例及流式延迟测量。"
+  },
+  {
+   "path": "test/fixtures/identity-cases.json",
+   "reason": "经审核的中英文合成身份用例。"
   }
  ],
  "leftBehind": [

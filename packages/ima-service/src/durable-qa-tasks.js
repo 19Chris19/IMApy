@@ -104,7 +104,7 @@ class DurableQATasks {
       (!TERMINAL.has(task.status) || task.completion || task.bindingPending));
   }
 
-  submit({ ownerKey, scope, applicationKey = scope, key, input, requestInput = input, dispatchScopeRef, validateInput = () => {}, validateNew = () => {} }) {
+  submit({ ownerKey, scope, applicationKey = scope, key, input, requestInput = input, dispatchScopeRef, assistant, validateInput = () => {}, validateNew = () => {} }) {
     this.ensure();
     const existing = this.store.find(ownerKey, scope, key, requestInput, applicationKey);
     if (existing) return { task: this.store.publicTask(existing), isNew: false };
@@ -116,7 +116,7 @@ class DurableQATasks {
         (conversation.activeRequest && (activeTask?.ownerKey !== ownerKey || activeTask?.scope !== scope))) {
       throw fault('conversation_busy', 409);
     }
-    const candidate = { scope, applicationKey, ownerKey, input, dispatchScopeRef, ...(requestInput !== input ? { defaultModel: true } : {}) };
+    const candidate = { scope, applicationKey, ownerKey, input, dispatchScopeRef, assistant, ...(requestInput !== input ? { defaultModel: true } : {}) };
     const { queuedRequests, queueLimit } = this.queue.stats();
     const staged = this.stagedDispatch(undefined, true);
     const appStaged = this.stagedDispatch(applicationKey, true);
@@ -125,7 +125,7 @@ class DurableQATasks {
         (appStaged && allocation && allocation.queued + appStaged >= allocation.queueLimit) ||
         !this.canSchedule(candidate)) throw fault('queue_full', 429);
     validateNew();
-    const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput, dispatchScopeRef });
+    const claim = this.store.create({ ownerKey, scope, applicationKey, key, input, requestInput, dispatchScopeRef, assistant });
     this.startTrace(claim.task);
     this.schedule(claim.task);
     return { task: this.store.publicTask(claim.task), isNew: true };
@@ -135,7 +135,7 @@ class DurableQATasks {
   // it is on disk as sent before it leaves, and its answer is on disk before the history is written. A restart
   // with any switch setting therefore finishes the history or reports "unknown", and never sends it again.
   // While it waits in the queue nothing is stored: if the process ends then, it was never sent and never will be.
-  async runDirect({ ownerKey, applicationKey = 'internal', key, input, options, run }) {
+  async runDirect({ ownerKey, applicationKey = 'internal', key, input, options, run, assistant }) {
     this.ensure();
     let id, accountId, accountAcquiredAt, failure, upstream = {};
     const context = { taskId: null, accountId: null };
@@ -155,9 +155,9 @@ class DurableQATasks {
         catch (error) { this.store.unavailable(); throw error; }
       },
     };
-    const onDispatch = backup => {
+    const reserve = (sent, backup, sentQuestion) => {
       const { task, isNew } = this.store.create({ ownerKey, scope: 'internal', applicationKey,
-        key: `deep-ask:${key || randomUUID()}`, input, sent: true, accountId, accountAcquiredAt, backup });
+        key: `deep-ask:${key || randomUUID()}`, input, sent, accountId, accountAcquiredAt, backup, assistant, sentQuestion });
       if (!isNew) throw fault('idempotency_conflict', 409);
       id = task.id; context.taskId = id; this.direct.add(id);
     };
@@ -166,7 +166,9 @@ class DurableQATasks {
         accountId = this.accountPool?.accountIdForLease?.(accountLease);
         accountAcquiredAt = this.store.now();
         context.accountId = accountId;
-        return taskContext.run(context, () => run({ accountLease, onDispatch, conversationStore }));
+        if (assistant?.fixed) reserve(false);
+        return taskContext.run(context, () => run({ accountLease,
+          onDispatch: (backup, sentQuestion) => reserve(true, backup, sentQuestion), conversationStore }));
       }, options);
     } catch (error) { failure = reasonOf(error?.code); throw error; }
     finally {
@@ -238,12 +240,12 @@ class DurableQATasks {
   }
 
   schedule(task, plan) {
-    if (task.attempts && !plan) {
+    if (task.attempts && !plan && !task.assistant?.fixed) {
       return this.dispatch.schedule(this.store.tasks.get(task.id));
     }
     if (this.holding) { if (!plan) this.pending.set(task.id, task); return; }
     const askTrace = this.traceTask(task);
-    if (!plan && task.input.modelSelection && !this.preparedModels.has(task.id)) {
+    if (!plan && !task.assistant?.fixed && task.input.modelSelection && !this.preparedModels.has(task.id)) {
       this.pending.set(task.id, task);
       if (this.preparingModels.has(task.id)) return;
       this.preparingModels.add(task.id);
@@ -332,10 +334,11 @@ class DurableQATasks {
           onStructureDiagnostic: diagnostic => this.dispatch.noteStructure(task.id, diagnostic),
         } : {}),
         onUpstreamBinding: bindUpstream,
-        onDispatch: backup => {
+        onDispatch: (backup, sentQuestion) => {
           check();
-          if (plan) this.dispatch.sent(task.id, backup);
-          else this.publish(this.store.running(task.id, backup));
+          if (plan) this.dispatch.sent(task.id, backup, sentQuestion);
+          else this.publish(this.store.running(task.id, backup, typeof sentQuestion === 'string'
+            ? row => { row.sentQuestion = sentQuestion; } : undefined));
         },
         onUpstreamActivity: ({ bytes } = {}) => {
           check();
@@ -391,6 +394,7 @@ class DurableQATasks {
   queueOptions(task, signal, plan) {
     const options = { signal, enqueuedAt: task.held?.wokeAt ?? task.createdAt, applicationKey: task.applicationKey || task.scope,
       visitorKey: task.ownerKey, laneKey: task.input.conversationId };
+    if (task.assistant?.fixed) return { ...options, isRunnable: () => !this.dispatch.earlierTask(task) };
     if (this.accountPool?.tryAcquireSlot) {
       const accountOptions = () => ({ ...this.routingOptions(task), ...this.conversations.getUpstream(task.input.conversationId, task.ownerKey),
         ...(task.input.modelSelection ? { modelSelection: task.input.modelSelection, sourceIntent: task.input.source_intent, kernelScopeRef: this.kernelScopeRef(task) } : {}),

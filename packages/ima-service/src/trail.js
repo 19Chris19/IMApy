@@ -95,6 +95,7 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
       internal: task.scope === 'internal', model: /^[a-f0-9]{64}$/u.test(ref || '') ? { ref, name: null } : null,
       web: webOf(task), backup: backupOf(task), status: task.status, reason: reasonOf(trace.terminalReason),
       receivedAt: iso(trace.receivedAt ?? task.createdAt), startedAt: iso(trace.executionStartedAt ?? task.accountAcquiredAt),
+      ...(task.assistant?.fixed ? { answer_origin: 'fixed_introduction' } : {}),
       sentAt: iso(trace.dispatchedAt), firstTextAt: iso(trace.firstAnswerDeltaAt), finishedAt: iso(trace.terminalAt),
       accountId: accountOf(task), requestKey: task.requestKey, attempts, heldAt: iso(task.held?.since),
       rescued: outcome && !['direct', 'failed'].includes(outcome) ? outcome : null };
