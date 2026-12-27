@@ -8,6 +8,7 @@ const IMA_WEB_BASE_URL = 'https://ima.qq.com';
 const QA_REQUESTS = `${IMA_WEB_BASE_URL}/cgi-bin/assistant/qa*`;
 const MESSAGES = {
   login_device_context_timeout: '已识别登录身份，但没有在限定时间内读到本账号的设备信息；未保存账号，请重新扫码。',
+  login_device_context_failed: '没读到设备信息，这次登录没有保存。IMA 官网可能改版了，重扫一次还不行就等更新',
   login_unexpected_qa: '登录页意外发起了提问，本次登录已停止；未保存账号。',
   login_browser_closed: '登录窗口已关闭；未保存账号，请重新发起接入。',
 };
@@ -22,14 +23,14 @@ function within(promise, timeoutMs) {
   })]).finally(() => clearTimeout(timer));
 }
 
-function authFrom({ accountInfo }, deviceContext) {
+function authFrom({ accountInfo }, deviceContext, deviceContextIssue) {
   return {
     headers: {
       'x-ima-cookie': stringifyCookie({ 'IMA-UID': accountInfo.userId, 'IMA-TOKEN': accountInfo.token,
         'IMA-REFRESH-TOKEN': accountInfo.refreshToken, 'TOKEN-TYPE': String(accountInfo.tokenType), 'UID-TYPE': String(accountInfo.idType) }),
       'x-ima-bkn': String(getBkn(accountInfo.token)),
     },
-    tokenExpiresAt: accountInfo.tokenExpiresAt, refreshTokenExpiresAt: accountInfo.refreshTokenExpiresAt, deviceContext,
+    tokenExpiresAt: accountInfo.tokenExpiresAt, refreshTokenExpiresAt: accountInfo.refreshTokenExpiresAt, deviceContext, deviceContextIssue,
   };
 }
 
@@ -52,7 +53,7 @@ async function createDeviceLogin({ context, page, onProgress, deviceCaptureTimeo
   });
   // Signing in never asks a question.
   await context.route?.(QA_REQUESTS, route => route.abort());
-  let done, deviceContext;
+  let done, deviceContext, deviceContextIssue;
 
   // The person may join the knowledge base in the same window: read the current sign-in, keep the device.
   async function current() {
@@ -74,11 +75,12 @@ async function createDeviceLogin({ context, page, onProgress, deviceCaptureTimeo
         let step;
         do step = await capture.next(); while (step.immediately);
         credentials = done = step.credentials;
-        if (done && !step.deviceContextMissing) {
+        if (done && step.deviceContextMissing) deviceContextIssue = 'login_device_context_timeout';
+        else if (done) {
           deviceContext = { deviceInfo: done.deviceInfo, clientIdentity: done.clientIdentity, userAgent: done.userAgent };
         }
       }
-      return credentials ? authFrom(credentials, deviceContext) : null;
+      return credentials ? authFrom(credentials, deviceContext, deviceContextIssue) : null;
     } catch (error) { throw publicError(error); }
   };
 }

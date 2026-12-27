@@ -1,5 +1,5 @@
 'use strict';
-const { accountEligibility, matchesKnowledgeScope } = require('./ima-web-agent-pool');
+const { accountCredentialReason, accountEligibility, matchesKnowledgeScope } = require('./ima-web-agent-pool');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
@@ -24,6 +24,19 @@ const clone = v => structuredClone(v);
 const refValid = value => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
 const normalizedName = value => value.toLowerCase().replace(/[\s_-]/gu, '');
 const OFFICIAL_RETRY_MS = 10 * 60 * 1000;
+const CATALOG_QUESTION_GRACE_MS = 60_000;
+const CATALOG_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000];
+function catalogFailureReason(error) {
+  switch (error.code) {
+    case 'ima_web_auth_denied': return 'auth_rejected';
+    case 'ima_web_request_interrupted': return 'timeout';
+    case 'ima_web_transport_failed':
+    case 'ima_web_response_read_failed': return 'network';
+    case 'ima_web_http_failed': return 'upstream_error';
+    case 'ima_web_upstream_rejected': return Number.isInteger(error.upstreamCode) ? 'upstream_error' : 'protocol_failure';
+    default: return error.name === 'TimeoutError' ? 'timeout' : 'protocol_failure';
+  }
+}
 const publicModel = (model, ref, name) => ({ ...model, modelRef: ref, name });
 // Provider stores a keyed base64url identity; the independent SDK requires hex.
 // Keep Provider's persisted identity unchanged and derive only the protocol binding.
@@ -88,6 +101,7 @@ class ImapyKernel {
     this.deviceContextPath = deviceContextPath; this.reloadDeviceContexts();
     this.deviceProvider = deviceProvider || (a => this.deviceContexts.get(a.principalFingerprint) || a.client.deviceInfo || null);
     this.protocolFactory = protocolFactory; this.catalogs = new Map(); this.inflight = new Map();
+    this.catalogRequests = new WeakMap();
     this.policy = { defaultModelRef: '', allowedModelRefs: [], backups: [] };
     this.policyReady = true;
     this.refusedOfficial = new Map();
@@ -305,7 +319,7 @@ class ImapyKernel {
     const key = this.key(a);
     let libraries;
     try {
-      const models = await client.getModels({ signal });
+      const models = await this.readCatalog(a, key, () => client.getModels({ signal }), signal);
       this.keepCatalog(a, key, models);
       libraries = await client.listKnowledgeBases({ signal });
       result.sessionValid = true;
@@ -334,6 +348,134 @@ class ImapyKernel {
     return true;
   }
 
+  catalogRequest(account, key) {
+    let request = this.catalogRequests.get(account);
+    if (request?.key !== key) {
+      request = { key, reading: 0, failures: 0, failureReason: null, failedAt: null, nextRetryAt: null,
+        waitUntil: this.now() + CATALOG_QUESTION_GRACE_MS };
+      this.catalogRequests.set(account, request);
+    }
+    return request;
+  }
+
+  catalogStatus(account) {
+    if (!this.enabled || !account || !this.device(account)) return null;
+    const request = this.catalogRequests.get(account);
+    const current = request?.key === this.key(account) ? request : null;
+    const nextRetry = this.catalogWarmup && !this.catalogWarmup.paused && !account.maintenanceOperation &&
+      this.canWarmCatalog(account, this.now()) ? current?.nextRetryAt : null;
+    return {
+      state: current?.reading ? 'reading' : nextRetry != null ? 'retry_wait' : current?.failureReason ? 'failed'
+        : this.cached(account, true) ? 'ready' : 'unread',
+      failureReason: current?.failureReason ?? null,
+      failedAt: current?.failedAt == null ? null : new Date(current.failedAt).toISOString(),
+      nextRetryAt: nextRetry == null ? null : new Date(nextRetry).toISOString(),
+    };
+  }
+
+  canWarmCatalog(account, now) {
+    const expiresAt = account.client.tokenExpiresAt || account.client.refreshTokenExpiresAt;
+    return !account.disabled && this.device(account) && !(expiresAt > 0 && expiresAt <= now) &&
+      !accountCredentialReason.call(this.pool, account);
+  }
+
+  async readCatalog(account, key, getModels, signal) {
+    const request = this.catalogRequest(account, key);
+    request.reading++;
+    try {
+      const catalog = await getModels();
+      Object.assign(request, { failures: 0, failureReason: null, failedAt: null, nextRetryAt: null, authObserved: false });
+      return catalog;
+    } catch (error) {
+      if (!signal?.aborted && this.pool.accounts.includes(account) && this.key(account) === key) {
+        request.failureReason = catalogFailureReason(error);
+        request.failedAt = this.now();
+        const delay = CATALOG_RETRY_MS[Math.min(request.failures++, CATALOG_RETRY_MS.length - 1)];
+        request.nextRetryAt = request.failureReason === 'auth_rejected' ? null : request.failedAt + delay;
+        this.onHealthChange?.();
+      }
+      throw error;
+    } finally {
+      request.reading--;
+      this.scheduleCatalogWarmup();
+    }
+  }
+
+  startCatalogWarmup(hasQuestions) {
+    if (!this.enabled || this.catalogWarmup) return;
+    const read = this.catalogWarmup = { hasQuestions };
+    read.unsubscribe = this.pool.onAvailability(() => this.scheduleCatalogWarmup());
+    this.scheduleCatalogWarmup();
+  }
+
+  pauseCatalogWarmup(paused = true) {
+    const read = this.catalogWarmup;
+    if (!read) return;
+    read.paused = paused;
+    if (paused) {
+      this.pool.clearTimer(read.timer);
+      read.timer = null;
+    } else this.scheduleCatalogWarmup();
+  }
+
+  stopCatalogWarmup() {
+    this.pauseCatalogWarmup();
+    this.catalogWarmup?.unsubscribe();
+    this.catalogWarmup = null;
+  }
+
+  scheduleCatalogWarmup(delay = 0) {
+    const read = this.catalogWarmup;
+    if (!read || read.paused || read.running) return;
+    const at = this.now() + delay;
+    if (read.timer && read.timerAt <= at) return;
+    this.pool.clearTimer(read.timer);
+    read.timerAt = at;
+    read.timer = this.pool.setTimer(() => {
+      read.timer = null;
+      void this.readNextCatalog(read);
+    }, delay);
+    read.timer?.unref?.();
+  }
+
+  async readNextCatalog(read) {
+    if (read !== this.catalogWarmup || read.paused || !this.pool.persistenceReady()) return;
+    const now = this.now();
+    let hasQuestions;
+    let nextAt = Infinity;
+    for (const account of this.pool.accounts) {
+      if (!this.canWarmCatalog(account, now)) continue;
+      const key = this.key(account);
+      const request = this.catalogRequest(account, key);
+      if (request.reading || account.activeRequests || account.maintenanceOperation) continue;
+      const authRejected = request.failureReason === 'auth_rejected';
+      if (authRejected && request.authObserved) continue;
+      if (!request.failureReason && this.cached(account, true)) continue;
+      if (request.nextRetryAt > now) {
+        nextAt = Math.min(nextAt, request.nextRetryAt);
+        continue;
+      }
+      const waitUntil = request.nextRetryAt == null ? request.waitUntil : request.nextRetryAt + CATALOG_QUESTION_GRACE_MS;
+      if (!authRejected && waitUntil > now && (hasQuestions ??= Boolean(read.hasQuestions()))) {
+        nextAt = Math.min(nextAt, waitUntil);
+        continue;
+      }
+      read.running = true;
+      try {
+        if (!authRejected) await this.catalog(account, undefined, request.nextRetryAt != null).catch(() => {});
+        if (read === this.catalogWarmup && request.failureReason === 'auth_rejected' && !account.activeRequests && !account.maintenanceOperation) {
+          request.authObserved = true;
+          await this.pool.recordCatalogAuthFailure?.(account, key).catch(() => {});
+        }
+      } finally {
+        read.running = false;
+        this.scheduleCatalogWarmup();
+      }
+      return;
+    }
+    if (Number.isFinite(nextAt)) this.scheduleCatalogWarmup(nextAt - now);
+  }
+
   // `fresh` is somebody asking for the current list: only one read in the last half minute will do.
   async catalog(a, signal, fresh = false) {
     const key = this.key(a), cached = this.catalogs.get(a.id);
@@ -341,9 +483,11 @@ class ImapyKernel {
     // The bounded shared read owns its timeout; cancelling one browser does not cancel another caller.
     if (!this.inflight.has(key)) {
       const pending = (async () => {
-        const p = this.protocolFactory({ customModels: true, headers: this.protocolHeaders(a), now: this.now,
-          fetchImpl: (u, o) => a.client._fetch(u, o) });
-        const catalog = await p.getModels({ signal: AbortSignal.timeout(10000) });
+        const catalog = await this.readCatalog(a, key, () => {
+          const client = this.protocolFactory({ customModels: true, headers: this.protocolHeaders(a), now: this.now,
+            fetchImpl: (url, options) => a.client._fetch(url, options) });
+          return client.getModels({ signal: AbortSignal.timeout(10000) });
+        });
         if (!this.keepCatalog(a, key, catalog)) throw fault('model_catalog_stale');
         return catalog;
       })().finally(() => this.inflight.delete(key));

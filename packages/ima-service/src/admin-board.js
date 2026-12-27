@@ -328,12 +328,13 @@ function accountChecks({ row, source, account, observed, verifying, pool, kernel
     : reason === 'knowledge_base_unavailable' && lastCheckCode === reason ? lastCheckAt : null;
   const qualifying = result => result.reason === 'qualification_required' && (verifying || !loginAt && !lastCheckAt);
   const catalogAt = instant(kernel?.catalogCheckedAt?.(account));
+  const catalog = kernel?.catalogStatus?.(account);
   return {
     login,
     knowledge: project(knowledge, knowledge.ok ? knowledgeAt : blockedAt(knowledge.reason),
       knowledge.ok ? !checkedKnowledge : qualifying(knowledge)),
-    website: project(website, website.ok || ['model_refused', 'model_unavailable', 'model_hidden'].includes(website.reason)
-      ? catalogAt : blockedAt(website.reason), website.reason === 'catalog_unavailable' || qualifying(website)),
+    website: { ...project(website, website.ok || ['model_refused', 'model_unavailable', 'model_hidden'].includes(website.reason)
+      ? catalogAt : blockedAt(website.reason), website.reason === 'catalog_unavailable' || qualifying(website)), ...(catalog && { catalog }) },
   };
 }
 

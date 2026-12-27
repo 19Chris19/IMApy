@@ -241,6 +241,31 @@ test('one resting account stays green, an unread model list is unknown, and only
   assert.equal(website().state, 'down');
 });
 
+test('website account history records a directory incident once and waits for the whole website to recover', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ima-website-history-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'history.jsonl');
+  const history = new AccountHistory({ file });
+  const account = { id: 'synthetic', name: 'Synthetic' };
+  const directory = { persistenceReady: true, listAccounts: () => [account] };
+  let reason = 'catalog_unavailable', failureReason = null;
+  const pool = { accounts: [account], imapyKernel: { enabled: true,
+    websiteEligibility: () => ({ ok: !reason, reason }), catalogStatus: () => ({ failureReason }) } };
+  const record = () => history.observe(directory, pool);
+  const events = (source = history) => source.changes.filter(row => ['website_off', 'website_on'].includes(row.to))
+    .map(({ to, reason }) => [to, reason ?? null]);
+  record();
+  assert.deepEqual(events(), []);
+  failureReason = 'network'; record();
+  assert.deepEqual(events(), [['website_off', 'network']]);
+  failureReason = 'timeout'; record(); record();
+  assert.deepEqual(events(), [['website_off', 'network']]);
+  failureReason = null; reason = 'model_unavailable'; record();
+  assert.deepEqual(events(), [['website_off', 'network'], ['website_off', 'model_unavailable']]);
+  reason = null; record();
+  assert.deepEqual(events(new AccountHistory({ file })), [['website_off', 'network'], ['website_off', 'model_unavailable'], ['website_on', null]]);
+});
+
 test('minute history covers changes, cutoffs, corrupt records and clocks moving backward', async t => {
   const directory = privateDirectory(t), start = Date.UTC(2026, 0, 2);
   let at = start - 31 * day;

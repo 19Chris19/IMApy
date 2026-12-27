@@ -17,12 +17,10 @@ function matchesKnowledgeScope(account, scopeRef) {
   return Boolean(library && createHash('sha256').update(library).digest('hex') === scopeRef);
 }
 
-function accountEligibility(account, purpose, options = {}) {
-  const { ignoreTransient = false, kernel = this.imapyKernel, directory = this.accountDirectory } = options;
-  const mode = options.mode ?? (purpose === 'website' ? 'knowledge_agent' : this.defaultElasticMode);
-  const status = reason => ({ ok: !reason, reason });
+function accountCredentialReason(account, options = {}) {
+  const { directory = this.accountDirectory } = options;
   if (!account || this.persistenceReady?.() === false || directory?.persistenceReady === false ||
-      account.client?.pendingCredentialPersistence || account.client?.credentialWritesSuspended) return status('account_unavailable');
+      account.client?.pendingCredentialPersistence || account.client?.credentialWritesSuspended) return 'account_unavailable';
 
   const runtime = directory?.getAccount?.(account.id)?.runtime;
   const { lastCheckCode = runtime?.lastCheckCode } = options;
@@ -30,13 +28,23 @@ function accountEligibility(account, purpose, options = {}) {
   const expiry = runtime?.refreshTokenExpiresAt;
   // A sign-in that can no longer renew still answers until it runs out itself.
   const refreshExpired = Number(expiry) > 0 && Number(expiry) <= now && !(account.client?.tokenExpiresAt > now);
-  if (this.refreshJournal?.unconfirmed(account.id) || lastCheckCode === 'refresh_unconfirmed') return status('refresh_unconfirmed');
+  if (this.refreshJournal?.unconfirmed(account.id) || lastCheckCode === 'refresh_unconfirmed') return 'refresh_unconfirmed';
   if (refreshExpired || account.loginFailed || account.disabledReason === 'auth_failed' ||
-      ['auth_expired', 'auth_rejected'].includes(lastCheckCode)) return status('login_expired');
+      ['auth_expired', 'auth_rejected'].includes(lastCheckCode)) return 'login_expired';
+  return null;
+}
+
+function accountEligibility(account, purpose, options = {}) {
+  const { ignoreTransient = false, kernel = this.imapyKernel } = options;
+  const mode = options.mode ?? (purpose === 'website' ? 'knowledge_agent' : this.defaultElasticMode);
+  const status = reason => ({ ok: !reason, reason });
+  const credentialReason = accountCredentialReason.call(this, account, options);
+  if (credentialReason) return status(credentialReason);
   if (account.knowledgeReady === false || account.disabledReason === 'knowledge_base_unavailable' ||
       !matchesKnowledgeScope(account, options.kernelScopeRef)) return status('knowledge_base_unavailable');
   const pending = account.disabled && ['pending_enrollment_qualification', 'migration_verification_required'].includes(account.disabledReason);
   if (account.disabled && !pending) return status('account_disabled');
+  const now = (options.now || this.now || Date.now)();
   if (!ignoreTransient && (account.cooldownUntil > now || (!options.ignoreElasticRest && this.elastic?.state(account)?.restUntil > now))) return status('account_resting');
   if (!ignoreTransient && !options.ignoreMaintenance && account.maintenanceOperation) return status('account_unavailable');
   const qualified = options.qualified ?? this.accountQualification;
@@ -826,17 +834,7 @@ class IMAWebAgentPool {
       health = { code, sessionValid: ['auth_expired', 'auth_rejected'].includes(code) ? false : null,
         knowledgeReady: null, webReady: null };
     }
-    account.lastCheckAt = this.now();
-    if (typeof health.knowledgeReady === 'boolean') account.knowledgeReady = health.knowledgeReady;
-    const healthCheck = { ...health, operation, checkedAt: new Date(account.lastCheckAt).toISOString(),
-      refreshed: Boolean(result.refreshed) };
-    if (health.sessionValid === false) account.loginFailed = true;
-    if (options.idle && health.code === 'upstream_temporary') {
-      if (this.elastic) this.elastic.congestion(account, 'upstream_error');
-      else account.cooldownUntil = this.now() + this.cooldownMs;
-    }
-    // Idle checks and failed manual checks have no successful management response to persist.
-    if (options.idle || health.code !== 'ok') await this.onAccountHealth?.(account.id, healthCheck);
+    const healthCheck = await this._recordAccountCheck(account, health, { operation, idle: options.idle, refreshed: result.refreshed });
     if (health.sessionValid === true) {
       account.loginFailed = false;
       if (account.disabledReason === 'auth_failed') {
@@ -847,6 +845,32 @@ class IMAWebAgentPool {
     if (health.code !== 'ok') throw createAccountHealthError(health.code);
     this._notifyState(account);
     return { ...this._publicAccountState(account, { includeDetails: true }), healthCheck };
+  }
+
+  async _recordAccountCheck(account, health, { operation, idle, refreshed } = {}) {
+    account.lastCheckAt = this.now();
+    if (typeof health.knowledgeReady === 'boolean') account.knowledgeReady = health.knowledgeReady;
+    const healthCheck = { ...health, operation, checkedAt: new Date(account.lastCheckAt).toISOString(),
+      refreshed: Boolean(refreshed) };
+    if (health.sessionValid === false) account.loginFailed = true;
+    if (idle && health.code === 'upstream_temporary') {
+      if (this.elastic) this.elastic.congestion(account, 'upstream_error');
+      else account.cooldownUntil = this.now() + this.cooldownMs;
+    }
+    // Idle checks and failed manual checks have no successful management response to persist.
+    if (idle || health.code !== 'ok') await this.onAccountHealth?.(account.id, healthCheck);
+    return healthCheck;
+  }
+
+  async recordCatalogAuthFailure(account, key) {
+    if (!this.accounts.includes(account) || account.disabled || account.loginFailed || account.activeRequests ||
+        account.maintenanceOperation || this.imapyKernel.key(account) !== key) return;
+    account.loginFailurePending = true;
+    try { await this._recordAccountCheck(account, { code: 'auth_rejected', sessionValid: false }, { operation: 'check' }); }
+    finally {
+      account.loginFailurePending = false;
+      this._notifyAvailability();
+    }
   }
 
   async observeKnowledge(account, knowledgeReady, credentialKey) {
@@ -1473,6 +1497,7 @@ module.exports = {
   DEFAULT_ACCOUNT_HEALTH_CHECK_TIMEOUT_MS,
   DEFAULT_ACCOUNT_MAX_CONSECUTIVE_ERRORS,
   IMAWebAgentPool,
+  accountCredentialReason,
   accountEligibility,
   matchesKnowledgeScope,
   websiteCapacity,

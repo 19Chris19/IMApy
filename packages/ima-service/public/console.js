@@ -67,6 +67,9 @@
     ima_navigation_timeout: '打不开 IMA 页面', ima_navigation_network_error: '连不上 IMA',
     knowledge_base_verification_failed: '没能确认知识库权限', qualification_failed: '登录成功，但试答没有通过',
     account_name_conflict: '已经有同名账号', account_store_unavailable: '账号没有存好', enrollment_failed: '这次扫码没有完成',
+    login_device_setup_failed: '未能启动设备信息读取，这次登录没有保存，请重新扫码',
+    login_device_context_failed: '没读到设备信息，这次登录没有保存。IMA 官网可能改版了，重扫一次还不行就等更新',
+    login_device_context_timeout: '读取设备信息超时，这次登录没有保存，请重新扫码',
     manager_unreachable: '更新程序没有回应', release_unverifiable: '新版本缺少校验信息，不能更新',
     drain_timeout: '还有问题没答完，这次没有更新', interrupted: '更新被中断', core_version_changed: '版本刚刚变了，请再看一眼',
     operation_in_progress: '已经有一次更新在进行', backup_failed: '备份没有成功',
@@ -403,7 +406,17 @@
     service_stopped: '服务意外停了', service_stopped_normally: '停机维护', storage_unavailable: '数据存不下来', no_ready_account: '没有可用账号', queue_waiting: '问题在排队', running_on_backup: '兜底账号在答', device_context_missing: '缺设备信息，重新扫码补上', login_expired: '登录失效', account_disabled: '账号停用了', account_resting: '歇着，稍后恢复', principal_unproved: '要重新扫码', catalog_unavailable: '还没读到模型',
     knowledge_base_unavailable: '看不到知识库', qualification_required: '还没试答通过', model_hidden: '默认模型没打开', model_unavailable: '没有默认模型', model_refused: 'IMA 不让它用默认模型', refresh_unconfirmed: '续期没有得到确认', account_unavailable: '账号暂时不能用' };
   const partWhy = code => PART_WHY[code] || reasonText(code);
-  const partText = (id, part) => part.ok === true ? PART_OK[id] : part.reason ? partWhy(part.reason) : part.ok === false ? '不能用' : '还没核对';
+  const CATALOG_WHY = { timeout: '超时', network: '网络不通', upstream_error: 'IMA 出错', protocol_failure: 'IMA 改了格式', auth_rejected: '登录失效' };
+  function catalogText(catalog) {
+    if (catalog?.state === 'unread') return '模型列表还没读';
+    if (catalog?.state === 'reading') return '正在读模型列表';
+    const why = CATALOG_WHY[catalog?.failureReason];
+    return why ? `模型列表没读到（${why}）${catalog.nextRetryAt ? `，${clock(catalog.nextRetryAt)} 再试` : ''}` : '';
+  }
+  const websiteCatalogText = part => part && (part.reason === 'catalog_unavailable' || part.catalog?.failureReason === 'auth_rejected')
+    ? catalogText(part.catalog) : '';
+  const partText = (id, part) => id === 'website' && websiteCatalogText(part) ||
+    (part.ok === true ? PART_OK[id] : part.reason ? partWhy(part.reason) : part.ok === false ? '不能用' : '还没核对');
   const lacksWebsite = row => row.state === 'available' && row.checks?.website?.ok === false && row.checks.knowledge?.ok === true;
   function marks(row) {
     if (!row.checks) return null;
@@ -443,7 +456,8 @@
   const CAUSES = { question: '提问时发现', check: '检查时发现', refresh: '自动续期', startup: '服务启动时' };
   function told(change) {
     const good = ['available', 'login_restored', 'renewed', 'qualified', 'device_saved', 'website_on', 'store_resumed'].includes(change.to), plain = ['added', 'service_started', 'disabled', 'resting'].includes(change.to);
-    const from = change.reason ? partWhy(change.reason) : good || change.to === 'service_started' ? '' : CAUSES[change.cause] || '';
+    const reason = change.to === 'website_off' ? CATALOG_WHY[change.reason] || partWhy(change.reason) : partWhy(change.reason);
+    const from = change.reason ? reason : good || change.to === 'service_started' ? '' : CAUSES[change.cause] || '';
     return el('li', { class: good ? 'good' : plain ? '' : 'warn' }, el('time', { title: day(change.at) }, day(change.at)),
       el('span', {}, CHANGES[change.to] || '状态变化', from && el('small', {}, from), change.taskId && el('button', { class: 'link', type: 'button', onclick: () => { closePop(); ui.find.value = change.taskId; setFilter({ q: change.taskId, account: '', status: '' }); ui.asksPart.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, '看那次提问')));
   }
@@ -526,6 +540,7 @@
     if (scan) items.unshift({ key: 'scan', sign: '', make: scanCard });
     if (!items.length) items.push({ key: 'empty', sign: board.service.state, make: () => el('div', { class: 'empty' }, board.library.configured ? '还没有账号。点“扫码添加”，用微信扫一下就行。' : '还没有填知识库编号。在服务器的配置里填好并重启，就能添加账号。') });
     patch(ui.grid, items);
+    if (scan) drawScan();
     // Times tick inside the card; only a real change replaces it.
     for (const row of rows) {
       const node = ui.grid.querySelector(`[data-key="a:${CSS.escape(row.id)}"]`);
@@ -624,15 +639,26 @@
     parts.box.classList.toggle('dead', Boolean(failed));
     if (failed) { parts.wait.textContent = '没有二维码'; parts.close.textContent = '关闭'; }
     const blocked = view?.canContinue, conflict = view?.identityConflict;
-    parts.note.textContent = failed ? `${reasonText(view?.failure?.code) || error}。${view?.commitApplied || view?.failure?.code === 'qualification_failed' ? '登录已保存，可以在账号上点“试答一题”再试。' : ''}`
-      : step === 'done' ? view.result?.complete === false ? '登录已保存，但还没全好，看下面缺什么。' : '好了，已经开始接题。'
+    const result = (step === 'done' || failed) && view?.result;
+    const liveWebsite = view?.account && board.accounts.find(row => row.id === view.account.id)?.checks?.website;
+    const website = result?.website === 'catalog_unavailable' && liveWebsite?.ok === true ? 'available' : result?.website;
+    const catalog = websiteCatalogText(liveWebsite) || (website === 'catalog_unavailable' ? catalogText(view.websiteCatalog) : '');
+    const issue = view?.deviceContextIssue;
+    const missing = result?.login === 'saved' && website !== 'available' && (issue || website === 'device_context_missing')
+      ? issue === 'device_context_save_failed'
+        ? '登录已保存，但设备信息没存上。网站还用不了，请重新扫码'
+        : '登录已保存，但没拿到设备信息。网站还用不了，请重新扫码'
+      : '';
+    const complete = result?.complete || (website === 'available' && result?.login === 'saved' && result.knowledge === 'passed');
+    parts.note.textContent = missing || (failed ? `${reasonText(view?.failure?.code) || error}。${view?.commitApplied || view?.failure?.code === 'qualification_failed' ? '登录已保存，可以在账号上点“试答一题”再试。' : ''}`
+      : step === 'done' ? result && !complete ? '登录已保存，但还没全好，看下面缺什么。' : '好了，已经开始接题。'
         : blocked ? '这个账号还看不了知识库。先在手机上加入知识库，再点继续。'
-          : conflict ? '扫码的不是原来那个微信号。' : error || (step === 'scan' && matchMedia('(pointer: coarse)').matches ? '自己的手机扫不了自己的屏幕，请用另一台手机来扫。' : '');
-    const result = (step === 'done' || failed) && view?.result, sign = JSON.stringify(result || '');
+          : conflict ? '扫码的不是原来那个微信号。' : error || (step === 'scan' && matchMedia('(pointer: coarse)').matches ? '自己的手机扫不了自己的屏幕，请用另一台手机来扫。' : ''));
+    const sign = JSON.stringify([result, website, catalog]);
     if (parts.result.dataset.sign !== sign) {
       parts.result.dataset.sign = sign;
-      parts.result.replaceChildren(...(result ? GOT.map(([id, name, good, words]) => { const value = result[id], ok = value === good;
-        return el('li', { 'data-tone': ok ? 'ok' : value === 'not_tested' ? 'rest' : 'warn' }, icon(ok ? 'yes' : value === 'not_tested' ? 'dash' : 'no'), `${name}：${words[value] || partWhy(value)}`); }) : []));
+      parts.result.replaceChildren(...(result ? GOT.map(([id, name, good, words]) => { const value = id === 'website' ? website : result[id], ok = value === good;
+        return el('li', { 'data-tone': ok ? 'ok' : value === 'not_tested' ? 'rest' : 'warn' }, icon(ok ? 'yes' : value === 'not_tested' ? 'dash' : 'no'), `${name}：${id === 'website' && !ok && catalog || words[value] || partWhy(value)}`); }) : []));
     }
     if (step === 'done') parts.close.textContent = '好';
     const key = failed ? 'failed' : blocked ? 'blocked' : conflict ? 'conflict' : '';
@@ -924,7 +950,9 @@
     const press = (label, name, onclick, kind = '') => el('button', { class: `do ${kind}`, type: 'button', 'data-hold': name, disabled: off, onclick }, label);
     const step = (title, text, act) => el('li', {}, el('span', {}, el('b', {}, title), el('small', {}, text)), act);
     const keeper = (row, i) => {
-      const unread = row.reason === 'catalog_unavailable', [tone, state] = unread ? ['rest', '还没核对'] : row.reason === 'account_resting' ? ['rest', '歇一会儿'] : KEEPS[row.state];
+      const unread = row.reason === 'catalog_unavailable';
+      const website = board.accounts.find(account => account.id === row.accountId)?.checks?.website;
+      const [tone, state] = unread ? ['rest', websiteCatalogText(website) || '模型列表还没读'] : row.reason === 'account_resting' ? ['rest', '歇一会儿'] : KEEPS[row.state];
       const facts = [row.name, row.today && (row.today.succeeded || row.today.failed) ? `今天顶上 ${row.today.succeeded} 题${row.today.failed ? `，没答成 ${row.today.failed}` : ''}` : '', row.state === 'unusable' && !unread ? row.reason === 'account_resting' ? '稍后自动恢复' : reasonText(row.reason) : row.lastTest ? `${ago(row.lastTest.at)}试答${row.lastTest.ok ? '通过' : `：${reasonText(row.lastTest.code) || '没有通过'}`}` : '还没试过'].filter(Boolean);
       return el('li', {}, el('i', { class: 'turn' }, String(i + 1)), el('span', { class: 'who-is' }, board.accounts.some(item => item.id === row.accountId) ? el('button', { class: 'link', type: 'button', 'data-hold': `who-${row.accountId}`, onclick: () => showAccount(row.accountId) }, row.accountName) : el('b', {}, row.accountName || '已删除的账号'), el('small', {}, facts.join(' · '))),
         el('span', { class: 'state', 'data-tone': tone }, state),
@@ -940,7 +968,7 @@
         step('把这个账号扫码加进来', '密钥一直留在 IMA 里，这里看不到', el('button', { class: 'do', type: 'button', 'data-hold': 'scan', disabled: scanning, onclick: event => askName(event.currentTarget) }, '扫码添加')),
         step('同步一次模型', '找到你的模型后，点一下就设为兜底', el('button', { class: 'do', type: 'button', 'data-hold': 'sync', disabled: off || !board.accounts.length, onclick: () => void readModels() }, '同步'))) : '',
       unreadable.length ? el('p', { class: 'err' }, `在“${unreadable[0].accountName}”里看到了你的模型，但格式还不认识，暂时不能用。`, el('button', { class: 'link', type: 'button', onclick: event => copy(event.currentTarget, JSON.stringify(unreadable.map(row => row.fields))) }, '复制字段名')) : '',
-      el('p', { class: backupProblem ? 'err' : 'note', role: 'status' }, backupProblem || (list.some(row => row.reason === 'catalog_unavailable') ? '服务刚启动，还没读到它的模型。点模型列表上的同步就会核对。' : '')));
+      el('p', { class: backupProblem ? 'err' : 'note', role: 'status' }, backupProblem));
     if (hold) ui.backup.querySelector(`[data-hold="${CSS.escape(hold)}"]`)?.focus({ preventScroll: true });
   }
 

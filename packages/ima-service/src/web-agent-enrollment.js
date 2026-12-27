@@ -236,6 +236,7 @@ class WebAgentEnrollmentManager {
 
   // The account is already saved. Failing here is reported, and the account honestly has no new device information.
   async _saveDeviceContext(job, auth) {
+    job.deviceContextIssue = auth.deviceContextIssue;
     if (!this.deviceContexts || !auth.deviceContext) return;
     let changed;
     try { changed = await this.deviceContexts.save(this.accountDirectory.getAccount(job.account.id).principalFingerprint, auth.deviceContext); }
@@ -368,6 +369,7 @@ class WebAgentEnrollmentManager {
         await this.accountDirectory.recordAccountHealth(job.account.id, { operation: 'check', code: 'ok', sessionValid: true, knowledgeReady: true });
       } catch { /* The login itself is saved; its state then reads "unknown". */ }
     }
+    if (!isPending(job)) return;
     if (this.onEnrolled && !job.withoutQuestion && job.knowledge !== 'passed') {
       job.testing = true;
       job.detail = '授权通过，正在执行已声明的一次知识库问答验证'; this._touch(job);
@@ -385,7 +387,6 @@ class WebAgentEnrollmentManager {
         if (!job.commitApplied) throw error;
         job.warning = job.warning || 'post_commit_update_failed';
       }
-      await this._readWebsiteCatalog(job);
       if (!isPending(job)) return;
       this._setState(job, job.knowledge === 'passed' ? 'completed' : 'failed', answeredNotSaved
         ? '登录态已保存，试答正确，但资格没有保存；请在账号列表重试，无需重新扫码' : job.warning === 'pool_sync_failed'
@@ -397,7 +398,6 @@ class WebAgentEnrollmentManager {
         ? job.account.status === 'disabled' ? '问答资格已验证，账号仍保持停用；登录态已保存' : '账号已接入，可用于知识库问答'
         : '登录态已保存，问答验证未通过，账号保持停用；请在账号列表重试，无需重新扫码');
     } else {
-      await this._readWebsiteCatalog(job);
       if (!isPending(job)) return;
       this._setState(job, 'completed', job.knowledge === 'passed'
         ? job.account.status === 'disabled' ? '登录态已保存，保留已有问答资格和停用状态' : '登录态已保存，保留已有问答资格'
@@ -631,10 +631,14 @@ class WebAgentEnrollmentManager {
       job.context.on?.('close', closed); job.page.on?.('close', closed);
     }
     if (this.deviceContexts) {
-      job.deviceLogin = await createDeviceLogin({ context, page: job.page, deviceCaptureTimeoutMs: this.deviceCaptureTimeoutMs,
-        onProgress: phase => {
-          if (phase === 'capturing_device_context' && isPending(job)) { job.detail = '已识别登录身份，正在读取本账号的设备信息'; this._touch(job); }
-        } });
+      try {
+        job.deviceLogin = await createDeviceLogin({ context, page: job.page, deviceCaptureTimeoutMs: this.deviceCaptureTimeoutMs,
+          onProgress: phase => {
+            if (phase === 'capturing_device_context' && isPending(job)) { job.detail = '已识别登录身份，正在读取本账号的设备信息'; this._touch(job); }
+          } });
+      } catch {
+        throw enrollmentError('未能启动设备信息读取，这次登录没有保存，请重新扫码', 409, { code: 'login_device_setup_failed' });
+      }
     }
     try {
       await job.page.bringToFront?.();
@@ -1001,15 +1005,6 @@ class WebAgentEnrollmentManager {
     job.updatedAt = now;
   }
 
-  async _readWebsiteCatalog(job) {
-    const kernel = this.pool.imapyKernel;
-    const account = this.pool.accounts?.find(row => row.id === job.account?.id);
-    if (!kernel?.enabled || !account || !kernel.device(account)) return;
-    // The shared catalog read owns its 10-second deadline.
-    try { await kernel.catalog(account); }
-    catch { /* A model list failure does not change the saved login or qualification. */ }
-  }
-
   _publicJob(job, now = this.now()) {
     const pool = this.pool;
     const account = pool?.accounts?.find(row => row.id === job.account?.id);
@@ -1018,7 +1013,10 @@ class WebAgentEnrollmentManager {
       const result = accountEligibility.call(pool || {}, account, 'website');
       website = result.ok ? 'available' : result.reason;
     } catch { /* A status read failure does not change the recorded outcome. */ }
-    return publicJob(job, now, website);
+    const kernel = pool?.imapyKernel;
+    const missingDevice = website === 'device_context_missing' || (job.account && account && kernel?.enabled && kernel.device && !kernel.device(account));
+    const deviceContextIssue = missingDevice ? job.deviceWarning || job.deviceContextIssue || 'device_context_missing' : null;
+    return publicJob(job, now, website, missingDevice, deviceContextIssue, kernel?.catalogStatus?.(account));
   }
 
   _recordDiagnostic(job, diagnostic) {
@@ -1624,13 +1622,14 @@ function enrollmentStep(job) {
 
 const STEP_FAILURE_CODES = new Set([
   'enrollment_expired', 'browser_closed', 'quick_login_blocked', 'pool_sync_failed',
+  'login_device_setup_failed', 'login_device_context_failed', 'login_device_context_timeout',
   'account_not_found', 'account_name_conflict', 'account_capacity_invalid',
   'account_credential_encoding_invalid', 'account_headers_invalid',
   'account_store_unavailable', 'account_store_locked', 'account_store_generation_conflict',
   'ima_navigation_timeout', 'ima_navigation_network_error', 'knowledge_base_verification_failed',
 ]);
 
-function publicJob(job, now, website) {
+function publicJob(job, now, website, missingDevice, deviceContextIssue, websiteCatalog) {
   const diagnostics = job.diagnostics || createEnrollmentDiagnostics(job.createdAt || now);
   const stageDurationsMs = { ...diagnostics.stageDurationsMs };
   if (diagnostics.currentStage) {
@@ -1643,9 +1642,11 @@ function publicJob(job, now, website) {
   const login = job.account ? 'saved' : 'not_saved';
   const knowledge = job.knowledge || 'not_tested';
   const websiteDetail = job.account && !isPending(job) && website !== 'available'
-    ? website === 'device_context_missing'
-      ? job.deviceWarning ? '设备信息没有保存成功，请重新登录该账号' : '网站默认模型缺少本账号的设备信息'
-      : website === 'catalog_unavailable' ? '网站默认模型的目录待读取' : '网站默认模型当前不可用'
+    ? missingDevice
+      ? deviceContextIssue === 'device_context_save_failed' ? '登录已保存，但设备信息没存上。网站还用不了，请重新扫码' : '登录已保存，但没拿到设备信息。网站还用不了，请重新扫码'
+      : website === 'catalog_unavailable'
+        ? websiteCatalog?.state === 'reading' ? '正在读模型列表' : websiteCatalog?.failureReason ? '模型列表没读到' : '模型列表还没读'
+        : '网站默认模型当前不可用'
     : '';
   return {
     taskId: job.id,
@@ -1657,6 +1658,8 @@ function publicJob(job, now, website) {
     identityConflict: job.state === 'identity_conflict' ? { actions: job.identityConflictActions || ['add', 'cancel'] } : null,
     state: job.state,
     result: { login, knowledge, website, complete: login === 'saved' && knowledge === 'passed' && website === 'available' },
+    ...(websiteCatalog && { websiteCatalog }),
+    ...(deviceContextIssue && { deviceContextIssue }),
     step: enrollmentStep(job),
     qrUpdatedAt: Number.isFinite(job.qrUpdatedAt) ? new Date(job.qrUpdatedAt).toISOString() : null,
     failure: job.state === 'failed' ? {

@@ -28,6 +28,7 @@ const REASONS = new Set(['auth_expired', 'auth_rejected', 'refresh_unconfirmed',
   'probe_timeout', 'probe_cancelled', 'probe_evidence_insufficient', 'probe_duplicate_request', 'pool_sync_failed',
   'protocol_failure', 'web_context_missing']);
 const CAUSES = new Set(['startup', 'account_sync', 'question', 'check', 'refresh', 'cooldown_elapsed']);
+const CATALOG_FAILURES = new Set(['timeout', 'network', 'upstream_error', 'protocol_failure', 'auth_rejected']);
 const iso = value => {
   const time = typeof value === 'number' ? value : Date.parse(value);
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
@@ -145,7 +146,7 @@ class AccountHistory {
       orderedPush(changes, row);
       this.byAccount.set(row.accountId, changes);
       this.names.set(row.accountId, row.accountName);
-      if (row.to === 'website_on' || row.to === 'website_off') this.website.set(row.accountId, row.to === 'website_on');
+      if (row.to === 'website_on' || row.to === 'website_off') this.website.set(row.accountId, row);
       if (STATES.has(row.to) || row.to === 'deleted') {
         const states = this.states.get(row.accountId) || [];
         orderedPush(states, row);
@@ -245,8 +246,15 @@ class AccountHistory {
       if (live && pool.imapyKernel?.enabled && live.maintenanceOperation !== 'qualification' &&
           !readiness?.jobs?.get(row.id)?.running && directory.persistenceReady !== false) {
         const website = accountEligibility.call(pool, live, 'website', { directory, ignoreTransient: true });
-        if (website.reason !== 'catalog_unavailable' && this.website.get(row.id) !== website.ok) {
-          note(null, website.ok ? 'website_on' : 'website_off', matches ? cause : 'account_sync', website.reason);
+        const failure = pool.imapyKernel.catalogStatus?.(live)?.failureReason;
+        const catalogFailure = website.reason === 'catalog_unavailable' && failure;
+        const previousWebsite = this.website.get(row.id);
+        const to = website.ok ? 'website_on' : 'website_off';
+        const changedCause = !website.ok && Boolean(catalogFailure) !== CATALOG_FAILURES.has(previousWebsite?.reason) &&
+          !(failure === 'auth_rejected' && website.reason === 'login_expired');
+        if ((website.reason !== 'catalog_unavailable' || catalogFailure) && (previousWebsite?.to !== to || changedCause)) {
+          note(null, to, catalogFailure ? 'check' : matches ? cause : 'account_sync',
+            catalogFailure || website.reason);
         }
       }
       if (previous?.state !== state && state === 'available' && !wasRenewed) {

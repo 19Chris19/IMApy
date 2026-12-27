@@ -38,6 +38,7 @@ function loginBrowser(userAgent = 'SyntheticBrowser/1 (Device; Test)') {
         performance: { getEntriesByType: () => (who?.modules || []).map(name => ({ name })) },
         importModule: async () => {
           signings.push(who.uid);
+          if (who.unreadableDeviceModule) return {};
           class SDK {
             async getQimei36() { return { h38: who.q36 }; }
             getUSKeySync() { return who.uskey; }
@@ -69,19 +70,31 @@ function setup(t, on, options = {}) {
   const file = path.join(directory, 'devices.json');
   const Directory = options.Directory || WebAgentAccountDirectory;
   const accountDirectory = new Directory({ storePath: path.join(directory, 'accounts.json'), keyPath: path.join(directory, 'accounts.key') });
-  const pool = { accounts: [], syncAccounts(accounts) { this.accounts = accounts.map(account => ({ ...account, client: { headers: account.headers, _fetch: options.fetch } })); } };
+  let onAvailability;
+  const pool = { accounts: [], setTimer: setTimeout, clearTimer: clearTimeout, persistenceReady: () => true,
+    onAvailability(listener) { onAvailability = listener; return () => { onAvailability = null; }; },
+    syncAccounts(accounts) {
+      this.accounts = accounts.map(account => ({ ...account, client: { headers: account.headers, _fetch: options.fetch } }));
+      onAvailability?.();
+    } };
   const kernel = new ImapyKernel({ pool, enabled: true, deviceContextPath: file });
   pool.imapyKernel = kernel;
+  kernel.startCatalogWarmup(() => false);
   const deviceContexts = on ? new DeviceContextStore({ file, validPrincipal: protocolPrincipal, onChange: () => kernel.reloadDeviceContexts() }) : null;
   const browsers = [], sessions = [];
   const manager = new WebAgentEnrollmentManager({ accountDirectory, pool, deviceContexts, deviceCaptureTimeoutMs: options.deviceCaptureTimeoutMs,
     config: { webAgent: { sharedKnowledgeBaseId: KB, browserPath: process.execPath, enrollmentTimeoutMs: 30000, enrollmentScreenshotIntervalMs: 1,
       ...(options.shareUrl ? { sharedKnowledgeBaseShareUrl: options.shareUrl } : {}) } },
-    browserLauncher: async () => { const next = loginBrowser(); browsers.push(next); return next.context; },
+    browserLauncher: async () => {
+      const next = loginBrowser();
+      if (options.failDeviceSetup) next.context.route = async () => { throw Error('synthetic private setup failure'); };
+      browsers.push(next);
+      return next.context;
+    },
     membershipVerifier: options.membershipVerifier, sleep: () => sleep(1),
     onEnrolled: options.verify && ((...args) => options.verify(accountDirectory, pool, ...args)),
     clientFactory: config => ({ async initSession() { sessions.push(config.headers['x-ima-cookie']); await options.check?.(config); } }) });
-  t.after(async () => { await manager.shutdown(); fs.rmSync(directory, { recursive: true, force: true }); });
+  t.after(async () => { kernel.stopCatalogWarmup(); await manager.shutdown(); fs.rmSync(directory, { recursive: true, force: true }); });
   const stored = () => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).accounts : [];
   return { directory, file, accountDirectory, pool, kernel, manager, browsers, sessions, stored, deviceContexts,
     async login(who, start = {}, { state = 'completed' } = {}) {
@@ -192,10 +205,32 @@ test('device capture timeout preserves the saved login and reports incomplete en
   const result = await each.login(person('A', { modules: [] }));
   assert.equal(result.state, 'completed');
   assert.deepEqual(result.result, { login: 'saved', knowledge: 'not_tested', website: 'device_context_missing', complete: false });
-  assert.match(result.detail, /设备信息/u);
+  assert.equal(result.deviceContextIssue, 'login_device_context_timeout');
+  assert.match(result.detail, /登录已保存，但没拿到设备信息。网站还用不了，请重新扫码/u);
   assert.equal(each.accountDirectory.listAccounts().length, 1);
   assert.equal(fs.existsSync(each.file), false);
   assert.doesNotMatch(JSON.stringify(result), PRIVATE);
+});
+
+test('an unreadable device module explains why the scan did not save the login', async t => {
+  const each = setup(t, true);
+  const result = await each.login(person('A', { unreadableDeviceModule: true }), {}, { state: 'failed' });
+  assert.equal(result.result.login, 'not_saved');
+  assert.equal(result.diagnostics.lastFailure.code, 'login_device_context_failed');
+  assert.equal(result.failure.code, 'login_device_context_failed');
+  assert.equal(result.error, '没读到设备信息，这次登录没有保存。IMA 官网可能改版了，重扫一次还不行就等更新');
+  assert.equal(each.accountDirectory.listAccounts().length, 0);
+});
+
+test('failure setting up device capture is distinct and does not save a login', async t => {
+  const each = setup(t, true, { failDeviceSetup: true });
+  const { taskId } = await each.manager.start({ name: 'synthetic' });
+  await until(() => each.manager.get(taskId).state === 'failed', 'device reader setup fails');
+  const result = each.manager.get(taskId);
+  assert.equal(result.failure.code, 'login_device_setup_failed');
+  assert.equal(result.result.login, 'not_saved');
+  assert.doesNotMatch(JSON.stringify(result), /synthetic private setup failure/u);
+  assert.equal(each.accountDirectory.listAccounts().length, 0);
 });
 
 for (const [name, who, code] of [
@@ -243,7 +278,8 @@ test('new sign-in: device information that cannot be saved is reported, and an u
   const result = await each.login(person('A'));
   assert.equal(result.state, 'completed'); assert.equal(result.warning, 'device_context_save_failed');
   assert.deepEqual(result.result, { login: 'saved', knowledge: 'not_tested', website: 'device_context_missing', complete: false });
-  assert.match(result.detail, /设备信息没有保存成功/u); assert.equal(each.ready('synthetic'), false);
+  assert.equal(result.deviceContextIssue, 'device_context_save_failed');
+  assert.match(result.detail, /登录已保存，但设备信息没存上。网站还用不了，请重新扫码/u); assert.equal(each.ready('synthetic'), false);
   assert.equal(fs.readFileSync(each.file, 'utf8'), 'SYNTHETIC-UNREADABLE');
 });
 
@@ -262,9 +298,11 @@ test('a passed qualification can use the default model, and a later device timeo
   const { makeUpstream } = await import('../test-support/imapy-upstream.mjs');
   const upstream = makeUpstream();
   let probes = 0;
+  let catalogReads = 0;
   let catalogFails = false;
   const each = setup(t, true, { deviceCaptureTimeoutMs: 200,
     fetch: (url, options) => {
+      catalogReads++;
       if (catalogFails) throw new Error('synthetic catalog failure');
       return upstream.fetch(url, options);
     }, async verify(directory, pool, id) {
@@ -276,21 +314,57 @@ test('a passed qualification can use the default model, and a later device timeo
     pool.syncAccounts(directory.getPoolAccounts());
     return { success: true, commitApplied: true };
   } });
-  const first = await each.login(person('A'));
+  async function completed({ taskId }) {
+    await until(() => each.manager.get(taskId).result.complete, 'catalog-backed website availability');
+    return each.manager.get(taskId);
+  }
+  const first = await completed(await each.login(person('A')));
   assert.deepEqual(first.result, { login: 'saved', knowledge: 'passed', website: 'available', complete: true });
   const deviceFile = fs.readFileSync(each.file);
-  const again = await each.login(person('A', { token: 'TOKEN-A2', modules: [] }), { reauthAccountId: first.account.id });
+  const again = await completed(await each.login(person('A', { token: 'TOKEN-A2', modules: [] }), { reauthAccountId: first.account.id }));
   assert.deepEqual(again.result, first.result);
   catalogFails = true;
   const third = await each.login(person('A', { token: 'TOKEN-A3', modules: [] }), { reauthAccountId: first.account.id });
   assert.deepEqual(third.result, { login: 'saved', knowledge: 'passed', website: 'catalog_unavailable', complete: false });
-  assert.match(third.detail, /目录待读取/u);
+  assert.match(third.detail, /模型列表还没读|正在读模型列表|模型列表没读到/u);
+  await until(() => catalogReads === 3, 'the automatic model read for the third login');
   catalogFails = false;
   await each.kernel.catalog(each.pool.accounts[0]);
   assert.deepEqual(each.manager.get(third.taskId).result, first.result);
   assert.equal(upstream.calls.filter(call => call.pathname.endsWith('/qa')).length, 0);
   assert.equal(probes, 1);
   assert.deepEqual(fs.readFileSync(each.file), deviceFile);
+});
+
+test('a scan saves the login and finishes while its model list is still being read', async t => {
+  const { makeUpstream } = await import('../test-support/imapy-upstream.mjs');
+  const upstream = makeUpstream();
+  const catalog = Promise.withResolvers();
+  let reading = false;
+  const each = setup(t, true, {
+    async fetch(url, options) {
+      assert.match(url, /\/get_models$/u);
+      reading = true;
+      await catalog.promise;
+      return upstream.fetch(url, options);
+    },
+    async verify(directory, pool, id) {
+      const { principalFingerprint, knowledgeBaseId } = directory.getAccount(id);
+      await directory.commitWebQualification(id, { principalFingerprint, contract: knowledgeAgentContractDigest(),
+        scope: createHash('sha256').update(knowledgeBaseId).digest('hex'), verifiedAt: new Date().toISOString(), requests: 1, terminals: 1 },
+      directory.webQualificationBinding(id));
+      pool.syncAccounts(directory.getPoolAccounts());
+      return { success: true, commitApplied: true };
+    },
+  });
+  let result;
+  try {
+    result = await each.login(person('A'));
+    assert.deepEqual(result.result, { login: 'saved', knowledge: 'passed', website: 'catalog_unavailable', complete: false });
+    await until(() => reading, 'automatic model read for the saved login');
+  } finally { catalog.resolve(); }
+  await until(() => each.manager.get(result.taskId).result.complete, 'website is available after the read');
+  assert.deepEqual(upstream.calls.map(row => row.pathname.split('/').at(-1)), ['get_models']);
 });
 
 for (const [name, Directory] of [['classic', WebAgentAccountDirectory], ['AIR', AirAccountDirectory]]) {

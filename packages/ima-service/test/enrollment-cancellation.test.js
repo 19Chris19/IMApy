@@ -14,6 +14,29 @@ function deferred() {
   return { promise, resolve };
 }
 
+test('an enrollment cancelled while qualification settles keeps the cancelled result', async t => {
+  const entered = deferred(), answer = deferred();
+  t.after(() => answer.resolve());
+  const f = await fixture(t, { onEnrolled: async () => {
+    entered.resolve();
+    await answer.promise;
+    return { success: true };
+  } });
+  let synced = 0, cancelled;
+  f.manager.onAccountsSynced = () => {
+    if (++synced === 2) cancelled = f.manager.cancel(f.taskId);
+  };
+  f.scan();
+  await entered.promise;
+  answer.resolve();
+  await f.job.monitorPromise;
+  assert.equal((await cancelled)?.state, 'cancelled');
+  const final = f.manager.get(f.taskId);
+  assert.equal(final.state, 'cancelled');
+  assert.equal(final.result.login, 'saved');
+  assert.equal(final.result.complete, false);
+});
+
 for (const fault of ['account-read', 'callback']) {
   test(`committed enrollment survives post-commit ${fault}`, async t => {
     const f = await fixture(t);

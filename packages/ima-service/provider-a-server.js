@@ -271,6 +271,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     healthStarted = false;
     imaWebAgentClient.stopAutoRefresh();
     lifecycle.begin();
+    app.locals.imapyKernel?.stopCatalogWarmup();
     await imaWebAgentClient.stopIdleChecks();
     // Nobody is left to finish this sign-in, and waiting for it could take minutes.
     await setupLogin?.stop().catch(() => {});
@@ -304,9 +305,16 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
       describe: { servicePort: config.port, version, revision, startedAt: new Date().toISOString() },
       actions: {
         'GET /status': status,
-        'POST /drain': () => { lifecycle.begin(); healthChanged(); void setupLogin?.stop().catch(() => {}); return status(); },
+        'POST /drain': () => {
+          lifecycle.begin();
+          app.locals.imapyKernel?.pauseCatalogWarmup();
+          healthChanged();
+          void setupLogin?.stop().catch(() => {});
+          return status();
+        },
         'POST /resume': () => {
           const ok = lifecycle.resume();
+          if (ok) app.locals.imapyKernel?.pauseCatalogWarmup(false);
           healthChanged();
           return { ...status(), ok, draining: lifecycle.draining };
         },
@@ -317,6 +325,11 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         },
       } });
   } catch (error) { await shutdown(); throw error; }
+  app.locals.imapyKernel?.startCatalogWarmup(() => {
+    const { active, queued } = lifecycle.remaining();
+    const { activeRequests, queuedRequests } = app.locals.imaQaAskQueue.stats();
+    return active || queued || activeRequests || queuedRequests;
+  });
   return { app, config, server, lifecycle, status, shutdown, stop, receiptCleanup };
 }
 

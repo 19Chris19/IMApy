@@ -184,7 +184,8 @@ test('account checks show dispatch capability and the time of each real check', 
     }
     if (name === 'device') {
       assert.deepEqual(checks.knowledge, { ok: true, reason: null, at: LOGIN_AT });
-      assert.deepEqual(checks.website, { ok: true, reason: null, at: CATALOG_AT });
+      assert.deepEqual(checks.website, { ok: true, reason: null, at: CATALOG_AT,
+        catalog: { state: 'ready', failureReason: null, failedAt: null, nextRetryAt: null } });
     }
     if (name === 'recent-answer') assert.equal(checks.knowledge.at, new Date(NOW - 1_000).toISOString());
     if (name === 'catalog-expired') assert.equal(checks.website.at, new Date(NOW - 300_001).toISOString());
