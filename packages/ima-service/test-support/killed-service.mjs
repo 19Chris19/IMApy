@@ -14,6 +14,7 @@ export const lockId = (fixture, lock = FENCE) => { const { ino, birthtimeNs } = 
 export const locks = fixture => fs.readdirSync(fixture.state).filter(name => /\.lock|starting|takeover/u.test(name));
 export async function killed(t, options) {
   const fixture = await createState(t), service = await startService(fixture, options);
+  assert.equal(service.line?.ok, true, 'the service to kill did not start: ' + service.output());
   assert.equal((await service.kill('SIGKILL')).signal, 'SIGKILL');
   return fixture;
 }

@@ -14,11 +14,13 @@ const run = promisify(execFile);
 const file = relative => fileURLToPath(new URL(relative, import.meta.url));
 const serviceSupport = '../../packages/ima-service/test-support/service-process.mjs';
 const hasService = fs.existsSync(file(serviceSupport));
+const hasDependencies = fs.existsSync(file('../../packages/ima-service/node_modules/dotenv'));
 const network = file('../helpers/service-client-network.cjs');
 const citationKey = 'context:7';
 
 test('CLI and STDIO MCP recover one service dispatch per original key after a lost receipt, a dropped stream and service restart',
-  { skip: hasService ? false : 'personal source export excludes the service process', timeout: 75000 }, async t => {
+  { skip: !hasService ? 'personal source export excludes the service process'
+    : !hasDependencies && 'needs the service\'s own dependencies; the service workflow runs it', timeout: 75000 }, async t => {
     createRequire(import.meta.url)('../helpers/own-loopback-only.cjs');
     const { createState, startService, until, environment } = await import(serviceSupport);
     const sentinel = 'SYNTHETIC-SERVICE-' + randomBytes(24).toString('hex');
