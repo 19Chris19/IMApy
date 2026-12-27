@@ -6,12 +6,13 @@ temporary=$(mktemp -d "${TMPDIR:-/tmp}/imapy-docker.XXXXXXXX")
 project="imapy-smoke-${temporary##*.}"
 project=${project,,}
 base=packages/ima-service/compose.yaml
+override=(-f "$temporary/smoke.yaml")
 export PROVIDER_IMAGE="$project:current"
 export EXPLORER_IMAGE=ghcr.io/19chris19/explorer-ai-qa-demo:v0.7.0
 
 compose() {
   docker compose --env-file /dev/null -p "$project" \
-    -f "$base" -f "$temporary/smoke.yaml" "$@"
+    -f "$base" "${override[@]}" "$@"
 }
 
 cleanup() {
@@ -94,6 +95,8 @@ compose exec -T ima-qa-web node -e '
   assert.match(fs.readFileSync("/app/LICENSE", "utf8"), /MIT License/);
   JSON.parse(fs.readFileSync("/app/source-provenance.json", "utf8"));
   assert.ok(fs.existsSync(process.env.IMA_WEB_AGENT_ACCOUNT_STORE_PATH));
+  assert.deepEqual(fs.readdirSync("/var/lib/apt/lists"), []);
+  assert.deepEqual(fs.readdirSync("/var/cache/apt/archives").filter(file => file.endsWith(".deb")), []);
   fs.writeFileSync("/app/runtime/smoke-marker", "volume persisted\n", { mode: 0o600 });
   console.log("PASS: private runtime directory, initialized account store, MIT license and provenance");
 '
@@ -115,7 +118,6 @@ cat > "$temporary/smoke.yaml" <<'YAML'
 services:
   provider-a:
     env_file: !reset []
-    ports: !override ["127.0.0.1::3000"]
     restart: "no"
     environment:
       NODE_OPTIONS: --require=/app/test-support/synthetic-ima.cjs --require=/app/test-support/synthetic-login.cjs
@@ -144,6 +146,35 @@ services:
       PROVIDER_A_API_TOKEN: synthetic-api
       PROVIDER_A_INTERNAL_SERVICE_TOKEN: synthetic-service
       PROVIDER_A_KNOWLEDGE_SCOPE_REF: ${SYNTHETIC_SCOPE:?}
+YAML
+export SYNTHETIC_SCOPE
+SYNTHETIC_SCOPE=$(printf %s SCRUBBED_LIBRARY_0 | sha256sum | cut -d' ' -f1)
+
+compose run --rm --no-deps provider-a node scripts/init-state.mjs
+compose up -d --no-deps --wait --wait-timeout 90 provider-a
+core_port=$(compose port provider-a 3000)
+[[ "$core_port" == "127.0.0.1:${PROVIDER_HOST_PORT:-3317}" ]]
+docker inspect "$(compose ps -q provider-a)" --format '{{json .NetworkSettings.Ports}}' |
+  node -e '
+    const assert = require("node:assert/strict");
+    const fs = require("node:fs");
+    const ports = JSON.parse(fs.readFileSync(0, "utf8"));
+    assert.deepEqual(Object.keys(ports), ["3000/tcp"]);
+    assert.deepEqual(ports["3000/tcp"].map(binding => binding.HostIp), ["127.0.0.1"]);
+  '
+node --require ./packages/ima-service/test-support/block-real-ima.cjs -e '
+  fetch("http://" + process.argv[1] + "/healthz", { signal: AbortSignal.timeout(5000) }).then(async response => {
+    require("node:assert/strict").equal(response.status, 200);
+    require("node:assert/strict").equal((await response.json()).ok, true);
+    console.log("PASS: production core /healthz is reachable from the host only through the loopback binding");
+  }).catch(error => { console.error(error); process.exitCode = 1; });
+' "$core_port"
+compose down --volumes
+
+cat > "$temporary/isolation.yaml" <<'YAML'
+services:
+  provider-a:
+    ports: !reset []
   gateway:
     ports: !override ["127.0.0.1::8080"]
     networks: [default, browser-access]
@@ -152,8 +183,7 @@ networks:
     internal: true
   browser-access:
 YAML
-export SYNTHETIC_SCOPE
-SYNTHETIC_SCOPE=$(printf %s SCRUBBED_LIBRARY_0 | sha256sum | cut -d' ' -f1)
+override+=(-f "$temporary/isolation.yaml")
 
 mkdir "$temporary/release"
 gh release download service-v0.9.0-alpha.3 --repo "${GITHUB_REPOSITORY:?}" \
@@ -174,21 +204,33 @@ compose run --rm --no-deps provider-a node -e '
   })().catch(error => { console.error(error); process.exitCode = 1; });
 '
 
-export SMOKE_BASE="$base" SMOKE_OVERRIDE="$temporary/smoke.yaml" SMOKE_PROJECT="$project" SMOKE_OLD_IMAGE="$old_image"
+export SMOKE_BASE="$base" SMOKE_OVERRIDE="$temporary/smoke.yaml" SMOKE_ISOLATION="$temporary/isolation.yaml"
+export SMOKE_PROJECT="$project" SMOKE_OLD_IMAGE="$old_image"
 node --require ./packages/ima-service/test-support/block-real-ima.cjs --input-type=module <<'JS'
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const { SMOKE_BASE, SMOKE_OVERRIDE, SMOKE_PROJECT, SMOKE_OLD_IMAGE, PROVIDER_IMAGE } = process.env;
+const { SMOKE_BASE, SMOKE_OVERRIDE, SMOKE_ISOLATION, SMOKE_PROJECT, SMOKE_OLD_IMAGE, PROVIDER_IMAGE } = process.env;
 const compose = (args, { image = PROVIDER_IMAGE, capture = false } = {}) => execFileSync('docker', [
-  'compose', '--env-file', '/dev/null', '-p', SMOKE_PROJECT, '-f', SMOKE_BASE, '-f', SMOKE_OVERRIDE, ...args,
+  'compose', '--env-file', '/dev/null', '-p', SMOKE_PROJECT, '-f', SMOKE_BASE, '-f', SMOKE_OVERRIDE, '-f', SMOKE_ISOLATION, ...args,
 ], { env: { ...process.env, PROVIDER_IMAGE: image }, encoding: 'utf8', stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'] })?.trim();
 const port = (name, number) => compose(['port', name, number], { capture: true });
 const control = (...args) => compose(['exec', '-T', 'provider-a', ...args]);
 const admin = { Authorization: 'Bearer synthetic-admin', 'Content-Type': 'application/json' };
-let base, core, headers, conversationId, modelSelection;
+let base, headers, conversationId, modelSelection;
+
+function coreRequest(route, { method = 'GET', body } = {}) {
+  const text = compose(['exec', '-T', 'provider-a', 'node', '-e', `
+    const [route, method, headers, body] = process.argv.slice(1);
+    fetch('http://127.0.0.1:3000' + route, {
+      method, headers: JSON.parse(headers), body, signal: AbortSignal.timeout(5000),
+    }).then(async response => console.log(JSON.stringify({ status: response.status, body: await response.json() })))
+      .catch(error => { console.error(error); process.exitCode = 1; });
+  `, route, method, JSON.stringify(admin), ...(body === undefined ? [] : [JSON.stringify(body)])], { capture: true });
+  return JSON.parse(text);
+}
 
 async function request(address, route, options, status = 200) {
   const res = await fetch(address + route, { signal: AbortSignal.timeout(15000), ...options });
@@ -208,10 +250,9 @@ async function until(label, check) {
 async function startImage(image) {
   compose(['up', '-d', '--wait', '--wait-timeout', '90'], { image });
   base = 'http://' + port('gateway', '8080');
-  core = 'http://' + port('provider-a', '3000');
   const container = compose(['ps', '-q', 'provider-a'], { capture: true });
   assert.equal(execFileSync('docker', ['inspect', '-f', '{{.Config.Image}}', container], { encoding: 'utf8' }).trim(), image);
-  await until('core never became ready', async () => (await fetch(core + '/readyz', { signal: AbortSignal.timeout(2000) })).ok);
+  await until('core never became ready', () => coreRequest('/readyz').status === 200);
   await until('gateway never became ready', async () => {
     try { return (await fetch(base + '/api/qa/health', { signal: AbortSignal.timeout(4000) })).ok; } catch { return false; }
   });
@@ -258,9 +299,9 @@ async function answer(question, { drain = false } = {}) {
   console.log(`PASS: first delta arrived before releasing the synthetic answer (${question})`);
   if (drain) {
     compose(['kill', '-s', 'SIGTERM', 'provider-a']);
-    await until('service did not enter draining', async () => {
-      const response = await fetch(core + '/readyz', { signal: AbortSignal.timeout(2000) });
-      return response.status === 503 && (await response.json()).reason === 'draining';
+    await until('service did not enter draining', () => {
+      const response = coreRequest('/readyz');
+      return response.status === 503 && response.body.reason === 'draining';
     });
   }
   control('rm', '/app/runtime/hold');
@@ -282,11 +323,13 @@ for (const route of ['/admin', '/admin.html', '/api/admin/bootstrap', '/internal
 }
 console.log('PASS: homepage and private route isolation through the gateway');
 
-const catalog = await (await request(core, '/api/admin/model-policy/refresh', { method: 'POST', headers: admin, body: '{}' })).json();
-const ref = /"modelRef":"([a-f0-9]{64})"/u.exec(JSON.stringify(catalog))?.[1];
+const catalog = coreRequest('/api/admin/model-policy/refresh', { method: 'POST', body: {} });
+assert.equal(catalog.status, 200, JSON.stringify(catalog.body));
+const ref = /"modelRef":"([a-f0-9]{64})"/u.exec(JSON.stringify(catalog.body))?.[1];
 assert.ok(ref, 'no synthetic model in catalog');
-await request(core, '/api/admin/model-policy', { method: 'PUT', headers: admin,
-  body: JSON.stringify({ defaultModelRef: ref, allowedModelRefs: [ref] }) });
+const modelPolicy = coreRequest('/api/admin/model-policy', { method: 'PUT',
+  body: { defaultModelRef: ref, allowedModelRefs: [ref] } });
+assert.equal(modelPolicy.status, 200, JSON.stringify(modelPolicy.body));
 modelSelection = { modelRef: ref, mode: 'quick' };
 const create = await request(base, '/api/qa/conversations', { method: 'POST' }, 201);
 const cookie = create.headers.get('set-cookie').split(';')[0];

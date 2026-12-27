@@ -6,6 +6,8 @@
 
 准备 amd64 或 arm64 Linux、Docker Engine、Compose v2.24.4 或更新版、域名和宿主 HTTPS 反向代理。使用 [deploy/linux/compose.yaml](../deploy/linux/compose.yaml) 和同目录的 [nginx.conf](../deploy/linux/nginx.conf)。初始资源预算为 2 核、4 GiB。核心（含 Chromium）上限 2 GiB，网站 768 MiB，网关 128 MiB。三个容器各保留至多三个 10 MiB 容器日志文件。容量与长期运行未做压力测试。
 
+含 Chromium 的核心镜像约 0.94 GB（amd64）；arm64 约 0.97 GB。这里使用 Docker 报告的镜像大小。
+
 在 `deploy/linux/` 中准备权限为 `0600` 的三个配置文件。使用经审查的镜像摘要。分别生成管理员、普通问答、内部服务和网站 Cookie 密钥。
 
 ```dotenv

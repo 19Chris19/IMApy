@@ -13,6 +13,7 @@ WORKDIR /app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends chromium \
+    && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 ENV XDG_CONFIG_HOME=/tmp/chromium-config XDG_CACHE_HOME=/tmp/chromium-cache
 

@@ -44,8 +44,8 @@
    "path": "Dockerfile",
    "sourceSha256": "e045f6f22252945cb0ec9ed35250dc1479776b96211500c556167e684e07e8cd",
    "changed": true,
-   "sha256": "3014596a9eac4ff4be01036e17c29c2e9275eef554616095527878862dd94e63",
-   "reason": "从仓库根目录构建，带上 ima-core；补运维命令；带上 ima-login；带上 ima-dispatch；在 Linux 镜像安装 Chromium 并为只读根配置临时目录"
+   "sha256": "f42928dc0166d0e73ab87f2adf4dc6c9eeb121267ff064e350d60d529a34fbc7",
+   "reason": "从仓库根目录构建，带上 ima-core；补运维命令；带上 ima-login；带上 ima-dispatch；在 Linux 镜像安装 Chromium 并为只读根配置临时目录；清理 Chromium 安装的 apt 缓存"
   },
   {
    "path": "LICENSE",
