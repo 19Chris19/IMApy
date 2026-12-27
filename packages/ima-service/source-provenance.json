@@ -37,7 +37,7 @@
    "path": "CHANGELOG.md",
    "sourceSha256": "72f86c473d6cf04139695028aea892adefe31c56c481e42566efad2fa4f86db8",
    "changed": true,
-   "sha256": "8de947306c2d5bda924c9600daf84d1b1f345a49c5ffa0ac014706213d5138ca",
+   "sha256": "3b7645d29cc46de1f7d3c2632172a8ea890b169743c05bffce106532184ddfbf",
    "reason": "加搬入记录，修正链接，去掉配套网站品牌名；更新记录；记录安装重跑、端口、令牌和约定名；记录监听地址和未填知识库 ID 的启动；记录强杀后的接管和启动中停止；记录恢复成新实例和恢复后不自动提问；记录装机引导接口；版本号改为 0.9.0-alpha.3；记录跟随官方模型的变更和离线验证范围；记录只读管理看板；模型范围调度、登录拒绝停派及账号健康证据；登记核心更新器；账号和任务双向查询及收据清理；记录调度层、兜底账号和性能测量；记录网站续接和调度兼容；记录 scoped Agent 文件卡片和断线答案恢复"
   },
   {
@@ -831,7 +831,7 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "c82af3c67997b6bd722f4d0cb1323f258ea018dd729dff8cef604bd3447d4d48",
+   "sha256": "c9222c8173b0c921352836f43aff2c559a7fb41c693de62eed8df8c32914759d",
    "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态；普通提问到达即暂停容量实测探针；支持网站任务调度和原 Session 续接的合成验收；存储恢复通知传给历史记录；服务端回答清理、助手身份和问答发送证据。"
   },
   {
@@ -845,9 +845,9 @@
   {
    "path": "src/ask-queue.js",
    "sourceSha256": "4b42df42dd96fa683d745255ac41a6ac3c5d711edb7e553a695faeac91bba4fb",
-   "sha256": "e8e9a61dabad0a4e5709a92db828e9f2ca93f454a8073cab946c04aea143c5e6",
+   "sha256": "1292f176bd21bdb28b9a8aa1b4f884c83865d8661c78a4b137bb674cfcd424d6",
    "changed": true,
-   "reason": "识别持续的执行空位等待"
+   "reason": "识别持续的执行空位等待，按同一次选择的起步间隔派发等待任务"
   },
   {
    "path": "src/async-account-directory.js",
@@ -930,7 +930,7 @@
    "path": "src/durable-qa-tasks.js",
    "sourceSha256": "d4d781e7c40d210504c4b0f6558cfc06c7b25cf132f1767109113f1c131d5f9b",
    "changed": true,
-   "sha256": "59cdc52f7c65802a1bc4730ca7bd29efddb11bed535a80347cc58358d12785d1",
+   "sha256": "e98a77c9c93291f80a796a8c8bad97b26ea1b3bd1044e7aed45f8260c23186c5",
    "reason": "改用 packages/ima-core；补运维命令；直接提问也能作为任务记录：发出前落盘，答案先存再写历史；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；接入普通持久任务的排队、查答和重启恢复；保留题计入队列容量但不阻塞停机；支持网站任务调度和原 Session 续接的合成验收；保留普通任务的原有队列准入行为；服务端回答清理、助手身份和问答发送证据。"
   },
   {
@@ -995,7 +995,7 @@
    "path": "src/ima-web-agent-pool.js",
    "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703",
    "changed": true,
-   "sha256": "ebd6fcc9dede482613082c08f181b3359f67ab5bcda58c466335ada81a1e89e4",
+   "sha256": "0fa72a5d3f7b9b0cc25e8651e08f87219ab084bfe2ebd088f001e22540593887",
    "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；提供按现有优先顺序排列的调度路线及指定路线名额；普通任务切换账号、明确区分休息和忙碌；按兜底顺序派题并保留一个实测名额；实测结果立即生效并保留全局容量限制；支持网站任务调度和原 Session 续接的合成验收；集中判断知识库和网站用途的账号状态；服务端回答清理、助手身份和问答发送证据。"
   },
   {
@@ -1690,7 +1690,10 @@
   },
   {
    "path": "test/runnable-slots.test.js",
-   "sourceSha256": "03480a660eaf0f95127aceae620e9a4acfec5229e44f689b281daa3664a43654"
+   "sourceSha256": "03480a660eaf0f95127aceae620e9a4acfec5229e44f689b281daa3664a43654",
+   "changed": true,
+   "sha256": "e7d72b9e99803f7ce3eb03db22849419379a6b7ae0960b76d4af7e4964a730dd",
+   "reason": "覆盖账号起步间隔的临界点和预留名额期间的重入与取消"
   },
   {
    "path": "test/session-affinity.test.js",

@@ -156,7 +156,21 @@ test('a killed service never repeats a sent question and continues the unsent on
   await service.finished(done.value.task.id);
   fixture.hold();
   const running = await service.submit(await service.conversation(), 'Q1'), queued = await service.submit(await service.conversation(), 'Q2');
-  await until(async () => await status(service, running.value.task.id) === 'running', 'running');
+  assert.equal(running.status, 202);
+  assert.equal(queued.status, 202);
+  const first = () => service.task(running.value.task.id).then(({ value }) => value.task);
+  try {
+    await until(async () => {
+      const { status } = await first();
+      assert.ok(status === 'queued' || status === 'running', 'Q1 stopped before the kill');
+      return status === 'running';
+    }, 'running');
+  } catch (error) {
+    const [q1, q2] = await Promise.all([first(), service.task(queued.value.task.id).then(({ value }) => value.task)]);
+    const detail = ({ status, trace } = {}) => ({ status, trace });
+    const sent = fixture.questions().map(({ question }) => /^Q[012]\b/u.exec(question)?.[0] || 'unknown');
+    throw Error(`${error.message} ${JSON.stringify({ Q1: detail(q1), Q2: detail(q2), sent })}`, { cause: error });
+  }
   assert.deepEqual(await service.kill('SIGKILL'), { code: null, signal: 'SIGKILL' });
   assert.deepEqual((await command(['status', '--config', fixture.config])).value, { ok: true, command: 'status', state: 'stopped', unclean: true });
   fixture.release();

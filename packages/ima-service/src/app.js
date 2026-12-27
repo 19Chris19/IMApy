@@ -122,6 +122,7 @@ function createApp({
     maxConcurrent: config.concurrency?.maxConcurrentAsk,
     queueLimit: config.concurrency?.queueLimit,
     applicationScheduling: config.concurrency?.applicationScheduling,
+    startSpacingNow: () => imaWebAgentClient?.now?.() ?? Date.now(),
   });
   app.locals.imaQaAskQueue = askQueue;
   if (accountDirectory?.persistenceReady !== undefined && webReadiness?.sync) {
@@ -529,8 +530,8 @@ function createApp({
           });
       const options = { signal, applicationKey: req.applicationKey, visitorKey: ownerKey, laneKey: conversationId,
           ...(!assistant?.fixed && config.qaProvider === 'ima-web-agent' && imaWebAgentClient?.tryAcquireSlot ? {
-          isRunnable: () => imaWebAgentClient.canAcquireSlot({ ...botRoutingOptions(validation.botContract, req.applicationKey, ownerKey), ...conversations.getUpstream(conversationId, ownerKey), mode: validation.botContract ? conversations.require(conversationId, ownerKey).mode : validation.retrievalPolicy || conversations.require(conversationId, ownerKey).mode || webReadiness?.mode || config.webAgent?.mode }),
-          tryAcquire: () => imaWebAgentClient.tryAcquireSlot({ ...botRoutingOptions(validation.botContract, req.applicationKey, ownerKey), ...conversations.getUpstream(conversationId, ownerKey), mode: validation.botContract ? conversations.require(conversationId, ownerKey).mode : validation.retrievalPolicy || conversations.require(conversationId, ownerKey).mode || webReadiness?.mode || config.webAgent?.mode, signal }),
+          isRunnable: startSpacingAt => imaWebAgentClient.canAcquireSlot({ ...botRoutingOptions(validation.botContract, req.applicationKey, ownerKey), ...conversations.getUpstream(conversationId, ownerKey), mode: validation.botContract ? conversations.require(conversationId, ownerKey).mode : validation.retrievalPolicy || conversations.require(conversationId, ownerKey).mode || webReadiness?.mode || config.webAgent?.mode, startSpacingAt }),
+          tryAcquire: startSpacingAt => imaWebAgentClient.tryAcquireSlot({ ...botRoutingOptions(validation.botContract, req.applicationKey, ownerKey), ...conversations.getUpstream(conversationId, ownerKey), mode: validation.botContract ? conversations.require(conversationId, ownerKey).mode : validation.retrievalPolicy || conversations.require(conversationId, ownerKey).mode || webReadiness?.mode || config.webAgent?.mode, signal, startSpacingAt }),
         } : {}) };
       if ((req.isInternalProviderADeepAsk && deepAskAsTask) || (assistant && !assistant.fixed && durableTasks?.available)) {
         const key = req.isInternalProviderADeepAsk ? String(req.get('Idempotency-Key') || '').trim() : undefined;

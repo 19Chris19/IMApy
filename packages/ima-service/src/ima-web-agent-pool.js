@@ -1145,22 +1145,27 @@ class IMAWebAgentPool {
       ? activeBackups < capacity
       : account.activeRequests < capacity && account.activeRequests - activeBackups < overall - 1)
       : account.activeRequests < capacity;
-    return hasRoom && (!this.elastic || (this.elastic.canStart(account)
-      && this.accounts.reduce((sum, row) => sum + row.activeRequests, 0) < this.elastic.config.maxGlobal));
+    if (!hasRoom || !this.elastic) return hasRoom;
+    const nextStartAt = this.elastic.state(account).nextStartAt;
+    if (nextStartAt > (options.startSpacingAt ?? this.now())) {
+      if (options.startSpacingAt !== undefined) this._scheduleAvailability(nextStartAt);
+      return false;
+    }
+    return this.accounts.reduce((sum, row) => sum + row.activeRequests, 0) < this.elastic.config.maxGlobal;
   }
 
   // A single wake-up for all accounts; no polling and no per-task timer.
-  _scheduleAvailability() {
+  _scheduleAvailability(wakeAt = Infinity) {
     if (this.schedulingClosed || (!this.elastic && !this.backupOrder().length)) return;
     const now = this.now();
-    let next = this.imapyKernel?.nextOfficialRetry?.() ?? Infinity;
+    let next = Math.min(wakeAt, this.imapyKernel?.nextOfficialRetry?.() ?? Infinity);
     for (const account of this.accounts) {
       if (account.disabled || account.maintenanceOperation ||
           account.activeRequests >= (this.elastic?.overallCapacity(account) ?? account.maxConcurrent)) continue;
       const at = Math.max(account.cooldownUntil, this.elastic?.state(account)?.nextStartAt ?? 0);
       if (at > now) next = Math.min(next, at);
     }
-    if (this.availabilityTimer && this.availabilityTimerAt === next) return;
+    if (this.availabilityTimer && (this.availabilityTimerAt === next || this.availabilityTimerAt <= now)) return;
     if (this.availabilityTimer) this.clearTimer(this.availabilityTimer);
     this.availabilityTimer = null;
     this.availabilityTimerAt = next;

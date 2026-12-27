@@ -406,8 +406,9 @@ class DurableQATasks {
           this.dispatch.situation({ ...task, attempts: [] }).routes.some(route => route.state === 'ready');
         return options;
       }
-      options.isRunnable = () => !this.dispatch.earlierTask(task) && this.accountPool.canAcquireSlot(accountOptions());
-      options.tryAcquire = () => this.accountPool.tryAcquireSlot(accountOptions());
+      options.isRunnable = startSpacingAt => !this.dispatch.earlierTask(task) &&
+        this.accountPool.canAcquireSlot({ ...accountOptions(), startSpacingAt });
+      options.tryAcquire = startSpacingAt => this.accountPool.tryAcquireSlot({ ...accountOptions(), startSpacingAt });
     }
     return options;
   }

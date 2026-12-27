@@ -89,14 +89,14 @@ class TaskDispatch {
       this.tasks.conversations.require(task.input.conversationId, task.ownerKey).turns.at(-1)?.modelSelection);
   }
 
-  situation(task) {
+  situation(task, startSpacingAt) {
     const { tasks } = this;
     const upstream = tasks.conversations.getUpstream(task.input.conversationId, task.ownerKey);
     const modelSelection = this.selection(task, upstream);
     const routes = modelSelection ? tasks.accountPool.dispatchRoutes({ modelSelection, sourceIntent: task.input.source_intent,
       kernelScopeRef: task.dispatchScopeRef,
       mode: task.input.retrieval_policy || tasks.conversations.require(task.input.conversationId, task.ownerKey).mode,
-      ...upstream }) : [];
+      ...upstream, startSpacingAt }) : [];
     const last = lastAttempt(task);
     return { now: tasks.store.now(),
       routes, held: task.held,
@@ -119,21 +119,21 @@ class TaskDispatch {
 
   queueOptions(task, plan, accountOptions) {
     const { tasks } = this;
-    const choose = () => {
+    const choose = startSpacingAt => {
       const current = tasks.store.tasks.get(task.id);
       if (!current || tasks.holding || (tasks.draining && current.held?.active) || this.earlierTask(current)) return null;
-      return decide(this.situation(current));
+      return decide(this.situation(current, startSpacingAt));
     };
     return {
-      isRunnable: () => { const choice = choose(); return choice && choice.action !== 'wait'; },
-      tryAcquire: () => {
-        const choice = choose();
+      isRunnable: startSpacingAt => { const choice = choose(startSpacingAt); return choice && choice.action !== 'wait'; },
+      tryAcquire: startSpacingAt => {
+        const choice = choose(startSpacingAt);
         if (!choice || choice.action === 'wait') return null;
         if (choice.action !== 'ask') throw REPLAN;
         const options = accountOptions();
         const current = tasks.store.tasks.get(task.id);
         Object.assign(plan, choice, { modelSelection: this.selection(current, options) });
-        return tasks.accountPool.tryAcquireSlot({ ...options, accountId: plan.accountId,
+        return tasks.accountPool.tryAcquireSlot({ ...options, accountId: plan.accountId, startSpacingAt,
           modelSelection: plan.modelSelection, sourceIntent: current.input.source_intent, kernelScopeRef: current.dispatchScopeRef,
           ...(plan.session === 'new' ? { sessionId: '', kernelVersion: undefined, kernelCheckpoint: undefined } : {}),
           dispatchKind: plan.kind });
