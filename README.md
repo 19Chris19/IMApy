@@ -34,6 +34,8 @@
 
 ## 三步跑起来
 
+> 已发布的 `v0.1.0-alpha.3` 目前扫码会失败：IMA 官网改了页面。仓库代码已修好，等下一个个人版安装包。
+
 需要 **Node.js 22**。扫码只在 macOS（Apple 芯片）加 Chrome、Edge 或 Chromium 上真实测过；
 Windows 见[安装与限制](docs/WINDOWS.md)。
 
