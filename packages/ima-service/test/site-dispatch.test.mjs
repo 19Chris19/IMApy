@@ -14,6 +14,8 @@ const { readTaskRecord } = createRequire(import.meta.url)('../src/durable-qa-jso
 const websiteRepo = process.env.IMA_TEST_WEBSITE_REPO;
 const revision = process.env.IMA_TEST_WEBSITE_REVISION || '99b7f66';
 const frontendRevision = process.env.IMA_TEST_WEBSITE_FRONTEND_REVISION || revision;
+// Newer websites declare that they can show a restarted or held answer.
+const restarts = Boolean(websiteRepo) && execFileSync('git', ['-C', websiteRepo, 'show', `${revision}:server.mjs`], { encoding: 'utf8' }).includes('answerRestart');
 const loopback = path.join(root, 'test-support/site-loopback.cjs');
 const scopeRef = createHash('sha256').update(kb).digest('hex');
 const internal = '/internal/provider-a/tasks';
@@ -172,7 +174,8 @@ test('website: metadata from a text-free 1402 does not leak into replay or histo
   assert.equal(arrivals.length, 2);
   const snapshot = await client.read(task.id);
   const history = await (await request('/api/qa/conversations/' + conversationId)).json();
-  for (const channel of [...seen, JSON.stringify(snapshot), JSON.stringify(history)]) {
+  // A website that shows restarted answers keeps the first attempt on screen until the second one is complete.
+  for (const channel of [...(restarts ? [] : seen), JSON.stringify(snapshot), JSON.stringify(history)]) {
     assert.doesNotMatch(channel, /Synthetic Source A|Synthetic stale suggestion|context:7/u);
   }
   assert.deepEqual(done.sources, []);
@@ -471,6 +474,17 @@ test('website: expired original account changes route and an empty account pool 
   assert.notEqual(arrivals[0].account, arrivals[2].account);
   assert.match(arrivals[2].question, /问：initial account/u);
   expired.add(arrivals[2].account);
+  if (restarts) {
+    const { conversationId, client, provider: { modelSelection } } = site;
+    const { task } = await client.submit({ conversationId, modelSelection, question: 'all accounts unavailable', requestId: randomUUID() });
+    await until(async () => Number.isFinite((await client.read(task.id)).task.heldAt), 'the question to be held');
+    assert.equal(arrivals.length, 4);
+    await client.cancel(task.id);
+    await until(async () => (await client.read(task.id)).task.status === 'cancelled', 'the held question to be cancelled');
+    assert.equal(arrivals.length, 4);
+    t.diagnostic('upstream sends by task: 1, 2, 1; final task was held and could be cancelled');
+    return;
+  }
   const ended = await useWebsite(site, 'all accounts unavailable');
   assert.equal(ended.task.status, 'failed');
   assert.equal(arrivals.length, 4);
