@@ -3,7 +3,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { WebAgentAccountDirectory: BaseDirectory } = require('../web-agent-account-directory');
-const { normalizeKnowledgeAgentQualification, qualificationState } = require('./knowledge-agent-qualification');
+const { normalizeKnowledgeAgentQualification, qualificationState, runtimeQualificationState } = require('./knowledge-agent-qualification');
 const { knowledgeAgentContractDigest } = require('../ima-knowledge-agent-contract');
 
 const digest = account => crypto.createHash('sha256').update(JSON.stringify(account)).digest('hex');
@@ -38,6 +38,11 @@ class AirAccountDirectory extends BaseDirectory {
         retrievalPolicyQualifications: account.runtime.retrievalPolicyQualifications || {},
         knowledgeAgentQualification: normalizeKnowledgeAgentQualification(account.runtime.knowledgeAgentQualification) };
     });
+  }
+
+  _validReauthQualification(account) {
+    return super._validReauthQualification(account) || runtimeQualificationState(account.runtime.knowledgeAgentQualification,
+      account, knowledgeAgentContractDigest(), Date.parse(this.now())) === 'qualified';
   }
 
   setRoutingLane(accountId, lane) {

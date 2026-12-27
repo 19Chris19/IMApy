@@ -1,4 +1,5 @@
 'use strict';
+const { accountEligibility, matchesKnowledgeScope } = require('./ima-web-agent-pool');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
@@ -32,12 +33,6 @@ function protocolPrincipal(value){
  if(!/^[A-Za-z0-9_-]{43}$/.test(value))return null;
  const bytes=Buffer.from(value,'base64url');if(bytes.length!==32||bytes.toString('base64url')!==value)return null;
  return createHash('sha256').update('provider-imapy-principal-v1\0'+value).digest('hex');
-}
-
-function matchesKnowledgeScope(account, scopeRef) {
-  if (scopeRef === undefined) return true;
-  const library = account.knowledgeBaseId || account.client.knowledgeBaseId;
-  return Boolean(library && createHash('sha256').update(library).digest('hex') === scopeRef);
 }
 
 // The SDK's projected sources omit raw library claims. Replay a bounded copy
@@ -186,28 +181,13 @@ class ImapyKernel {
     for (const row of previous) if (!backups.includes(row)) this.lastBackupTests.delete(row.accountId);
     this.pool._notifyAvailability?.();
   }
-  accountRouteReason(a) {
-    if (!a) return 'account_missing';
-    if (a.loginFailed) return 'login_expired';
-    if (a.disabled) return 'account_disabled';
-    if (a.knowledgeReady === false) return 'knowledge_base_unavailable';
-    if (!this.device(a)) return 'device_context_missing';
-    if (!protocolPrincipal(a.principalFingerprint)) return 'principal_unproved';
-    if (!this.baseEligible(a)) return 'account_unavailable';
-    return this.resting(a) ? 'account_resting' : null;
+  accountRouteReason(account) {
+    return accountEligibility.call(this.pool, account, 'website', { kernel: this, deviceOnly: true }).reason;
   }
-  officialStatus(a) {
+  officialStatus(account) {
     if (!this.enabled || !this.policyReady) return { ok: null, reason: 'policy_unavailable' };
-    const backup = this.policy.backups?.[0], covered = this.coveredOfficial(backup, true);
-    const ref = backup ? covered?.modelRef : this.effectivePolicy(undefined, true).defaultModelRef;
-    const reason = this.accountRouteReason(a);
-    if (reason) return { ok: false, reason };
-    const catalog = this.cached(a, true);
-    if (!catalog) return { ok: null, reason: 'catalog_unavailable' };
-    if (!ref || !catalog.models.some(m => m.modelRef === ref && m.modes.quick)) return { ok: false, reason: 'model_unavailable' };
-    if (!this.allowed(backup?.coversModelRef || ref, this.policy, covered)) return { ok: false, reason: 'model_hidden' };
-    if (this.refused(a, ref)) return { ok: false, reason: 'model_refused' };
-    return { ok: true, reason: null };
+    const result = accountEligibility.call(this.pool, account, 'website', { kernel: this, officialOnly: true, allowExpired: true });
+    return result.reason === 'catalog_unavailable' ? { ok: null, reason: result.reason } : result;
   }
   backupsStatus(today = () => null) {
     const official = this.officialModels(undefined, true);
@@ -291,10 +271,8 @@ class ImapyKernel {
     this.runningOnBackup = last?.to === 'backup_on' ? last.accountId : null;
   }
   key(account) { return createHash('sha256').update(JSON.stringify([account.id, account.principalFingerprint, account.client.credentialGeneration, account.client.headers])).digest('hex'); }
-  baseEligible(a) {
-    return !a.disabled && !a.loginFailed && a.knowledgeReady !== false && this.pool.persistenceReady?.() !== false &&
-      !a.client.pendingCredentialPersistence && !a.client.credentialWritesSuspended &&
-      (!this.pool.webReadiness || this.pool.webReadiness(a, { ignoreTransient: true }));
+  baseEligible(account) {
+    return accountEligibility.call(this.pool, account, 'knowledge', { mode: 'knowledge_agent', ignoreTransient: true }).ok;
   }
   resting(a) {
     return a.cooldownUntil > this.now() || this.pool.elastic?.state(a)?.restUntil > this.now();
@@ -367,7 +345,7 @@ class ImapyKernel {
   officialModels(accounts = this.eligibleAccounts({}), allowExpired = false) {
     const models = new Map();
     for (const a of accounts) {
-      if (!this.baseEligible(a) || !this.device(a) || !protocolPrincipal(a.principalFingerprint)) continue;
+      if (!accountEligibility.call(this.pool, a, 'website', { kernel: this, deviceOnly: true, ignoreTransient: true }).ok) continue;
       const cached = this.catalogs.get(a.id);
       if (!cached || cached.key !== this.key(a) || (!allowExpired && cached.expiresAt <= this.now())) continue;
       for (const model of cached.catalog.models) {
@@ -417,30 +395,60 @@ class ImapyKernel {
     if (rejected) this.refusedOfficial.set(key, this.now() + OFFICIAL_RETRY_MS);
     else this.refusedOfficial.delete(key);
   }
-  routes(accounts, value, web, allowExpired = false, canWait = false, allRoutes = false) {
-    if (!this.enabled || !this.policyReady) return [];
+  websiteEligibility(account, { deviceOnly = false, modelSelection, route, web = false, allowExpired = true,
+    ignoreTransient = false, ignoreElasticRest = false, officialOnly = false, catalog, collectRoutes } = {}) {
+    const denied = reason => ({ ok: false, reason });
+    if (!this.enabled || !this.policyReady) return denied('account_unavailable');
+    if (!this.device(account)) return denied('device_context_missing');
+    if (!protocolPrincipal(account.principalFingerprint)) return denied('principal_unproved');
+    if (!ignoreTransient && !ignoreElasticRest && this.resting(account)) return denied('account_resting');
+    if (deviceOnly) return { ok: true, reason: null };
+    catalog ??= this.cached(account, allowExpired);
+    if (!catalog) return denied('catalog_unavailable');
+
     const policy = this.policy, backup = policy.backups?.[0];
     const covered = this.coveredOfficial(backup, allowExpired);
-    const isCovered = backup && (value.modelRef === backup.coversModelRef || value.modelRef === covered?.modelRef);
+    const value = modelSelection || { modelRef: officialOnly && backup ? backup.coversModelRef :
+      this.effectivePolicy(undefined, allowExpired).defaultModelRef, mode: 'quick' };
+    const isCovered = Boolean(backup && (value.modelRef === backup.coversModelRef || value.modelRef === covered?.modelRef));
     const publicRef = isCovered ? backup.coversModelRef : value.modelRef;
-    if (!this.allowed(publicRef, policy, covered)) return [];
+    if (!publicRef) return denied('model_unavailable');
+    if (!this.allowed(publicRef, policy, covered)) return denied('model_hidden');
+    const officialRef = isCovered ? covered?.modelRef : value.modelRef;
+    const standby = isCovered && !officialOnly && policy.backups.find(row => row.accountId === account.id);
+    const matches = model => model?.modes?.[value.mode] && (!web || model.modes[value.mode].enable_enhancement);
+    const official = catalog.models.find(model => model.modelRef === officialRef);
+    const custom = standby && catalog.customModels?.find(model => model.modelRef === standby.modelRef);
+    const candidates = [];
+    const refused = matches(official) && this.refused(account, officialRef);
+    if (matches(official) && !refused && (!route || !route.backup && route.modelRef === officialRef)) {
+      candidates.push({ account, modelRef: officialRef, publicRef, covered: isCovered,
+        name: isCovered ? backup.coversName : official.name, backup: false, web, key: this.key(account) });
+    }
+    if (matches(custom) && (!route || route.backup && route.modelRef === custom.modelRef)) {
+      candidates.push({ account, modelRef: custom.modelRef, publicRef, name: backup.coversName,
+        backup: true, web, key: this.key(account) });
+    }
+    if (!candidates.length) return denied(refused ? 'model_refused' : 'model_unavailable');
+    collectRoutes?.(candidates);
+    return { ok: true, reason: null };
+  }
+  routes(accounts, value, web, allowExpired = false, canWait = false, allRoutes = false) {
     const routes = [], backups = [], resting = [];
-    for (const a of accounts) {
-      if (!this.baseEligible(a) || !this.device(a) || !protocolPrincipal(a.principalFingerprint) || (this.resting(a) && !canWait)) continue;
-      const pause = isCovered && this.resting(a);
-      const catalog = this.cached(a, allowExpired);
-      if (!catalog) continue;
-      const officialRef = isCovered ? covered?.modelRef : value.modelRef;
-      const official = catalog.models.find(model => model.modelRef === officialRef);
-      const standby = isCovered && policy.backups.find(row => row.accountId === a.id);
-      const custom = standby && catalog.customModels?.find(model => model.modelRef === standby.modelRef);
-      const matches = model => model?.modes?.[value.mode] && (!web || model.modes[value.mode].enable_enhancement);
-      if (matches(official) && !this.refused(a, officialRef)) (pause ? resting : routes).push({ account: a, modelRef: officialRef,
-        publicRef, covered: Boolean(isCovered), name: isCovered ? backup.coversName : official.name, backup: false, web, key: this.key(a) });
-      if (matches(custom) && (!pause || allRoutes)) backups.push({ account: a, modelRef: custom.modelRef, publicRef, name: backup.coversName, backup: true, web, key: this.key(a) });
+    for (const account of accounts) {
+      accountEligibility.call(this.pool, account, 'website', {
+        kernel: this, modelSelection: value, web, allowExpired, ignoreTransient: canWait, ignoreMaintenance: true,
+        collectRoutes: candidates => {
+          for (const candidate of candidates) {
+            const pause = (candidate.covered || candidate.backup) && this.resting(account);
+            if (candidate.backup) { if (!pause || allRoutes) backups.push(candidate); }
+            else (pause ? resting : routes).push(candidate);
+          }
+        },
+      });
     }
     if (backups.length > 1) {
-      const order = policy.backups.map(row => row.accountId);
+      const order = this.policy.backups.map(row => row.accountId);
       backups.sort((a, b) => order.indexOf(a.account.id) - order.indexOf(b.account.id));
     }
     // A rest ends by itself: with no other way open, waiting beats failing.
@@ -520,15 +528,13 @@ class ImapyKernel {
     }
     return saved.modelRef;
   }
-  accountStatus(a) {
-    const c=this.catalogs.get(a.id),contextReady=Boolean(this.device(a));
-    const catalogKnown=Boolean(c&&c.key===this.key(a));
-    const catalogCurrent=Boolean(catalogKnown&&c.expiresAt>this.now());
-    // Cache expiry requires validation on the next dispatch. It does not undo
-    // the last confirmed model support for these same account credentials.
-    const { defaultModelRef } = this.effectivePolicy(undefined, true);
-    const reason=!this.enabled?'kernel_disabled':!this.policyReady?'policy_unavailable':!this.baseEligible(a)?'account_unavailable':!protocolPrincipal(a.principalFingerprint)?'principal_unproved':!contextReady?'device_context_missing':!catalogKnown?'catalog_unavailable':!defaultModelRef?'default_not_configured':!this.routes(this.eligibleAccounts({}),{modelRef:defaultModelRef,mode:'quick'},false,true,true).some(row => row.account === a)?'default_unavailable':null;
-    return {enabled:this.enabled,contextReady,catalogCurrent,catalogRefreshRequired:catalogKnown&&!catalogCurrent,ready:reason===null,reason};
+  accountStatus(account) {
+    const current = Boolean(this.cached(account));
+    const known = Boolean(this.cached(account, true));
+    const result = accountEligibility.call(this.pool, account, 'website', { kernel: this });
+    const reason = result.reason === 'model_unavailable' ? 'default_unavailable' : result.reason;
+    return { enabled: this.enabled, contextReady: Boolean(this.device(account)), catalogCurrent: current,
+      catalogRefreshRequired: known && !current, ready: result.ok, reason };
   }
   adminStatus() {
     return { version: VERSION, enabled: this.enabled, policyReady: this.policyReady, policy: clone(this.policy), officialPolicy: this.officialPolicy(undefined, true),
@@ -645,13 +651,15 @@ class ImapyKernel {
       }
     }
     if (scopedBot && !this.device(a)) throw fault('model_device_context_missing', 503);
-    const actual = (route.backup ? modelCatalog.customModels : modelCatalog.models)?.find(m => m.modelRef === route.modelRef);
-    if (!this.baseEligible(a) || !actual?.modes[selected.mode] || (web && !actual.modes[selected.mode].enable_enhancement)) throw fault('model_selection_unavailable');
+    const stillEligible = () => accountEligibility.call(this.pool, a, 'website', {
+      kernel: this, modelSelection: requested, route, web, catalog: modelCatalog, ignoreTransient: true,
+    }).ok;
+    if (!stillEligible()) throw fault('model_selection_unavailable');
     const principal=protocolPrincipal(a.principalFingerprint);if(!principal)throw fault('model_principal_unproved');
     // getModels is fed through a cache-only adapter below; no additional model HTTP request per turn.
     const headers = this.protocolHeaders(a);
     const fetchImpl = async (url, request) => {
-      if (this.key(a) !== key || !this.baseEligible(a)) throw fault('credential_generation_stale');
+      if (this.key(a) !== key || !stillEligible()) throw fault('credential_generation_stale');
       if (new URL(url).pathname === '/cgi-bin/model_manage/get_models') {
         const models = [...modelCatalog.models, ...(modelCatalog.customModels || [])].map(m => ({ model_name: m.name, is_default: m.isDefault, is_new: m.isNew, ...m.base,
           sub_model_infos: Object.fromEntries(Object.entries(m.modes).map(([k,v]) => [k === 'quick' ? '0' : '1', v])),
@@ -660,7 +668,7 @@ class ImapyKernel {
       }
       const ask = new URL(url).pathname === '/cgi-bin/assistant/qa';
       const send = () => {
-        if (this.key(a) !== key || !this.baseEligible(a)) throw fault('credential_generation_stale');
+        if (this.key(a) !== key || !stillEligible()) throw fault('credential_generation_stale');
         if (ask) options.onDispatch?.(route.backup);
         return a.client._fetch(url, { ...request, ...(options.transportTimeouts ? { transportTimeouts: options.transportTimeouts } : {}), onActivity: options.onActivity });
       };

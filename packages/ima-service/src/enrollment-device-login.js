@@ -46,17 +46,19 @@ async function createDeviceLogin({ context, page, onProgress, deviceCaptureTimeo
     }
   };
   const cookies = timeoutMs => within(context.cookies(IMA_WEB_BASE_URL), timeoutMs);
-  const capture = login.createLoginCapture({ evaluate, cookies, onProgress, deviceCaptureTimeoutMs });
+  const capture = login.createLoginCapture({ evaluate, cookies, onProgress, deviceCaptureTimeoutMs, allowDeviceTimeout: true });
   context.on('request', request => {
     try { capture.observeRequest(request.url(), request.headers()); } catch { /* A request that cannot be read proves nothing. */ }
   });
   // Signing in never asks a question.
   await context.route?.(QA_REQUESTS, route => route.abort());
-  let done;
+  let done, deviceContext;
 
   // The person may join the knowledge base in the same window: read the current sign-in, keep the device.
   async function current() {
     const snapshot = await evaluate(login.LOGIN_SNAPSHOT_EXPRESSION, { timeoutMs: 10000 });
+    if (snapshot?.origin !== IMA_WEB_BASE_URL) throw Object.assign(new Error(), { code: 'login_device_origin_changed' });
+    if (snapshot.userAgent !== done.userAgent) throw Object.assign(new Error(), { code: 'login_device_identity_mismatch' });
     const credentials = login.captureCredentials({ cookies: await cookies(10000), accountInfo: snapshot?.accountInfo, userAgent: done.userAgent });
     if (!credentials) return null;
     if (login.principal(credentials.accountInfo) !== login.principal(done.accountInfo)) throw Object.assign(new Error(), { code: 'login_capture_conflict' });
@@ -72,9 +74,11 @@ async function createDeviceLogin({ context, page, onProgress, deviceCaptureTimeo
         let step;
         do step = await capture.next(); while (step.immediately);
         credentials = done = step.credentials;
+        if (done && !step.deviceContextMissing) {
+          deviceContext = { deviceInfo: done.deviceInfo, clientIdentity: done.clientIdentity, userAgent: done.userAgent };
+        }
       }
-      return credentials ? authFrom(credentials,
-        { deviceInfo: done.deviceInfo, clientIdentity: done.clientIdentity, userAgent: done.userAgent }) : null;
+      return credentials ? authFrom(credentials, deviceContext) : null;
     } catch (error) { throw publicError(error); }
   };
 }

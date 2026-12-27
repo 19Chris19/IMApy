@@ -196,13 +196,13 @@ function parseBoolean(rawValue) {
   return ['1', 'true', 'yes', 'on'].includes(String(rawValue || '').trim().toLowerCase());
 }
 
-// Off by default. Device information needs a file of its own; without one the switch would silently keep nothing.
 function parseEnrollmentDeviceCapture(env) {
-  if (readEnv(env, 'IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE') !== '1') return false;
-  if (!readEnv(env, 'IMA_IMAPY_DEVICE_CONTEXT_PATH')) {
+  const capture = readEnv(env, 'IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE');
+  const deviceFile = readEnv(env, 'IMA_IMAPY_DEVICE_CONTEXT_PATH');
+  if (capture === '1' && !deviceFile) {
     throw new ConfigError('IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE requires IMA_IMAPY_DEVICE_CONTEXT_PATH');
   }
-  return true;
+  return Boolean(deviceFile) && capture !== '0';
 }
 
 function parseEnum(rawValue, allowedValues, fallback) {

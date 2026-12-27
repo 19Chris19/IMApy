@@ -3,6 +3,7 @@
 const { median } = require('./capacity-measurement');
 const { STEPS, TROUBLES, LIMITS } = require('../../ima-dispatch');
 const { backupOf, answerOutcome } = require('./trail');
+const { accountEligibility } = require('./ima-web-agent-pool');
 const { operationsReadiness } = require('./operations/runtime-view');
 
 const HOUR = 3_600_000;
@@ -380,6 +381,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       service: serviceState({ hasEvidence, configured, total: rows.length, maintenance: maintenance(),
         ready: accountDirectory.persistenceReady, limit, accountsAvailable, needsAttention, onBackup: models.backups.list.some(row => row.state === 'active') }),
       capacity: { accountsAvailable, accountsTotal: rows.length, canAnswerAtOnce: hasEvidence ? limit : null,
+        ...(ready?.scopes ? { scopes: ready.scopes } : {}),
         answering: count(queue?.activeRequests), queued: queued === null || unknownToday ? null : queued + pending },
       today: { timezone: timezone(utcOffset), succeeded: unknownToday ? null : today?.counts.succeeded ?? 0,
         failed: unknownToday ? null : today?.counts.failed ?? 0,
@@ -390,9 +392,9 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       load: loadFacts(durableTasks?.store, pool, (pool?.accounts ?? []).filter(account => {
         const row = policyReady.get(account.id);
         const available = ['ready', 'busy'].includes(row?.state) || (row?.state === 'cooling' &&
-          row.imapy?.ready !== false && pool.elastic?.state(account)?.restUntil > poolTime);
-        return available && !account.disabled && !account.loginFailed && !account.maintenanceOperation &&
-          !(account.cooldownUntil > poolTime);
+          pool.elastic?.state(account)?.restUntil > poolTime && accountEligibility.call(pool, account,
+            kernel?.enabled ? 'website' : 'knowledge', { kernel, ignoreElasticRest: true }).ok);
+        return available;
       }), time, utcOffset),
       library: { configured, name: null, accessible: access.includes(true) ? true :
         access.length > 0 && access.every(value => value === false) ? false : null },

@@ -51,7 +51,11 @@ export function pack(t) {
           return { ...value, version };
         });
         if (variant === 'no-ready') {
-          edit(path.join(folder, 'src/ops/readiness.js'), source => source.replace("usable: states ?", "usable: false ?"));
+          edit(path.join(folder, 'src/ops/readiness.js'), source => {
+            const decision = "if (!stored) reasons.push('storage_unavailable');";
+            assert.ok(source.includes(decision), 'no-ready fixture must force a failed readiness check');
+            return source.replace(decision, `accounts.usable = 0;\n  ${decision}`);
+          });
         }
         if (variant === 'no-start') {
           edit(path.join(folder, 'bin/imapy-service.js'), source => source.replace('let name;\n  try {', "let name;\n  if (argv[0] === 'start') { process.exitCode = 1; return false; }\n  try {"));

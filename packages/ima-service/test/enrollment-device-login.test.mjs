@@ -1,6 +1,7 @@
-// Signing in with and without IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE. A synthetic page stands in for IMA;
+// Signing in with device capture enabled by a file or explicitly disabled. A synthetic page stands in for IMA;
 // nothing here leaves the process.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -14,7 +15,8 @@ const { WebAgentAccountDirectory } = require('../src/web-agent-account-directory
 const { WebAgentEnrollmentManager } = require('../src/web-agent-enrollment');
 const { DeviceContextStore } = require('../src/device-context-store');
 const { ImapyKernel, protocolPrincipal } = require('../src/imapy-kernel');
-const { getConfig } = require('../src/config');
+const { knowledgeAgentContractDigest } = require('../src/ima-knowledge-agent-contract');
+const { AirAccountDirectory } = require('../src/air/account-directory');
 
 const KB = 'synthetic-library', MODULE = 'https://static.ima.qq.com/assets/qimeisdk-SYNTHETIC.js';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -61,9 +63,11 @@ function loginBrowser(userAgent = 'SyntheticBrowser/1 (Device; Test)') {
 function setup(t, on, options = {}) {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ima-device-login-')));
   const file = path.join(directory, 'devices.json');
-  const accountDirectory = new WebAgentAccountDirectory({ storePath: path.join(directory, 'accounts.json'), keyPath: path.join(directory, 'accounts.key') });
-  const pool = { accounts: [], syncAccounts(accounts) { this.accounts = accounts.map(account => ({ ...account, client: {} })); } };
+  const Directory = options.Directory || WebAgentAccountDirectory;
+  const accountDirectory = new Directory({ storePath: path.join(directory, 'accounts.json'), keyPath: path.join(directory, 'accounts.key') });
+  const pool = { accounts: [], syncAccounts(accounts) { this.accounts = accounts.map(account => ({ ...account, client: { headers: account.headers, _fetch: options.fetch } })); } };
   const kernel = new ImapyKernel({ pool, enabled: true, deviceContextPath: file });
+  pool.imapyKernel = kernel;
   const deviceContexts = on ? new DeviceContextStore({ file, validPrincipal: protocolPrincipal, onChange: () => kernel.reloadDeviceContexts() }) : null;
   const browsers = [], sessions = [];
   const manager = new WebAgentEnrollmentManager({ accountDirectory, pool, deviceContexts, deviceCaptureTimeoutMs: options.deviceCaptureTimeoutMs,
@@ -71,7 +75,8 @@ function setup(t, on, options = {}) {
       ...(options.shareUrl ? { sharedKnowledgeBaseShareUrl: options.shareUrl } : {}) } },
     browserLauncher: async () => { const next = loginBrowser(); browsers.push(next); return next.context; },
     membershipVerifier: options.membershipVerifier, sleep: () => sleep(1),
-    clientFactory: config => ({ async initSession() { sessions.push(config.headers['x-ima-cookie']); } }) });
+    onEnrolled: options.verify && ((...args) => options.verify(accountDirectory, pool, ...args)),
+    clientFactory: config => ({ async initSession() { sessions.push(config.headers['x-ima-cookie']); await options.check?.(config); } }) });
   t.after(async () => { await manager.shutdown(); fs.rmSync(directory, { recursive: true, force: true }); });
   const stored = () => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).accounts : [];
   return { directory, file, accountDirectory, pool, kernel, manager, browsers, sessions, stored, deviceContexts,
@@ -79,7 +84,7 @@ function setup(t, on, options = {}) {
       const { taskId } = await manager.start({ name: 'synthetic', ...start });
       await until(() => manager.get(taskId).state === 'waiting_for_scan', 'QR code');
       browsers.at(-1).scan(who);
-      await until(() => manager.get(taskId).state === state || manager.get(taskId).state === 'failed', state);
+      await until(() => manager.get(taskId).state === state || ['failed', 'completed'].includes(manager.get(taskId).state), state);
       return manager.get(taskId);
     },
     account: name => accountDirectory.listAccounts().find(account => account.name === name),
@@ -164,8 +169,18 @@ for (const on of [false, true]) {
   });
 }
 
+test('device capture timeout preserves the saved login and reports incomplete enrollment', async t => {
+  const each = setup(t, true, { deviceCaptureTimeoutMs: 200 });
+  const result = await each.login(person('A', { modules: [] }));
+  assert.equal(result.state, 'completed');
+  assert.deepEqual(result.result, { login: 'saved', knowledge: 'not_tested', website: 'device_context_missing', complete: false });
+  assert.match(result.detail, /设备信息/u);
+  assert.equal(each.accountDirectory.listAccounts().length, 1);
+  assert.equal(fs.existsSync(each.file), false);
+  assert.doesNotMatch(JSON.stringify(result), PRIVATE);
+});
+
 for (const [name, who, code] of [
-  ['no device module', { modules: [] }, 'login_device_context_timeout'],
   ['a device that is not the one the page uses', { carrierQ36: 'Q36-ELSEWHERE' }, 'login_device_identity_mismatch'],
   ['a module from elsewhere', { modules: ['https://evil.invalid/qimeisdk-A.js'] }, 'login_device_resource_invalid'],
 ]) test(`new sign-in: ${name} saves neither account nor device information, and says so without private values`, async t => {
@@ -209,9 +224,116 @@ test('new sign-in: device information that cannot be saved is reported, and an u
   fs.writeFileSync(each.file, 'SYNTHETIC-UNREADABLE', { mode: 0o600 });
   const result = await each.login(person('A'));
   assert.equal(result.state, 'completed'); assert.equal(result.warning, 'device_context_save_failed');
+  assert.deepEqual(result.result, { login: 'saved', knowledge: 'not_tested', website: 'device_context_missing', complete: false });
   assert.match(result.detail, /设备信息没有保存成功/u); assert.equal(each.ready('synthetic'), false);
   assert.equal(fs.readFileSync(each.file, 'utf8'), 'SYNTHETIC-UNREADABLE');
 });
+
+test('an answer that could not be saved is separate from a saved login and device', async t => {
+  const each = setup(t, true, { verify: async () => ({ success: false, code: 'answered_not_saved' }) });
+  const result = await each.login(person('A'), {}, { state: 'failed' });
+  assert.equal(result.failure.code, 'answered_not_saved');
+  assert.equal(result.result.login, 'saved');
+  assert.equal(result.result.knowledge, 'answered_not_saved');
+  assert.equal(result.result.complete, false);
+  assert.equal(each.accountDirectory.listAccounts().length, 1);
+  assert.equal(each.stored().length, 1);
+});
+
+test('a passed qualification can use the default model, and a later device timeout keeps its saved device', async t => {
+  const { makeUpstream } = await import('../test-support/imapy-upstream.mjs');
+  const upstream = makeUpstream();
+  let probes = 0;
+  let catalogFails = false;
+  const each = setup(t, true, { deviceCaptureTimeoutMs: 200,
+    fetch: (url, options) => {
+      if (catalogFails) throw new Error('synthetic catalog failure');
+      return upstream.fetch(url, options);
+    }, async verify(directory, pool, id) {
+    probes++;
+    const { principalFingerprint, knowledgeBaseId } = directory.getAccount(id);
+    await directory.commitWebQualification(id, { principalFingerprint, contract: knowledgeAgentContractDigest(),
+      scope: createHash('sha256').update(knowledgeBaseId).digest('hex'), verifiedAt: new Date().toISOString(), requests: 1, terminals: 1 },
+    directory.webQualificationBinding(id));
+    pool.syncAccounts(directory.getPoolAccounts());
+    return { success: true, commitApplied: true };
+  } });
+  const first = await each.login(person('A'));
+  assert.deepEqual(first.result, { login: 'saved', knowledge: 'passed', website: 'available', complete: true });
+  const deviceFile = fs.readFileSync(each.file);
+  const again = await each.login(person('A', { token: 'TOKEN-A2', modules: [] }), { reauthAccountId: first.account.id });
+  assert.deepEqual(again.result, first.result);
+  catalogFails = true;
+  const third = await each.login(person('A', { token: 'TOKEN-A3', modules: [] }), { reauthAccountId: first.account.id });
+  assert.deepEqual(third.result, { login: 'saved', knowledge: 'passed', website: 'catalog_unavailable', complete: false });
+  assert.match(third.detail, /目录待读取/u);
+  catalogFails = false;
+  await each.kernel.catalog(each.pool.accounts[0]);
+  assert.deepEqual(each.manager.get(third.taskId).result, first.result);
+  assert.equal(upstream.calls.filter(call => call.pathname.endsWith('/qa')).length, 0);
+  assert.equal(probes, 1);
+  assert.deepEqual(fs.readFileSync(each.file), deviceFile);
+});
+
+for (const [name, Directory] of [['classic', WebAgentAccountDirectory], ['AIR', AirAccountDirectory]]) {
+  for (const status of ['available', 'auth_failed', 'disabled_by_admin', 'knowledge_base_unavailable', 'changed_library', 'changed_contract', 'pending', 'migration_pending', 'check_failed']) {
+    test(`${name} re-login: ${status} preserves qualification only after a matching login and library check`, async t => {
+      let probes = 0;
+      const each = setup(t, true, { Directory, verify: async () => { probes++; return { success: false }; },
+        check: () => { if (status === 'check_failed') throw new Error('synthetic library check failed'); } });
+      const knowledgeBaseId = status === 'changed_library' ? 'other-synthetic-library' : KB;
+      const id = 'existing';
+      each.accountDirectory.upsertCapturedAccount({ id, name: id, knowledgeBaseId,
+        headers: { 'x-ima-cookie': 'IMA-UID=UID-A; IMA-TOKEN=TOKEN-A; IMA-REFRESH-TOKEN=REFRESH-A', 'x-ima-bkn': '1' } });
+      const account = each.accountDirectory.getAccount(id);
+      const verifiedAt = new Date().toISOString();
+      const principalFingerprint = account.principalFingerprint;
+      const scope = createHash('sha256').update(knowledgeBaseId).digest('hex');
+      const contract = status === 'changed_contract' ? 'b'.repeat(64) : knowledgeAgentContractDigest();
+      if (name === 'classic') account.runtime.webQualification = { contract, scope, principalFingerprint, verifiedAt, requests: 1, terminals: 1 };
+      else account.runtime.knowledgeAgentQualification = { level: 'basic', capabilityDigest: contract,
+        knowledgeScopeRef: scope, principalFingerprint, verifiedAt, requests: 1, terminalCount: 1, passedModes: 1,
+        knowledgeSourceCount: 1, unknownSourceCount: 0 };
+      if (['auth_failed', 'disabled_by_admin', 'knowledge_base_unavailable'].includes(status)) {
+        account.runtime.disabled = true;
+        account.runtime.disabledReason = status;
+      }
+      if (status === 'pending') {
+        account.runtime.disabled = true;
+        account.runtime.disabledReason = 'pending_enrollment_qualification';
+        account.runtime.enrollmentQualificationRequired = true;
+      }
+      if (status === 'migration_pending') {
+        account.runtime.disabled = true;
+        account.runtime.disabledReason = 'migration_verification_required';
+      }
+      each.accountDirectory._writeStore();
+
+      const preserved = ['available', 'auth_failed', 'disabled_by_admin'].includes(status);
+      const result = await each.login(person('A', { token: 'TOKEN-A2' }), { reauthAccountId: id },
+        { state: preserved ? 'completed' : 'failed' });
+      assert.equal(each.sessions.length, 1);
+      assert.equal(probes, preserved || status === 'check_failed' ? 0 : 1);
+      if (status === 'check_failed') {
+        assert.match(each.accountDirectory.getPoolAccounts()[0].headers['x-ima-cookie'], /TOKEN-A;/u);
+        assert.equal(each.stored().length, 0);
+        return;
+      }
+      assert.equal(each.stored().length, 1);
+      assert.match(each.accountDirectory.getPoolAccounts()[0].headers['x-ima-cookie'], /TOKEN-A2/u);
+      if (preserved) {
+        assert.equal(result.result.knowledge, 'passed');
+        assert.equal(result.account.status, status === 'disabled_by_admin' ? 'disabled' : 'available');
+        const restarted = new Directory({ storePath: each.accountDirectory.storePath, keyPath: each.accountDirectory.keyPath });
+        const runtime = restarted.getAccount(id).runtime;
+        assert.equal((runtime.webQualification || runtime.knowledgeAgentQualification).verifiedAt, verifiedAt);
+        assert.equal(runtime.knowledgeReady, true);
+        const afterRestart = new ImapyKernel({ pool: each.pool, enabled: true, deviceContextPath: each.file });
+        assert.equal(afterRestart.device(each.pool.accounts[0]).uskey, 'USKEY-A');
+      } else assert.equal(result.result.knowledge, 'failed');
+    });
+  }
+}
 
 test('device information never appears when the objects that hold it are printed as errors or status', async t => {
   const each = setup(t, true); await each.login(person('A'));
@@ -220,13 +342,6 @@ test('device information never appears when the objects that hold it are printed
   assert.equal(each.stored().length, 1);
   await each.deviceContexts.remove(each.stored()[0].principalFingerprint);
   assert.deepEqual(each.stored(), []); assert.equal(each.ready('synthetic'), false);
-});
-
-test('the switch is off by default and refuses to start without a place to keep device information', () => {
-  const env = { IMA_QA_PROVIDER: 'ima-web-agent', IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID: KB, IMA_QA_CONVERSATION_STORE_PATH: '/synthetic/c.json' };
-  assert.equal(getConfig(env).webAgent.enrollmentDeviceCapture, false);
-  assert.throws(() => getConfig({ ...env, IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE: '1' }), /requires IMA_IMAPY_DEVICE_CONTEXT_PATH/u);
-  assert.equal(getConfig({ ...env, IMA_WEB_AGENT_ENROLLMENT_DEVICE_CAPTURE: '1', IMA_IMAPY_DEVICE_CONTEXT_PATH: '/synthetic/d.json' }).webAgent.enrollmentDeviceCapture, true);
 });
 
 test('a whole service with the switch on: deleting an account removes its device information; backup and restore carry the rest privately', async t => {
