@@ -57,7 +57,7 @@ function dockerCopyLayout(t) {
     .split('\0').filter(file => file && fs.existsSync(path.join(context, file)));
   const instructions = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8').split('\n').filter(line => /^COPY\s/u.test(line));
   const publicInputs = new Set(['packages/ima-core', 'packages/ima-login', 'packages/ima-dispatch', ...['package.json', 'package-lock.json', 'public', 'src', 'scripts',
-    'provider-a-server.js', 'module.json', 'bin', 'eval/questions.jsonl'].map(file => `packages/ima-service/${file}`)]);
+    'provider-a-server.js', 'module.json', 'bin', 'eval/questions.jsonl', 'LICENSE', 'source-provenance.json'].map(file => `packages/ima-service/${file}`)]);
   const allowed = fs.readFileSync(path.join(root, 'Dockerfile.dockerignore'), 'utf8').split('\n');
   assert.equal(allowed.find(line => line && !line.startsWith('#')), '**', 'The build context starts empty');
   for (const input of publicInputs) assert.ok(allowed.includes(`!${input}`), `Not in the build context: ${input}`);
@@ -81,6 +81,9 @@ function dockerCopyLayout(t) {
     }
   }
   assert.equal(require(path.join(directory, 'ima-dispatch')).LIMITS.sends, 2);
+  for (const file of ['LICENSE', 'source-provenance.json']) {
+    assert.deepEqual(fs.readFileSync(path.join(directory, 'app', file)), fs.readFileSync(path.join(root, file)));
+  }
   // Reuse installed dependencies only; this is COPY-layout acceptance, not an image build.
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(directory, 'app/node_modules'), 'dir');
   return path.join(directory, 'app');

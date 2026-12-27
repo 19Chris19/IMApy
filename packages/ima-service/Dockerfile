@@ -12,7 +12,7 @@ ENV NODE_ENV=production IMA_QA_RELEASE_REVISION=$SOURCE_REVISION
 WORKDIR /app
 
 COPY packages/ima-service/package.json packages/ima-service/package-lock.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev --ignore-scripts
 
 # Keep the service's sibling packages one level above /app.
 COPY packages/ima-core /ima-core
@@ -24,6 +24,10 @@ COPY packages/ima-service/scripts ./scripts
 COPY packages/ima-service/eval/questions.jsonl ./eval/questions.jsonl
 COPY packages/ima-service/provider-a-server.js packages/ima-service/module.json ./
 COPY packages/ima-service/bin ./bin
+COPY packages/ima-service/LICENSE packages/ima-service/source-provenance.json ./
+
+RUN install -d -m 0700 -o node -g node /app/runtime
+USER node
 
 EXPOSE 3000
 
