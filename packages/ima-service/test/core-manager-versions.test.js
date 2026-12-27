@@ -20,7 +20,7 @@ test('release selection trusts asset versions, requires one artifact, and respec
   const asset = version => ({ name: 'imapy-service-' + version + '.tgz', digest: 'sha256:' + '1'.repeat(64) });
   const release = (version, extra) => ({ draft: false, assets: [asset(version)], ...extra });
   const results = [release('4.0.0', { draft: true }), release('3.0.0', { assets: [asset('3.0.0'), asset('3.0.1')] }),
-    release('2.0.0-rc.1'), release('1.2.1', { tag_name: 'v9.0.0' }), release('1.2.1-beta'), release('1.2.0')];
+    release('2.0.0-rc.1'), release('1.2.1', { tag_name: 'service-v1.2.1' }), release('1.2.1-beta'), release('1.2.0')];
   assert.equal(pickRelease(results, '1.2.0').latest.version, '1.2.1');
   assert.equal(pickRelease(results, '1.2.0-alpha').latest.version, '2.0.0-rc.1');
   assert.equal(pickRelease(results, '1.2.1'), null);

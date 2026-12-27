@@ -13,7 +13,9 @@ const exec = promisify(execFile);
 const digest = value => createHash('sha256').update(value).digest('hex');
 const driver = path.join(root, 'test-support', 'manager-driver.cjs');
 const cli = path.join(root, 'bin', 'imapy-manager.js');
-export const CORE = '/api/admin/core', oldVersion = '0.9.0-alpha.1', newVersion = '0.9.0-alpha.2';
+// The archive under test is this checkout, so it plays the installed version and the next one up is the update.
+const { version: currentVersion } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+export const CORE = '/api/admin/core', oldVersion = currentVersion, newVersion = currentVersion.replace(/\d+$/u, n => Number(n) + 1);
 
 export function pack(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'manager-archive-test-'));

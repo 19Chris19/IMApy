@@ -45,7 +45,7 @@ function pickRelease(releases, current) {
     if ((!installed.pre.length && (parsed.pre.length || release.prerelease === true))
         || compareVersions(parsed, installed) <= 0 || (best && compareVersions(parsed, best.parsed) <= 0)) continue;
     const published = typeof release.published_at === 'string' ? Date.parse(release.published_at) : NaN;
-    const tag = typeof release.tag_name === 'string' && /^v?[0-9][A-Za-z0-9.+-]{0,200}$/u.test(release.tag_name) ? release.tag_name : null;
+    const tag = typeof release.tag_name === 'string' && /^(?:service-)?v?[0-9][A-Za-z0-9.+-]{0,200}$/u.test(release.tag_name) ? release.tag_name : null;
     const digest = typeof asset.digest === 'string' && asset.digest.startsWith('sha256:') ? asset.digest.slice(7) : null;
     best = {
       parsed, digest: DIGEST.test(digest || '') ? digest : null, downloadUrl: asset.browser_download_url,
