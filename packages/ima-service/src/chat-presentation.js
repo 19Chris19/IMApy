@@ -123,7 +123,7 @@ function projectData(name, data = {}) {
   if (name === 'done') {
     const { searchSummary, sources, ...rest } = data;
     const result = {};
-    for (const key of ['conversationId', 'requestId', 'source_intent', 'answer_basis', 'source_count',
+    for (const key of ['conversationId', 'requestId', 'source_intent', 'answer_basis', 'answer_origin', 'source_count',
       'knowledge_source_count', 'web_source_count', 'sourceIntent', 'answerBasis', 'sourceCount',
       'knowledgeSourceCount', 'webSourceCount', 'complete', 'interrupted']) {
       if (Object.hasOwn(rest, key)) result[key] = rest[key];

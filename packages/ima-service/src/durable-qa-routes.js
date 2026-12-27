@@ -103,13 +103,15 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         Boolean(input.botContract.sourceDecisionDigest) && !input.botContract.parallelPairRef;
       const contractFree = !input.botContract && !input.retrieval_policy && !input.source_intent && !input.knowledge_scope_ref;
       const web = input.source_intent === 'web_requested';
-      if (scope === 'internal' && defaultApps.has(applicationKey) && !input.modelSelection && (extended || contractFree)) {
+      const assistant = app.locals.assistantFor?.(input.question, input.botContract, input.source_intent);
+      if (!assistant?.fixed && scope === 'internal' && defaultApps.has(applicationKey) && !input.modelSelection && (extended || contractFree)) {
         const replay = tasks.store.find(owner, scope, key, input, applicationKey);
         if (replay) return sendTask(res, tasks.store.publicTask(replay), false);
         const conversation = conversations.require(input.conversationId, owner);
         const upstream = conversations.getUpstream(input.conversationId, owner);
         const bound = upstream.kernelVersion === VERSION;
-        const empty = !upstream.sessionId && !upstream.accountId && !upstream.kernelVersion && !conversation.turns.length;
+        const empty = !upstream.sessionId && !upstream.accountId && !upstream.kernelVersion &&
+          !conversation.turns.some(turn => turn.evidence?.answer_origin !== 'fixed_introduction');
         if (bound || (config.imapy.defaultTasksEnabled && empty &&
             (contractFree || config.imapy.defaultKnowledgeAgentTasksEnabled))) {
           req.askProtocol = 'imapy';
@@ -143,16 +145,17 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         }
       }
       const existing = input.modelSelection && tasks.store.find(req.taskOwner, scope, key, input, req.applicationKey || scope);
-      if (!dispatch && !existing && input.modelSelection) {
+      if (!assistant?.fixed && !dispatch && !existing && input.modelSelection) {
         const kernel = app.locals.imapyKernel;
         if (!kernel) throw fault('model_kernel_unavailable', 409);
         await kernel.prepare(conversations.getUpstream(input.conversationId, req.taskOwner));
       }
-      const result = tasks.submit({ ownerKey: owner, scope, applicationKey, key, input: effectiveInput, requestInput: input, dispatchScopeRef: dispatch ? configuredScope : undefined,
+      const result = tasks.submit({ ownerKey: owner, scope, applicationKey, key, input: effectiveInput, requestInput: input,
+        dispatchScopeRef: dispatch && !assistant?.fixed ? configuredScope : undefined, assistant,
       validateInput() {
         if (!validation.botContract) return;
         assertBotMode(validation.botContract, conversations.require(input.conversationId, req.taskOwner).mode);
-        assertBotPolicy(validation.botContract, botCompatibility);
+        if (!assistant?.fixed) assertBotPolicy(validation.botContract, botCompatibility);
       }, validateNew() {
         if (!effectiveInput.modelSelection && scope === 'internal' && tasks.hasUnfinishedKernelTask(input.conversationId, owner)) {
           throw fault('conversation_busy', 409);
@@ -163,9 +166,11 @@ function registerDurableQARoutes(app, { tasks, config, conversations, webReadine
         if (defaultUpstream) {
           if (conversation.activeRequest || tasks.hasUnfinishedConversation(input.conversationId, owner) ||
               JSON.stringify(defaultUpstream) !== JSON.stringify(upstream) ||
-              (!upstream.kernelVersion && conversation.turns.length)) throw fault('conversation_busy', 409);
+              (!upstream.kernelVersion && conversation.turns.some(turn => turn.evidence?.answer_origin !== 'fixed_introduction'))) throw fault('conversation_busy', 409);
           app.locals.imapyKernel.validateRequest(effectiveInput.modelSelection, upstream, web,
             effectiveInput.knowledge_scope_ref, extended ? input.retrieval_policy : undefined);
+        } else if (assistant?.fixed) {
+          // The local answer does not select or bind an upstream model.
         } else if (dispatch) {
           if (!kernel) throw fault('model_kernel_unavailable', 409);
           if (input.modelSelection) kernel.validateDispatchSelection(input.modelSelection);

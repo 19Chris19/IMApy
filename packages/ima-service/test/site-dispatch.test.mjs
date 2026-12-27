@@ -3,12 +3,14 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { startFakeIMA } from '../test-support/fake-ima.mjs';
 import { kb, sse } from '../test-support/imapy-upstream.mjs';
 import { createState, environment, expireLocks, freePort, root, sleep, startService, TOKENS, until } from '../test-support/service-process.mjs';
 
+const { readTaskRecord } = createRequire(import.meta.url)('../src/durable-qa-jsonl');
 const websiteRepo = process.env.IMA_TEST_WEBSITE_REPO;
 const revision = process.env.IMA_TEST_WEBSITE_REVISION || '99b7f66';
 const frontendRevision = process.env.IMA_TEST_WEBSITE_FRONTEND_REVISION || revision;
@@ -326,24 +328,33 @@ function addHistoryFileContent({ session }) {
 test('website: a broken upstream stream recovers the remaining answer from history with fileContent', {
   skip: !websiteRepo, timeout: 20000,
 }, async t => {
+  const displayed = 'Synthetic answer。\n\n# Details\nFinished.';
   const site = await setup(t, { settings: fast, editHistory: addHistoryFileContent,
-    beforeAnswer(_account, body, upstream) {
-      answered(body, upstream);
-      const frames = sse([['MESSAGE', { Text: 'Synthetic answer:' }]]);
+    beforeAnswer(_account, body, upstream, arrivals) {
+      const complete = answered(body, upstream);
+      if (arrivals.length > 1) return complete;
+      upstream.sessions.get(body.session_id).records.at(-1).answer =
+        'Synthetic answer。# Details\nFinished. [citation:markdown_11]';
+      const frames = sse([['MESSAGE', { Text: 'Synthetic answer' }]]);
       return new Response(frames, { headers: { 'content-type': 'text/event-stream',
         'content-length': String(Buffer.byteLength(frames) + 1), connection: 'close' } });
     },
   });
   const done = await useWebsite(site, 'recover file card history');
   assert.equal(done.task.status, 'succeeded');
-  assert.equal(done.text, answer('recover file card history'));
+  assert.equal(done.text, displayed);
   assert.equal(site.provider.arrivals.length, 1);
   assert.equal(site.provider.historyReads.length, 1);
   const snapshot = await site.client.read(done.id);
   const deltas = snapshot.snapshot.events.filter(row => row.event === 'delta').map(row => row.data.text);
-  assert.equal(deltas[0], 'Synthetic answer:');
+  assert.equal(deltas[0], 'Synthetic answer');
   assert.equal(deltas.join(''), done.text);
-  t.diagnostic('one QA, one history read; snapshot contains the original prefix and recovered suffix');
+  const follow = await useWebsite(site, 'follow up on recovered answer');
+  assert.equal(follow.text, answer('follow up on recovered answer'));
+  assert.equal(site.provider.arrivals.length, 2);
+  assert.equal(site.provider.arrivals[1].session, site.provider.arrivals[0].session);
+  assert.equal(site.provider.arrivals[1].question, 'follow up on recovered answer');
+  t.diagnostic('one upstream send recovered exactly once; follow-up uses the same Session and original question');
 });
 
 test('website: next question stays in Session after stop, reconnect and service restart', {
@@ -569,4 +580,96 @@ test('website: a live browser subscription can disconnect and reattach to the sa
   assert.equal(done.text, answer(question));
   assert.equal(provider.arrivals.length, 1);
   t.diagnostic('one upstream send; disconnected before terminal and resumed the same task');
+});
+
+test('website: an identity answer sends nothing and a prompted interrupted turn survives restart and a same-Session follow-up', {
+  skip: !websiteRepo, timeout: 30000,
+}, async t => {
+  const firstQuestion = 'read the original synthetic 자료';
+  const expected = 'Synthetic recovered answer.';
+  const assistant = { name: 'Juniper', intro: 'I help readers use these materials.' };
+  let upstreamRelease;
+  const release = new Promise(resolve => { upstreamRelease = resolve; });
+  t.after(upstreamRelease);
+  const site = await setup(t, { settings: fast, async beforeAnswer(_account, body, upstream, arrivals) {
+    if (arrivals.length !== 1) return answered(body, upstream);
+    answered(body, upstream);
+    upstream.sessions.get(body.session_id).records.at(-1).answer = expected;
+    // Record the real upstream spelling, then interrupt before any answer.
+    await release;
+    return response([['MESSAGE', { Text: expected }], ['COMPLETED', { Code: 0 }]]);
+  } });
+  const { client, provider, conversationId } = site;
+  const save = settings => provider.service.api('/api/admin/assistant', { token: TOKENS.admin, method: 'PUT', body: settings });
+  assert.equal((await save(assistant)).status, 200);
+  const requestId = randomUUID();
+  const firstIdentity = await useWebsite(site, '你是谁？', { requestId });
+  assert.equal(firstIdentity.task.status, 'succeeded');
+  assert.equal(firstIdentity.text, assistant.intro);
+  const duplicate = await useWebsite(site, '你是谁？', { requestId });
+  assert.equal(duplicate.id, firstIdentity.id);
+  const identityRecord = await client.read(firstIdentity.id);
+  assert.equal(identityRecord.snapshot.events.find(row => row.event === 'done').data.answer_basis, 'agent_general');
+  const record = id => readTaskRecord(
+    path.join(provider.fixture.values.IMA_QA_CONVERSATION_STORE_PATH + '.tasks', id + '.json'),
+    { maxFileBytes: 3 * 1024 * 1024, maxReplayBytes: 17 * 1024 * 1024 });
+  assert.equal(record(firstIdentity.id).events.find(row => row.event === 'done').data.answer_origin, 'fixed_introduction');
+  const identityTrail = await useInternal(provider).trail(firstIdentity.id);
+  assert.equal(identityTrail.sentAt, null);
+  assert.equal(identityTrail.answer_origin, 'fixed_introduction');
+  assert.equal(provider.arrivals.length, 0);
+
+  const { task } = await client.submit({ conversationId, modelSelection: provider.modelSelection,
+    question: firstQuestion, requestId: randomUUID() });
+  await until(() => provider.arrivals.length === 1, 'first prompted send recorded by upstream');
+  assert.ok(provider.arrivals[0].question.startsWith(firstQuestion + '\n'));
+  assert.match(provider.arrivals[0].question, /Juniper/u);
+  const attempt = record(task.id).attempts[0];
+  assert.equal(attempt.sentQuestion, provider.arrivals[0].question);
+  assert.equal(attempt.binding.kernelCheckpoint.attempts.at(-1).questionDigest, createHash('sha256').update(attempt.sentQuestion).digest('hex'));
+  await save({ name: 'Maple', intro: 'A different introduction.' });
+  await provider.service.kill('SIGKILL');
+  upstreamRelease();
+  await provider.restart(root);
+
+  const replay = await client.subscribe(task, { signal: AbortSignal.timeout(12000) });
+  assert.equal(replay.task.status, 'succeeded');
+  assert.equal(replay.text, expected);
+  const between = await useWebsite(site, 'Who made you?');
+  assert.equal(between.text, 'A different introduction.');
+  const follow = await useWebsite(site, 'normal same session follow-up');
+  assert.equal(follow.text, answer('normal same session follow-up'));
+  assert.equal(provider.arrivals.length, 2);
+  assert.ok(provider.historyReads.length >= 1);
+  assert.equal(provider.arrivals[1].session, provider.arrivals[0].session);
+  assert.equal(provider.arrivals[1].question, 'normal same session follow-up');
+  const story = await (await site.request('/api/qa/conversations/' + conversationId)).json();
+  assert.deepEqual(story.messages.filter(message => message.role === 'user').map(message => message.content),
+    ['你是谁？', firstQuestion, 'Who made you?', 'normal same session follow-up']);
+  assert.doesNotMatch(JSON.stringify(story), /以下是本站设置/u);
+});
+
+test('website: a new Session retry receives the notice while the original bound attempt does not', {
+  skip: !websiteRepo, timeout: 20000,
+}, async t => {
+  const assistant = { name: 'Juniper', intro: 'I help readers use these materials.' };
+  const site = await setup(t, { settings: fast, beforeAnswer(_account, body, upstream, arrivals) {
+    if (arrivals.length === 2) return response([['COMPLETED', { Code: 1402 }]]);
+    const complete = answered(body, upstream);
+    if (arrivals.length !== 3) return complete;
+    return response([['MESSAGE', { Text: 'Synthetic retried answer.' }], ['COMPLETED', { Code: 0 }]]);
+  } });
+  const { provider } = site;
+  assert.equal((await provider.service.api('/api/admin/assistant', { token: TOKENS.admin, method: 'PUT', body: assistant })).status, 200);
+  assert.equal((await useWebsite(site, 'initial ordinary question')).task.status, 'succeeded');
+  await useWebsite(site, 'What is your name?');
+  const follow = await useWebsite(site, 'normal retry question');
+  assert.equal(follow.text, 'Synthetic retried answer.');
+  assert.equal(provider.arrivals.length, 3);
+  assert.equal(provider.arrivals[1].question, 'normal retry question');
+  assert.equal(provider.arrivals[1].session, provider.arrivals[0].session);
+  assert.notEqual(provider.arrivals[2].session, provider.arrivals[1].session);
+  assert.ok(provider.arrivals[2].question.startsWith('normal retry question\n'));
+  assert.match(provider.arrivals[2].question, /Juniper/u);
+  assert.doesNotMatch(provider.arrivals[2].question, /What is your name\?/u);
 });

@@ -394,8 +394,8 @@ class IMAWebAgentPool {
     const clientOptions = {
       ...options,
       sessionId: options.sessionId || '',
-      ...(route ? { modelRoute: route, onDispatch: () => {
-        options.onDispatch?.(route.backup);
+      ...(route ? { modelRoute: route, onDispatch: (_backup, sentQuestion) => {
+        options.onDispatch?.(route.backup, sentQuestion);
         sent = true;
         taskLease.sent = true;
         this.imapyKernel.onRoutedQuestion(route, options.requestId);

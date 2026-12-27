@@ -669,7 +669,7 @@ class ImapyKernel {
       const ask = new URL(url).pathname === '/cgi-bin/assistant/qa';
       const send = () => {
         if (this.key(a) !== key || !stillEligible()) throw fault('credential_generation_stale');
-        if (ask) options.onDispatch?.(route.backup);
+        if (ask) options.onDispatch?.(route.backup, options.question.trim());
         return a.client._fetch(url, { ...request, ...(options.transportTimeouts ? { transportTimeouts: options.transportTimeouts } : {}), onActivity: options.onActivity });
       };
       const response = await (ask && !options.backupProbe && this.pool.sendAtMeasuredPace

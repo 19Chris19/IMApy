@@ -486,6 +486,7 @@ function normalizeEvidence(value) {
   return {
     source_intent: intent,
     answer_basis: basis || 'agent_general',
+    ...(raw.answer_origin === 'fixed_introduction' ? { answer_origin: raw.answer_origin } : {}),
     source_count: count('source_count'),
     knowledge_source_count: count('knowledge_source_count'),
     web_source_count: count('web_source_count'),

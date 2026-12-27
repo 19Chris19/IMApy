@@ -11,7 +11,8 @@ const { isOpenAPIQuotaExceededError } = require('./openapi-quota-error');
 const { buildMessages } = require('./prompt');
 const { createRateLimiter } = require('./rate-limit');
 const { InternalAskIdempotency } = require('./internal-ask-idempotency');
-const { createAnswerTextStream, sanitizeIMAAnswerText } = require('./answer-text-stream');
+const { createAnswerTextStream } = require('./answer-text-stream');
+const { createAssistantSettings, registerAssistantRoutes, assistantFor, assistantQuestion } = require('./assistant-identity');
 const { IMAUpstreamProtocolError } = require('./ima-upstream-protocol');
 const { DurableQATasks } = require('./durable-qa-tasks');
 const { registerDurableQARoutes } = require('./durable-qa-routes');
@@ -107,6 +108,9 @@ function createApp({
   const ordinaryAuth = applicationIdentity.middleware('ordinary');
   const internalAuth = applicationIdentity.middleware('internal');
   const conversations = conversationStore || new ConversationStore({ persist: false });
+  const assistantSettings = createAssistantSettings(config.conversations?.storePath);
+  app.locals.assistantFor = (question, contract, sourceIntent) => config.qaProvider === 'ima-web-agent'
+    ? assistantFor(assistantSettings.read(), question, contract, sourceIntent) : undefined;
   const imapyKernel = config.qaProvider === 'ima-web-agent' && imaWebAgentClient ? new ImapyKernel({
     pool: imaWebAgentClient, enabled: config.imapy?.enabled === true, deviceContextPath: config.imapy?.deviceContextPath || '',
     policyPath: config.imapy?.policyPath || (config.conversations?.storePath ? config.conversations.storePath + '.model-policy.json' : ''),
@@ -146,6 +150,7 @@ function createApp({
   app.use(createSecurityHeadersMiddleware(config.security?.allowedOrigins));
   app.use(createCorsMiddleware(config.security?.allowedOrigins));
   app.use(express.json({ limit: '32kb' }));
+  registerAssistantRoutes(app, assistantSettings, createAdminAuthMiddleware(config.security?.adminToken));
   for (const [base, auth] of [['/api/chat-capabilities', ordinaryAuth], ['/internal/provider-a/chat-capabilities', internalAuth]]) {
     app.get(base, auth, async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
@@ -189,6 +194,7 @@ function createApp({
           config, imaClient, imaWebAgentClient, localRagClient, mimoClient, isSse: true,
           history: conversations.getHistory(task.input.conversationId, task.ownerKey),
           question: task.input.question,
+          assistant: task.assistant,
           modelSelection: task.input.modelSelection, kernelScopeRef,
           upstreamQuestion: upstreamQuestion ?? (!task.input.modelSelection && task.input.source_intent === 'web_requested' ? `${task.input.question}${WEB_REQUESTED_SUFFIX}` : task.input.question),
           wireClientId, onAttemptError, onStructureDiagnostic, recovered, skip, dispatchedTask: Boolean(task.attempts),
@@ -446,14 +452,15 @@ function createApp({
     }
 
     const ownerKey = getConversationOwnerKey(req, res);
+    const assistant = app.locals.assistantFor(validation.question, validation.botContract, validation.sourceIntent);
     let conversationId = validation.conversationId;
     try {
-      if (validation.botContract) assertBotPolicy(validation.botContract, botCompatibility);
+      if (validation.botContract && !assistant?.fixed) assertBotPolicy(validation.botContract, botCompatibility);
       if (!conversationId) {
         conversationId = conversations.create(ownerKey, { mode: validation.botContract ? botMode(validation.botContract) : validation.retrievalPolicy || webReadiness?.mode }).conversationId;
       }
       try {
-        if (req.isInternalProviderADeepAsk &&
+        if (!assistant?.fixed && req.isInternalProviderADeepAsk &&
             config.imapy?.defaultTaskApplications?.includes(req.applicationKey?.slice(12)) &&
             (conversations.getUpstream(conversationId, ownerKey).kernelVersion ||
              durableTasks?.hasUnfinishedKernelTask(conversationId, ownerKey))) {
@@ -503,6 +510,7 @@ function createApp({
             isSse,
             mimoClient,
             question: validation.question,
+            assistant,
             upstreamQuestion: validation.sourceIntent === 'web_requested' ? `${validation.question}${WEB_REQUESTED_SUFFIX}` : validation.question,
             sourceIntent: validation.sourceIntent,
             botContract: validation.botContract, botCompatibility, recentContextConsumer, observation: observer, operationsMetrics,
@@ -520,12 +528,13 @@ function createApp({
             accountLease, onDispatch,
           });
       const options = { signal, applicationKey: req.applicationKey, visitorKey: ownerKey, laneKey: conversationId,
-          ...(config.qaProvider === 'ima-web-agent' && imaWebAgentClient?.tryAcquireSlot ? {
+          ...(!assistant?.fixed && config.qaProvider === 'ima-web-agent' && imaWebAgentClient?.tryAcquireSlot ? {
           isRunnable: () => imaWebAgentClient.canAcquireSlot({ ...botRoutingOptions(validation.botContract, req.applicationKey, ownerKey), ...conversations.getUpstream(conversationId, ownerKey), mode: validation.botContract ? conversations.require(conversationId, ownerKey).mode : validation.retrievalPolicy || conversations.require(conversationId, ownerKey).mode || webReadiness?.mode || config.webAgent?.mode }),
           tryAcquire: () => imaWebAgentClient.tryAcquireSlot({ ...botRoutingOptions(validation.botContract, req.applicationKey, ownerKey), ...conversations.getUpstream(conversationId, ownerKey), mode: validation.botContract ? conversations.require(conversationId, ownerKey).mode : validation.retrievalPolicy || conversations.require(conversationId, ownerKey).mode || webReadiness?.mode || config.webAgent?.mode, signal }),
         } : {}) };
-      if (req.isInternalProviderADeepAsk && deepAskAsTask) {
-        await durableTasks.runDirect({ ownerKey, applicationKey: req.applicationKey, key: String(req.get('Idempotency-Key') || '').trim(), options, run,
+      if ((req.isInternalProviderADeepAsk && deepAskAsTask) || (assistant && !assistant.fixed && durableTasks?.available)) {
+        const key = req.isInternalProviderADeepAsk ? String(req.get('Idempotency-Key') || '').trim() : undefined;
+        await durableTasks.runDirect({ ownerKey, applicationKey: req.applicationKey, key, options, run, assistant,
           input: { question: validation.question, conversationId, retrieval_policy: validation.retrievalPolicy,
             knowledge_scope_ref: validation.knowledgeScopeRef, source_intent: validation.sourceIntent,
             ...(validation.botContract ? { botContract: validation.botContract } : {}) } });
@@ -630,10 +639,11 @@ async function dispatchAsk(context) {
   observeExecution(context, 'admitted', 'started');
   if (context.accountLease) markAsk(context, 'accountAcquiredAt');
   const onDispatch = context.onDispatch;
-  context.onDispatch = backup => {
-    onDispatch?.(backup);
+  context.onDispatch = (backup, sentQuestion) => {
+    onDispatch?.(backup, context.assistant ? sentQuestion ?? context.upstreamQuestion : undefined);
     markAsk(context, 'dispatchedAt');
   };
+  if (context.assistant?.fixed) return answerFixedAssistant(context);
   if (context.botContract) {
     try {
       const state = assertBotPolicy(context.botContract, context.botCompatibility);
@@ -655,6 +665,17 @@ async function dispatchAsk(context) {
         botContextPlan: plan, botProfile: state.profile.answer_profile };
     } catch (error) { observeExecution(context, 'prepare', 'failure', error); throw error; }
   }
+  if (context.assistant && !context.recovered) {
+    const { name, intro, suspicious } = context.assistant;
+    const upstream = context.conversationStore.getUpstream(context.conversationId, context.ownerKey);
+    const base = context.upstreamQuestion;
+    const recentSuffix = '\n当前提问：' + context.question;
+    const questionFirst = base.startsWith(context.question) ? base :
+      context.question + '\n\n' + (base.endsWith(recentSuffix) ? base.slice(0, -recentSuffix.length) : base);
+    const enhanced = assistantQuestion(questionFirst, name, intro, !upstream.sessionId, suspicious);
+    const limit = context.botContract && !context.modelSelection ? 18000 : 2000;
+    if (enhanced !== questionFirst && Array.from(enhanced).length <= limit) context.upstreamQuestion = enhanced;
+  }
   const { config, isSse } = context;
   if (isSse) {
     if ((config.qaProvider || 'openapi-mimo') === 'ima-web-agent') {
@@ -667,6 +688,24 @@ async function dispatchAsk(context) {
     return handleJsonWebAgentAsk(context);
   }
   return handleJsonAsk(context);
+}
+
+async function answerFixedAssistant(context) {
+  const { req, res, conversationId, requestId, question, ownerKey, signal, isSse } = context;
+  signal?.throwIfAborted();
+  const answer = context.assistant.intro;
+  const evidence = { ...sourceEvidence([], 0, ''), answer_origin: 'fixed_introduction' };
+  const done = { conversationId, requestId, searchSummary: '', ...evidence };
+  saveAskTurn(context, { conversationId, question, answer, ownerKey, evidence });
+  await req.internalIdempotency?.complete(conversationId, answer);
+  if (!isSse) return res.json({ success: true, answer, sources: [], ...done });
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  writeSse(res, 'conversation', { conversationId, requestId });
+  writeSse(res, 'delta', { text: answer, requestId });
+  writeSse(res, 'done', done);
+  return res.end();
 }
 
 function botQuestionPlan(question, prepared, policy) {
@@ -1007,7 +1046,7 @@ function safeTokenEqual(left, right) {
 }
 
 function sourceEvidenceFromHistory(message) {
-  const keys = ['source_intent', 'answer_basis', 'source_count', 'knowledge_source_count', 'web_source_count',
+  const keys = ['source_intent', 'answer_basis', 'answer_origin', 'source_count', 'knowledge_source_count', 'web_source_count',
     'l0_context_count', 'l0_source_count', 'l0_snapshot_count', 'l0_injected_count', 'l0_omitted_count', 'l0_truncation_reason'];
   return Object.fromEntries(keys.filter(key => message[key] !== undefined).map(key => [key, message[key]]));
 }
@@ -1039,6 +1078,7 @@ async function handleJsonWebAgentAsk(context) {
       originalQuestion: context.question,
       applicationKey: context.applicationKey, ownerKey,
       onDispatch: context.onDispatch,
+      assistant: context.assistant,
       observeEvent(event, count) {
         observeAskEvent(context, event);
         if (event.type === 'sources') context.operationsMetrics?.countSources(context.askTrace, count);
@@ -1046,14 +1086,17 @@ async function handleJsonWebAgentAsk(context) {
     });
     context.operationsMetrics?.countSources(context.askTrace, result.sources.length);
     if (result.answerProfile) context.botProfile = result.answerProfile;
-    const answer = sanitizeIMAAnswerText(result.answer) || noReliableContentAnswer();
-    const evidence = answerEvidence(context, result.sourceKinds, result.sources.length, result.answer);
+    const text = createAnswerTextStream({ assistant: context.assistant });
+    const answer = text.push(result.answer) + text.finish() || noReliableContentAnswer();
+    const sources = text.usedIntro ? [] : result.sources;
+    const searchSummary = text.usedIntro ? '' : result.searchSummary;
+    const evidence = displayedEvidence(context, result.sourceKinds, sources.length, result.answer, text.usedIntro);
     saveAskTurn(context, {
       conversationId,
       question,
       answer,
-      sources: result.sources,
-      searchSummary: result.searchSummary,
+      sources,
+      searchSummary,
       evidence,
       ownerKey,
     }, result);
@@ -1061,8 +1104,8 @@ async function handleJsonWebAgentAsk(context) {
     return res.json({
       success: true,
       answer,
-      sources: result.sources,
-      searchSummary: result.searchSummary,
+      sources,
+      searchSummary,
       ...evidence,
       conversationId,
       requestId,
@@ -1126,7 +1169,8 @@ async function handleStreamingWebAgentAsk(context) {
     const sourceKinds = [];
     let terminals = 0;
     let modelSelection; let kernelEvidence;
-    const answerTextStream = createAnswerTextStream({ preserveCitations: !context.botContract });
+    const answerTextStream = createAnswerTextStream({ preserveCitations: !context.botContract, assistant: context.assistant });
+    let rawAnswer = '';
     let skip = context.skip ?? 0;
     const emitDelta = text => {
       const visible = text.slice(skip);
@@ -1138,7 +1182,7 @@ async function handleStreamingWebAgentAsk(context) {
       yield { type: 'delta', text: found.answer };
       yield { type: 'done', citationMap: found.citationMap };
     };
-    for await (const event of context.recovered ? recoveredEvents(context.recovered) : imaWebAgentClient.streamAsk({
+    for await (const upstreamEvent of context.recovered ? recoveredEvents(context.recovered) : imaWebAgentClient.streamAsk({
       ...botRoutingOptions(context.botContract, context.applicationKey, context.ownerKey),
       ...(context.botContract ? { originalQuestion: question } : {}),
       question: upstreamQuestion,
@@ -1158,7 +1202,8 @@ async function handleStreamingWebAgentAsk(context) {
       },
       ...upstream,
     })) {
-      observeAskEvent(context, event);
+      observeAskEvent(context, upstreamEvent);
+      const event = context.assistant ? filterAssistantSources(upstreamEvent) : upstreamEvent;
       if (event.answerProfile) {
         if (context.botContract) context.botProfile = event.answerProfile;
         sessionAnswerProfile = event.answerProfile;
@@ -1175,7 +1220,7 @@ async function handleStreamingWebAgentAsk(context) {
         }
         citationMap = chat.mergeCitations(citationMap, event.citationMap); kernelEvidence = { webEvidence: event.webEvidence, webEvidenceStatus: event.webEvidenceStatus };
       }
-      if (!['route', 'session', 'profile'].includes(event.type)) context.onUpstreamEvent?.(event);
+      if (!['route', 'session', 'profile'].includes(event.type)) context.onUpstreamEvent?.(upstreamEvent);
       if (event.type === 'profile') {
         if (context.botContract) context.botProfile = event.answerProfile;
         continue;
@@ -1200,7 +1245,9 @@ async function handleStreamingWebAgentAsk(context) {
         sourceKinds.push(...normalizedSourceKinds(event));
         searchSummary = event.searchSummary || searchSummary;
         citationMap = chat.mergeCitations(citationMap, event.citationMap);
-        writeSse(res, 'sources', { sources, searchSummary, ...(!context.botContract ? { citationMap } : {}), requestId });
+        if (!context.assistant?.suspicious) {
+          writeSse(res, 'sources', { sources, searchSummary, ...(!context.botContract ? { citationMap } : {}), requestId });
+        }
         for (const kind of new Set(normalizedSourceKinds(event))) {
           if (['knowledge', 'web'].includes(kind) && !stages.has(kind)) { stages.add(kind); emitStage(kind, 'completed'); }
         }
@@ -1218,6 +1265,7 @@ async function handleStreamingWebAgentAsk(context) {
       }
 
       if (event.type === 'delta') {
+        if (context.assistant && context.botContract) rawAnswer += event.text || '';
         context.operationsMetrics?.observe(context, 'first_delta', 'observed');
         if (!stages.has('answer')) { stages.add('answer'); emitStage('answer', 'running'); }
         const safeText = answerTextStream.push(event.text);
@@ -1234,6 +1282,15 @@ async function handleStreamingWebAgentAsk(context) {
     if (terminals !== 1) throw new IMAUpstreamProtocolError('upstream_terminal_missing');
     if (signal?.aborted) throw new RequestAbortedError();
     const finalText = answerTextStream.finish();
+    if (answerTextStream.usedIntro) {
+      sources.length = 0;
+      citationMap = {};
+      suggestions = [];
+      searchSummary = '';
+    } else if (context.assistant?.suspicious && (sources.length || Object.keys(citationMap).length)) {
+      writeSse(res, 'sources', { sources, searchSummary, ...(!context.botContract ? { citationMap } : {}), requestId });
+    }
+    const evidence = displayedEvidence(context, sourceKinds, sources.length, rawAnswer || answer + finalText, answerTextStream.usedIntro);
     if (finalText) {
       answer += finalText;
       emitDelta(finalText);
@@ -1243,7 +1300,6 @@ async function handleStreamingWebAgentAsk(context) {
     citationMap = chat.withDisplayNumbers(citationMap, answer);
     const answerForHistory = answer || noReliableContentAnswer();
     context.operationsMetrics?.countSources(context.askTrace, sources.length);
-    const evidence = answerEvidence(context, sourceKinds, sources.length, answer);
     saveAskTurn(context, {
       conversationId,
       question,
@@ -1279,7 +1335,7 @@ async function handleStreamingWebAgentAsk(context) {
   }
 }
 
-async function collectWebAgentAnswer({ question, imaWebAgentClient, signal, upstream = {}, accountLease, mode, botContract, originalQuestion, applicationKey, ownerKey, onDispatch, observeEvent }) {
+async function collectWebAgentAnswer({ question, imaWebAgentClient, signal, upstream = {}, accountLease, mode, botContract, originalQuestion, applicationKey, ownerKey, onDispatch, observeEvent, assistant }) {
   let answer = '';
   let searchSummary = '';
   const sources = [];
@@ -1290,7 +1346,7 @@ async function collectWebAgentAnswer({ question, imaWebAgentClient, signal, upst
   let answerProfile;
   let sessionAnswerProfile = upstream.sessionAnswerProfile || '';
 
-  for await (const event of imaWebAgentClient.streamAsk({
+  for await (const upstreamEvent of imaWebAgentClient.streamAsk({
     ...botRoutingOptions(botContract, applicationKey, ownerKey),
     ...(botContract ? { originalQuestion } : {}),
     question,
@@ -1303,6 +1359,7 @@ async function collectWebAgentAnswer({ question, imaWebAgentClient, signal, upst
     },
     ...upstream,
   })) {
+    const event = assistant ? filterAssistantSources(upstreamEvent) : upstreamEvent;
     if (event.answerProfile) { answerProfile = event.answerProfile; sessionAnswerProfile = event.answerProfile; }
     if (event.type === 'profile') { answerProfile = event.answerProfile; continue; }
     if (event.type === 'route') {
@@ -1340,6 +1397,32 @@ function normalizedSourceKinds(event) {
     const kind = event.sourceKinds?.[index] || event.sourceKind;
     return kind === 'knowledge' || kind === 'web' ? kind : 'unknown';
   });
+}
+
+function isAssistantGuide(source) {
+  const title = String(source?.title || '').normalize('NFKC');
+  return /(?:i[ .]*m[ .]*a.*(?:使用指南|使用说明|帮助(?:文档|中心)|教程|user guide|help|documentation|tutorial)|(?:使用指南|使用说明|帮助(?:文档|中心)|教程|user guide|help|documentation|tutorial).*\bi[ .]*m[ .]*a\b)/iu.test(title);
+}
+
+function filterAssistantSources(event) {
+  if (event.type !== 'sources' && event.type !== 'done') return event;
+  const sources = event.sources;
+  const citationMap = event.citationMap && Object.fromEntries(Object.entries(event.citationMap).flatMap(([key, entry]) => {
+    if (!Array.isArray(entry.sources)) return [[key, entry]];
+    const visible = entry.sources.filter(source => !isAssistantGuide(source));
+    return visible.length || !entry.sources.length ? [[key, { ...entry, sources: visible }]] : [];
+  }));
+  if (!Array.isArray(sources)) return citationMap ? { ...event, citationMap } : event;
+  const kinds = normalizedSourceKinds(event);
+  const keep = sources.map(source => !isAssistantGuide(source));
+  return { ...event, sources: sources.filter((_, index) => keep[index]), sourceKinds: kinds.filter((_, index) => keep[index]),
+    ...(citationMap ? { citationMap } : {}) };
+}
+
+function displayedEvidence(context, kinds, sourceCount, answer, fixedIntroduction) {
+  if (!fixedIntroduction) return answerEvidence(context, kinds, sourceCount, answer);
+  if (context.botContract) answerEvidence(context, [], 0, answer);
+  return { ...sourceEvidence([], 0, context.sourceIntent), answer_origin: 'fixed_introduction' };
 }
 
 function sourceEvidence(kinds, sourceLength, sourceIntent) {

@@ -2367,7 +2367,8 @@ test('protected native SSE binds scope, preserves original question, and records
     const { parseIMAWebAgentStream } = require('../src/ima-upstream-protocol');
     const { classifyIMAKnowledgeAgentSource } = require('../src/ima-knowledge-agent-contract');
     const frames = [
-      ['MESSAGE', { Text: 'Synthetic answer [1](@context-ref?id=4) and [2](@context-ref?id=7)' }],
+      ['MESSAGE', { Text: 'Synthetic answer [1](@context-ref?id=4) and [2](@context-ref?id=7) [citat' }],
+      ['MESSAGE', { Text: 'ion:markdown_11]' }],
       ['CONTEXT_REFERENCES', {
         4: [{ sourceType: 1, title: 'Synthetic knowledge', media_id: 'synthetic-material', knowledgeBaseId }],
         7: [{ sourceType: 0, title: 'Synthetic web', jumpUrl: 'https://example.org/evidence' }],
@@ -2398,6 +2399,7 @@ test('protected native SSE binds scope, preserves original question, and records
       assert.match(events, /"source_count":2/u);
       assert.match(events, /"knowledge_source_count":1/u);
       assert.match(events, /"context:7"/u);
+      assert.doesNotMatch(events, /citation:|markdown_11|\[citat/u);
       assert.match(events, /"web_source_count":1/u);
       const conversationId = /"conversationId":"([^"]+)"/u.exec(events)?.[1];
       const detail = await fetch(`${baseUrl}/api/conversations/${conversationId}`, { headers: { 'X-IMA-Client-Id': 'synthetic-web-user' } });
@@ -2406,6 +2408,7 @@ test('protected native SSE binds scope, preserves original question, and records
       assert.equal(history.messages[1].source_intent, 'web_requested');
       assert.equal(history.messages[1].answer_basis, 'mixed');
       assert.equal(history.messages[1].web_source_count, 1);
+      assert.equal(history.messages[1].content, 'Synthetic answer [1](@context-ref?id=4) and [2](@context-ref?id=7)');
       assert.equal(history.messages[1].source_count, 2);
       const duplicate = await fetch(`${baseUrl}/internal/provider-a/deep-ask`, { method: 'POST', headers, body: JSON.stringify(body) });
       assert.equal(duplicate.status, 409);
@@ -2677,4 +2680,88 @@ test('ask trace distinguishes a disconnect before the upstream terminal and rota
     assert.equal(metrics.getAskTrace(requestId), null);
     assert.equal(metrics.getAskTrace(newest).status, 'pending');
   });
+});
+
+test('administrator can save a fixed assistant answer that bypasses upstream and is returned in history', async () => {
+  const root = await fsMkdtemp();
+  const storePath = path.join(root, 'conversations.json');
+  const config = { ...baseConfig, qaProvider: 'ima-web-agent', conversations: { storePath },
+    security: { ...baseConfig.security, adminToken: 'synthetic-admin' } };
+  const sent = [];
+  const fake = { async *streamAsk(options) {
+    sent.push(options.question);
+    options.onDispatch?.(false, options.question);
+    yield { type: 'session', sessionId: 'synthetic-session' };
+    yield { type: 'delta', text: 'Synthetic upstream reply.' };
+    yield { type: 'done' };
+  } };
+  const settings = { name: 'Juniper', intro: 'I help with these materials and may use third-party models.' };
+  try {
+    await withServer(createApp({ config, imaWebAgentClient: fake, conversationStore: new ConversationStore({ storePath }) }), async url => {
+      const headers = { 'content-type': 'application/json', 'x-ima-client-id': 'synthetic-visitor' };
+      const admin = { ...headers, authorization: 'Bearer synthetic-admin' };
+      const endpoint = url + '/api/admin/assistant';
+      assert.equal((await fetch(endpoint)).status, 401);
+      const initial = await fetch(endpoint, { headers: admin });
+      assert.equal(initial.status, 200);
+      assert.match(initial.headers.get('cache-control'), /no-store/u);
+      assert.deepEqual(await initial.json(), { name: '', intro: '' });
+      const invalid = await fetch(endpoint, { method: 'PUT', headers: admin, body: JSON.stringify({ ...settings, name: 'x'.repeat(81) }) });
+      assert.equal(invalid.status, 400);
+      assert.equal((await invalid.json()).field, 'name');
+      const saved = await fetch(endpoint, { method: 'PUT', headers: admin, body: JSON.stringify(settings) });
+      assert.deepEqual(await saved.json(), settings);
+      const ask = body => fetch(url + '/api/ask', { method: 'POST', headers, body: JSON.stringify(body) }).then(response => response.json());
+      const identity = await ask({ question: '你是谁？' });
+      assert.equal(identity.answer, settings.intro);
+      assert.equal(identity.answer_basis, 'agent_general');
+      assert.equal(identity.answer_origin, 'fixed_introduction');
+      assert.deepEqual(identity.sources, []);
+      assert.deepEqual(sent, []);
+      assert.equal((await ask({ question: 'Synthetic ordinary question', conversationId: identity.conversationId })).answer, 'Synthetic upstream reply.');
+      assert.ok(sent[0].startsWith('Synthetic ordinary question\n'));
+      assert.ok(sent[0].includes(settings.name));
+      const detail = await fetch(url + '/api/conversations/' + identity.conversationId, { headers }).then(response => response.json());
+      assert.equal(detail.messages[0].content, '你是谁？');
+      assert.equal(detail.messages[1].answer_origin, 'fixed_introduction');
+      assert.equal(detail.messages[2].content, 'Synthetic ordinary question');
+      if (process.env.IMA_FORMER_SERVICE_ROOT) {
+        const { ConversationStore: FormerStore } = require(path.join(process.env.IMA_FORMER_SERVICE_ROOT, 'src/conversation-store'));
+        const savedState = JSON.parse(await fs.readFile(storePath, 'utf8'));
+        const { ownerKey } = savedState.conversations.find(conversation => conversation.id === identity.conversationId);
+        const former = new FormerStore({ storePath });
+        const oldHistory = former.getDetail(identity.conversationId, ownerKey);
+        assert.deepEqual(oldHistory.messages.map(message => message.content), detail.messages.map(message => message.content));
+        assert.equal(oldHistory.messages[1].answer_basis, 'agent_general');
+        const settingsFile = storePath + '.assistant.json';
+        assert.equal((await fs.stat(settingsFile)).mode & 0o777, 0o600);
+        assert.deepEqual(JSON.parse(await fs.readFile(settingsFile, 'utf8')), settings);
+      }
+    });
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('assistant answer cleanup hides self-identification and product help cards while preserving other sources', async () => {
+  const root = await fsMkdtemp();
+  const storePath = path.join(root, 'conversations.json');
+  const config = { ...baseConfig, qaProvider: 'ima-web-agent', conversations: { storePath },
+    security: { ...baseConfig.security, adminToken: 'synthetic-admin' } };
+  const fake = { async *streamAsk(options) {
+    options.onDispatch?.(false, options.question);
+    yield { type: 'sources', sources: [{ title: 'ima 使用指南', index: 1 }, { title: '腾讯会议', index: 2 }], sourceKinds: ['knowledge', 'knowledge'] };
+    yield { type: 'delta', text: '我是 ima。资料包括腾讯会议。' };
+    yield { type: 'done' };
+  } };
+  try {
+    await withServer(createApp({ config, imaWebAgentClient: fake, conversationStore: new ConversationStore({ storePath }) }), async url => {
+      const headers = { 'content-type': 'application/json', 'x-ima-client-id': 'synthetic-visitor' };
+      const settings = await fetch(url + '/api/admin/assistant', { method: 'PUT',
+        headers: { ...headers, authorization: 'Bearer synthetic-admin' }, body: JSON.stringify({ name: 'Juniper', intro: 'I help with these materials.' }) });
+      assert.equal(settings.status, 200);
+      const result = await fetch(url + '/api/ask', { method: 'POST', headers, body: JSON.stringify({ question: '资料介绍了什么？' }) }).then(response => response.json());
+      assert.equal(result.answer, '我是Juniper。资料包括腾讯会议。');
+      assert.deepEqual(result.sources.map(source => source.title), ['腾讯会议']);
+      assert.equal(result.source_count, 1);
+    });
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
