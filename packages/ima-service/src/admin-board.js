@@ -297,7 +297,47 @@ function serviceState({ hasEvidence, configured, total, maintenance, ready, limi
   return { state: 'ok', reasons: [] };
 }
 
-function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kernel, durableTasks,
+function accountChecks({ row, source, account, observed, verifying, pool, kernel, directory, webReadiness }) {
+  const health = row.health || {};
+  const runtime = source.runtime || {};
+  const lastCheckCode = health.last_check_code ?? runtime.lastCheckCode;
+  const lastCheckAt = instant(health.last_check_at ?? runtime.lastCheckAt);
+  const options = { directory, kernel, lastCheckCode, ignoreTransient: true };
+  const eligible = (purpose, mode) => webReadiness?.eligibility
+    ? webReadiness.eligibility(account, purpose, { ...options, mode })
+    : accountEligibility.call(pool || {}, account, purpose, { ...options, mode });
+  const knowledge = eligible('knowledge', webReadiness?.mode);
+  const website = eligible('website', 'knowledge_agent');
+  const activeFailure = pool?.refreshJournal?.unconfirmed(row.id) || lastCheckCode === 'refresh_unconfirmed'
+    ? 'refresh_unconfirmed' : observed?.state === 'needs_login' || knowledge.reason === 'login_expired'
+      || ['auth_expired', 'auth_rejected'].includes(lastCheckCode) ? 'login_expired' : null;
+  const loginChecked = health.session_valid ?? runtime.sessionValid;
+  const failureAt = instant(observed?.loginFailedAt) ||
+    (['auth_expired', 'auth_rejected', 'refresh_unconfirmed'].includes(lastCheckCode) ? lastCheckAt : null);
+  const loginAt = [instant(observed?.evidence?.at), loginChecked === true ? lastCheckAt : null]
+    .filter(Boolean).sort().at(-1) ?? null;
+  const login = { ok: activeFailure ? false : loginChecked === true || loginAt ? true : null,
+    reason: activeFailure, at: activeFailure ? failureAt : loginAt };
+
+  const proofAt = webReadiness?.qualified?.(account) ? instant(webReadiness.verifiedAt?.(account)) : null;
+  const checkedKnowledge = Boolean(proofAt || health.knowledge_ready === true || observed?.evidence?.kind === 'answer');
+  const knowledgeAt = [proofAt, health.knowledge_ready === true ? lastCheckAt : null,
+    observed?.evidence?.kind === 'answer' ? instant(observed.evidence.at) : null].filter(Boolean).sort().at(-1) ?? null;
+  const project = (result, at, unverified) => ({ ok: unverified ? null : result.ok, reason: result.reason, at: unverified ? null : at });
+  const blockedAt = reason => reason === 'login_expired' || reason === 'refresh_unconfirmed' ? failureAt
+    : reason === 'knowledge_base_unavailable' && lastCheckCode === reason ? lastCheckAt : null;
+  const qualifying = result => result.reason === 'qualification_required' && (verifying || !loginAt && !lastCheckAt);
+  const catalogAt = instant(kernel?.catalogCheckedAt?.(account));
+  return {
+    login,
+    knowledge: project(knowledge, knowledge.ok ? knowledgeAt : blockedAt(knowledge.reason),
+      knowledge.ok ? !checkedKnowledge : qualifying(knowledge)),
+    website: project(website, website.ok || ['model_refused', 'model_unavailable', 'model_hidden'].includes(website.reason)
+      ? catalogAt : blockedAt(website.reason), website.reason === 'catalog_unavailable' || qualifying(website)),
+  };
+}
+
+function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kernel, durableTasks, healthHistory,
   sharedKnowledgeBaseId, enrollmentManager, maintenance = () => false, accountEvidence = loadAccountEvidence(),
   now = Date.now, accountHistory }) {
   const stats = taskIndex(durableTasks?.store, now);
@@ -336,17 +376,26 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
     let needsAttention = false;
     const accounts = rows.map(row => {
       const pooled = byId.get(row.id);
-      const observed = accountEvidence?.({ ...(raw.get(row.id) || row), health: row.health }, pooled, time);
-      const state = ACCOUNT_STATES.has(observed?.state) ? observed.state : null;
-      const disabledReason = raw.get(row.id)?.runtime?.disabledReason ?? row.disabledReason ?? pooled?.disabledReason;
+      const source = raw.get(row.id) || row;
+      const observed = accountEvidence?.({ ...source, health: row.health }, pooled, time);
+      const disabledReason = source.runtime?.disabledReason ?? row.disabledReason ?? pooled?.disabledReason;
+      const verifying = pooled?.maintenanceOperation === 'qualification' || policyReady.get(row.id)?.state === 'verifying';
+      const state = verifying && !['disabled_by_admin', 'auth_failed'].includes(disabledReason)
+        ? 'checking' : ACCOUNT_STATES.has(observed?.state) ? observed.state : null;
       needsAttention ||= state === 'needs_login' || state === 'unconfirmed' ||
         (state === 'disabled' && disabledReason !== 'disabled_by_admin');
       const active = activeByAccount.get(row.id) || [];
       const answeringCount = count(pooled?.activeRequests);
       const hasAllStarts = active.length === answeringCount && answeringCount > 0;
       const resting = count(pooled?.cooldownUntil);
+      const dayFrom = instant(time - 24 * HOUR), dayTo = instant(time);
       return {
         id: row.id, name: row.name, state,
+        checks: accountChecks({ row, source, account: pooled, observed, verifying, pool, kernel,
+          directory: accountDirectory, webReadiness }),
+        day: accountHistory?.day?.(row.id, time, healthHistory) ?? {
+          from: dayFrom, to: dayTo, spans: [{ from: dayFrom, to: dayTo, state: 'unknown', reason: null }],
+        },
         knowledge: typeof pooled?.knowledgeReady === 'boolean' ? pooled.knowledgeReady : row.health?.knowledge_ready ?? null,
         renewal: renewalFacts(row, raw.get(row.id), pooled, state, accountHistory, time, pool?.refreshJournal?.unconfirmed(row.id)),
         official: kernel?.officialStatus?.(pooled) ?? { ok: null, reason: 'policy_unavailable' },

@@ -86,6 +86,10 @@ async function untilStarted(child, startMs, signal) {
     if (signal.aborted) stop();
     const response = await Promise.race([child.line, new Promise(resolve => { timer = setTimeout(resolve, startMs); })]);
     if (!response?.ok || response.state !== 'started' || child.exited || signal.aborted) throw fault('start_failed');
+    const { removed, olderThanDays, remaining } = response.receiptCleanup || {};
+    if ([removed, olderThanDays, remaining].every(value => Number.isSafeInteger(value) && value >= 0)) {
+      child.receiptCleanup = { removed, olderThanDays, remaining };
+    }
     return child;
   } finally {
     signal.removeEventListener('abort', stop);

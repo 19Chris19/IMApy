@@ -23,6 +23,7 @@ const { DeviceContextStore } = require('./src/device-context-store');
 const { RefreshJournal } = require('./src/refresh-journal');
 const { protocolPrincipal } = require('./src/imapy-kernel');
 const { AccountHistory } = require('./src/account-history');
+const { ServiceHealthHistory, serviceHealth } = require('./src/service-health-history');
 const { taskContext } = require('./src/trail');
 const { registerSetupRoutes } = require('./src/ops/setup');
 
@@ -55,12 +56,21 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   const refreshJournal = accountDirectory.refreshJournal = new RefreshJournal({ storePath: accountDirectory.storePath,
     accounts: () => accountDirectory.getPoolAccounts(), enabled: config.webAgent.refreshRecordFirst });
   let synchronizeQueueCapacity = () => {};
+  let healthChanged = () => {};
+  let healthStarted = false;
   accountDirectory.onPersistenceStateChange = () => {
-    synchronizeQueueCapacity();
+    if (healthStarted) {
+      const ready = accountDirectory.persistenceReady;
+      accountHistory.append({ to: ready ? 'store_resumed' : 'store_paused', cause: 'account_sync',
+        reason: ready ? null : 'account_store_unavailable' });
+    }
+    if (!accountDirectory.persistenceReady) synchronizeQueueCapacity();
+    healthChanged();
   };
 
   const accountHistory = new AccountHistory({ file: accountDirectory.storePath + '.history.jsonl' });
-  let observeHistory = () => {};
+  const healthHistory = await new ServiceHealthHistory({ directory: accountDirectory.storePath + '.health-history' }).initialize();
+  let observeHistory = () => {}, historyReadiness;
   const questionContext = id => {
     const context = taskContext.getStore();
     return context?.accountId === id && context.taskId ? { taskId: context.taskId } : {};
@@ -89,7 +99,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         }
         try { return await accountDirectory.recordRuntimeState(snapshot); }
         finally {
-          observeHistory({ accountId: snapshot.id, ...context });
+          observeHistory({ accountId: snapshot.id, ...context, ...(context.taskId ? { cause: 'question' } : {}) });
           synchronizeQueueCapacity();
           if (healthError) throw healthError;
         }
@@ -99,7 +109,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         observeHistory({ accountId: id, cause: outcome.operation === 'question' ? 'question'
           : outcome.operation === 'refresh' ? 'refresh' : 'check',
           ...(['question', 'refresh'].includes(outcome.operation) ? questionContext(id) : {}),
-          event: outcome.checkedAt && outcome.code !== 'ok' ? 'check_failed' : null });
+          event: outcome.checkedAt && outcome.code !== 'ok' ? 'check_failed' : null, reason: outcome.code });
         return account;
       },
       async onAccountCredentialsChange(accountId, snapshot) {
@@ -110,7 +120,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     },
   );
   observeHistory = options => {
-    try { accountHistory.observe(accountDirectory, imaWebAgentClient, options); }
+    try { accountHistory.observe(accountDirectory, imaWebAgentClient, { readiness: historyReadiness, ...options }); }
     catch { accountHistory.report(); }
   };
   observeHistory({ cause: 'startup' });
@@ -123,6 +133,12 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   const Readiness = airRuntime ? AirWebReadiness : WebReadiness;
   const webReadiness = new Readiness({ directory: accountDirectory, pool: imaWebAgentClient,
     mode: config.webAgent.webMode, policies: airPolicies });
+  historyReadiness = webReadiness;
+  const recordQualification = (id, result, taskId) => {
+    try { accountHistory.qualification(accountDirectory.getAccount(id), result, taskId); }
+    catch { accountHistory.report(); }
+  };
+  webReadiness.onQualification = recordQualification;
   const app = createApp({
     ...airRuntime?.appOptions,
     config,
@@ -135,6 +151,8 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   require('./src/core-routes').registerCoreRoutes(app, config);
   app.locals.accountHistory = accountHistory;
   if (app.locals.durableQATasks) app.locals.durableQATasks.accountHistory = accountHistory;
+  const receiptCleanup = app.locals.durableQATasks?.store.startupReceiptCleanup;
+  if (receiptCleanup) log(JSON.stringify({ event: 'task_receipts_pruned', ...receiptCleanup }));
   const unconfirmed = accountDirectory.listAccounts().filter(account => refreshJournal.unconfirmed(account.id)).length;
   if (unconfirmed) log(`${unconfirmed} account(s) have an unconfirmed login renewal and need a new sign-in; it will not be repeated`);
   // Before any login check or renewal, which would contact IMA.
@@ -164,6 +182,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     const context = taskContext.getStore();
     observeHistory(context?.taskId ? { ...context, cause: 'question' } : undefined);
     synchronizeQueueCapacity();
+    healthChanged();
   });
   synchronizeQueueCapacity();
   const accountPoolExerciseManager = new AccountPoolExerciseManager({
@@ -180,6 +199,8 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   app.locals.accountPoolExerciseManager = accountPoolExerciseManager;
   const airQualification = airRuntime?.attachApp({ app, accountDirectory, pool: imaWebAgentClient,
     accountPoolExerciseManager, synchronizeQueueCapacity });
+  const airQualificationManager = airQualification?.adminOptions.knowledgeAgentQualificationManager;
+  if (airQualificationManager) airQualificationManager.onQualification = recordQualification;
   const deviceContexts = config.webAgent.enrollmentDeviceCapture ? new DeviceContextStore({ file: config.imapy.deviceContextPath,
     validPrincipal: protocolPrincipal, onChange: () => app.locals.imapyKernel.reloadDeviceContexts() }) : null;
   const enrollmentManager = new WebAgentEnrollmentManager({
@@ -187,13 +208,21 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     deviceContexts,
     accountDirectory,
     pool: imaWebAgentClient,
-    onAccountsSynced: () => { observeHistory(); synchronizeQueueCapacity(); },
+    onAccountsSynced: () => { observeHistory(); synchronizeQueueCapacity(); healthChanged(); },
+    onDeviceSaved: (account, taskId) => accountHistory.append({ accountId: account.id, accountName: account.name,
+      to: 'device_saved', cause: 'check', taskId }),
     ...(airQualification ? createAirEnrollmentHooks(airQualification.adminOptions.knowledgeAgentQualificationManager) : {
-      onEnrolled: (id, question) => webReadiness.verify(id, question),
+      onEnrolled: (id, question, historyTaskId) => webReadiness.verify(id, question, { historyTaskId }),
       onCancelVerification: id => webReadiness.cancel(id),
     }),
   });
   app.locals.enrollmentManager = enrollmentManager;
+  const localHealth = () => serviceHealth({ directory: accountDirectory, pool: imaWebAgentClient, kernel: app.locals.imapyKernel,
+    airPolicies, lifecycle, queue: app.locals.imaQaAskQueue });
+  const recordHealth = kind => {
+    try { return healthHistory.record(localHealth(), kind); }
+    catch { healthHistory.failed(); }
+  };
   registerAdminRoutes(app, {
     config,
     airPolicyCapacity: airPolicies,
@@ -201,7 +230,8 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     imaWebAgentClient,
     askQueue: app.locals.imaQaAskQueue,
     accountHistory,
-    onAccountsSynced: synchronizeQueueCapacity,
+    healthHistory,
+    onAccountsSynced: () => { observeHistory(); synchronizeQueueCapacity(); healthChanged(); },
     enrollmentManager,
     deviceContexts,
     accountPoolExerciseManager,
@@ -225,12 +255,34 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     log(`Model: ${config.webAgent.modelId}`);
   });
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+  await recordHealth('start');
+  healthStarted = true;
+  accountHistory.append({ to: 'service_started', cause: 'startup' });
+  observeHistory({ cause: 'startup', establish: true });
+  let scheduledHealth;
+  healthChanged = () => {
+    if (scheduledHealth) return;
+    scheduledHealth = setImmediate(() => { scheduledHealth = null; void recordHealth(); });
+  };
+  if (app.locals.imapyKernel) app.locals.imapyKernel.onHealthChange = () => {
+    const context = taskContext.getStore();
+    observeHistory(context?.taskId ? { ...context, cause: 'question' } : undefined);
+    healthChanged();
+  };
+  // This local check detects when an already queued question passes the 30-second mark.
+  // Stable health is persisted at most once a minute.
+  const healthTimer = setInterval(() => recordHealth(), 1000);
+  healthTimer.unref();
 
   let control, stopping;
   // Questions already sent run to their end first; unsent tasks stay queued on disk.
   const shutdown = () => stopping ||= (async () => {
     unsubscribeScheduling();
     clearInterval(historyTimer);
+    clearInterval(healthTimer);
+    clearImmediate(scheduledHealth);
+    healthChanged = () => {};
+    healthStarted = false;
     imaWebAgentClient.stopAutoRefresh();
     lifecycle.begin();
     await imaWebAgentClient.stopIdleChecks();
@@ -245,6 +297,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         setTimeout(() => server.closeAllConnections(), 2000).unref();
       }),
       () => airRuntime?.close(),
+      () => recordHealth('stop'),
       () => accountDirectory.close(),
     ]);
     if (!saved) process.exitCode = 1;
@@ -265,8 +318,12 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
       describe: { servicePort: config.port, version, revision, startedAt: new Date().toISOString() },
       actions: {
         'GET /status': status,
-        'POST /drain': () => { lifecycle.begin(); void setupLogin?.stop().catch(() => {}); return status(); },
-        'POST /resume': () => ({ ...status(), ok: lifecycle.resume(), draining: lifecycle.draining }),
+        'POST /drain': () => { lifecycle.begin(); healthChanged(); void setupLogin?.stop().catch(() => {}); return status(); },
+        'POST /resume': () => {
+          const ok = lifecycle.resume();
+          healthChanged();
+          return { ...status(), ok, draining: lifecycle.draining };
+        },
         'POST /stop': async () => {
           const saved = await shutdown();
           setImmediate(() => { void control.close(); });
@@ -274,7 +331,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
         },
       } });
   } catch (error) { await shutdown(); throw error; }
-  return { app, config, server, lifecycle, status, shutdown, stop };
+  return { app, config, server, lifecycle, status, shutdown, stop, receiptCleanup };
 }
 
 function assertProviderA(config) {

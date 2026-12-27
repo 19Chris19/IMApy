@@ -65,6 +65,13 @@ test('managed service updates offline', { timeout: 600_000 }, async t => {
     assert.equal(accepted.value.operation.result, null);
     const updated = await service.done();
     assert.equal(updated.operation.result, 'done', JSON.stringify(updated));
+    assert.equal(updated.operation.receiptCleanup?.removed, 0);
+    assert.equal(updated.operation.receiptCleanup.olderThanDays, 30);
+    assert.ok(updated.operation.receiptCleanup.remaining >= 1);
+    const history = await service.api('/api/admin/health-history?range=24h', { token: TOKENS.admin });
+    assert.equal(history.status, 200);
+    assert.ok(history.value.rows.find(row => row.id === 'storage').cells.some(cell =>
+      cell.maintenance > 0 && cell.reasons.includes('service_stopped_normally')));
     assert.equal(updated.current.version, newVersion);
     assert.equal(updated.previous.version, oldVersion);
     assert.equal(updated.canRollback, true);
@@ -82,6 +89,8 @@ test('managed service updates offline', { timeout: 600_000 }, async t => {
     assert.equal(rollback.status, 202);
     const rolled = await service.done();
     assert.equal(rolled.operation.result, 'done', JSON.stringify(rolled));
+    assert.equal(rolled.operation.receiptCleanup?.removed, 0);
+    assert.ok(rolled.operation.receiptCleanup.remaining >= updated.operation.receiptCleanup.remaining);
     assert.equal(rolled.operation.kind, 'rollback');
     assert.equal(rolled.current.version, oldVersion);
     assert.equal(rolled.previous.version, newVersion);

@@ -11,6 +11,7 @@ const jsonl = require('./durable-qa-jsonl');
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'indeterminate']);
 const RETENTION_MS = 24 * 60 * 60 * 1000;
+const RECEIPT_DAYS = 30;
 const safeToArchive = task => TERMINAL.has(task.status) && Number.isFinite(task.trace.terminalAt)
   && !task.completion && !task.bindingPending;
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -138,7 +139,7 @@ class DurableQATaskStore {
           this.update(task.id, current => { current.applicationKey ??= current.scope; }, true);
         }
       }
-      this.prune();
+      this.startupReceiptCleanup = this.prune();
     } catch {
       this.release?.();
       this.release = null;
@@ -389,9 +390,10 @@ class DurableQATaskStore {
   prune() {
     this.ensure();
     const now = this.now(), pairExpiry = this.pairExpiry();
+    const before = this.tasks.size;
     let remaining = 16;
     const expired = [...this.tasks.values()].filter(task => safeToArchive(task)
-      && task.trace.terminalAt <= now - 30 * RETENTION_MS && pairExpiry(task) <= now);
+      && task.trace.terminalAt <= now - RECEIPT_DAYS * RETENTION_MS && pairExpiry(task) <= now);
     for (const task of expired.slice(0, remaining)) {
       this.discard(task.id, pairExpiry);
       remaining--;
@@ -402,6 +404,7 @@ class DurableQATaskStore {
       this.archive(task);
       remaining--;
     }
+    return { removed: before - this.tasks.size, olderThanDays: RECEIPT_DAYS, remaining: this.tasks.size };
   }
 
   close() { this.available = false; this.release?.(); this.release = null; }

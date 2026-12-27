@@ -47,7 +47,9 @@ class DeviceContextStore {
   save(principalFingerprint, { deviceInfo, clientIdentity, userAgent }) {
     const item = { principalFingerprint, deviceInfo, clientIdentity, userAgent };
     return this._update(accounts => {
-      validContext(item, this.validPrincipal);
+      const context = validContext(item, this.validPrincipal);
+      const previous = accounts.find(entry => entry.principalFingerprint === principalFingerprint);
+      if (previous && JSON.stringify(validContext(previous, this.validPrincipal)) === JSON.stringify(context)) return accounts;
       return [...accounts.filter(entry => entry.principalFingerprint !== principalFingerprint), item];
     });
   }
@@ -61,11 +63,12 @@ class DeviceContextStore {
       try { ({ accounts } = readDeviceContexts(this.file, this.validPrincipal)); }
       catch (error) { if (error.code !== 'ENOENT') fail('device_context_invalid'); }
       const next = change(accounts);
-      if (next.length === accounts.length && next.every((entry, index) => entry === accounts[index])) return;
+      if (next.length === accounts.length && next.every((entry, index) => entry === accounts[index])) return false;
       const text = JSON.stringify({ version: 1, accounts: next });
       if (next.length > MAX_ACCOUNTS || Buffer.byteLength(text) > MAX_BYTES) fail('device_context_capacity');
       await atomicPrivateWriteAsync(this.file, text);
       this.onChange();
+      return true;
     });
     this.writes = write.catch(() => {});
     return write;

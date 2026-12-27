@@ -172,8 +172,13 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
         accountChanges: window.map(change => ({ ...change, accountName: history.accounts.get(change.accountId)?.name ??
           history.names.get(change.accountId) ?? change.accountName })).sort((a, b) => a.at.localeCompare(b.at)) };
     });
-    const changes = q ? [] : (account ? history.byAccount.get(account) || [] : history.changes).slice(-50).reverse()
-      .map(change => ({ ...change, accountName: history.accounts.get(change.accountId)?.name ?? history.names.get(change.accountId) ?? change.accountName }));
+    const accountChanges = account ? [...(history.byAccount.get(account) || []).slice(-50), ...history.shared.slice(-50)]
+      .reverse().sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50)
+      .map(change => change.accountId === null ? { ...change, accountId: account, accountName: null } : change)
+      : history.changes.slice(-50).reverse();
+    const changes = q ? [] : accountChanges
+      .map(change => ({ ...change, reason: change.reason ?? null,
+        accountName: history.accounts.get(change.accountId)?.name ?? history.names.get(change.accountId) ?? change.accountName }));
     const refused = [];
     if (!account) for (let i = history.refused.length - 1; i >= 0 && refused.length < 50; i--) {
       const row = history.refused[i];

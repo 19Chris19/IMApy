@@ -31,6 +31,47 @@ function fixture(t) {
   return { dir, file, pool, account, history, directory, now, advance: ms => { time += ms; } };
 }
 
+test('account trail keeps validated event reasons, shows shared changes and orders up to 50 newest rows', t => {
+  const f = fixture(t);
+  const to = (event, options = {}) => f.history.append({ accountId: f.account.id, accountName: f.account.name,
+    to: event, cause: 'check', taskId: 'synthetic-task-id', ...options });
+  f.advance(500);
+  to('qualify_failed', { reason: 'probe_evidence_insufficient', answer: 'PRIVATE_ANSWER', knowledgeBaseId: 'PRIVATE_LIBRARY' });
+  f.advance(500);
+  to('answered_not_saved', { reason: 'answered_not_saved' });
+  f.advance(500);
+  to('qualified', { reason: 'PRIVATE_UNKNOWN_CODE' });
+  f.advance(500);
+  to('device_saved');
+  f.advance(500);
+  to('website_off', { reason: 'device_context_missing' });
+  f.advance(500);
+  to('website_on');
+  f.advance(500);
+  for (const event of ['service_started', 'store_paused', 'store_resumed']) {
+    f.history.append({ to: event, cause: event === 'service_started' ? 'startup' : 'account_sync' });
+    f.advance(500);
+  }
+  to('check_failed', { at: iso(f.now() - 10000), reason: 'auth_rejected' });
+  const query = createTrail({ history: new AccountHistory({ file: f.file, now: f.now }) });
+  const own = query({ account: f.account.id }).changes;
+  assert.deepEqual(own.slice(0, 9).map(row => row.to), ['store_resumed', 'store_paused', 'service_started',
+    'website_on', 'website_off', 'device_saved', 'qualified', 'answered_not_saved', 'qualify_failed']);
+  assert.deepEqual(own.find(row => row.to === 'qualify_failed'), {
+    at: iso(f.now() - 4500), accountId: f.account.id, accountName: f.account.name, from: null, to: 'qualify_failed',
+    cause: 'check', reason: 'probe_evidence_insufficient', taskId: 'synthetic-task-id',
+  });
+  const other = query({ account: 'synthetic-other' }).changes;
+  assert.deepEqual(other.map(row => [row.to, row.accountId]),
+    [['store_resumed', 'synthetic-other'], ['store_paused', 'synthetic-other'], ['service_started', 'synthetic-other']]);
+  assert.doesNotMatch(fs.readFileSync(f.file, 'utf8'), /PRIVATE_/u);
+  for (let i = 0; i < 51; i++) {
+    f.advance(500);
+    to(i % 2 ? 'website_on' : 'website_off');
+  }
+  assert.equal(createTrail({ history: f.history })({ account: f.account.id }).changes.length, 50);
+});
+
 test('both directions share a task and its login failure across restart, rename and deletion', async t => {
   const f = fixture(t);
   const tasksDir = path.join(f.dir, 'tasks');

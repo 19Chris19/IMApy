@@ -31,7 +31,8 @@ function registerAdminRoutes(app, options = {}) {
   const sharedKnowledgeBaseId = String(options.config?.webAgent?.sharedKnowledgeBaseId || '').trim();
   const board = createAdminBoard({ accountDirectory, pool: options.imaWebAgentClient, webReadiness,
     askQueue: options.askQueue, kernel: app.locals?.imapyKernel, durableTasks: app.locals?.durableQATasks,
-    sharedKnowledgeBaseId, enrollmentManager, accountHistory: options.accountHistory, accountEvidence: options.accountEvidence, now: options.now,
+    sharedKnowledgeBaseId, enrollmentManager, accountHistory: options.accountHistory, healthHistory: options.healthHistory,
+    accountEvidence: options.accountEvidence, now: options.now,
     maintenance: () => Boolean(accountPoolExerciseManager?.isMaintenanceActive?.()
       || app.locals?.knowledgeAgentQualificationManager?.isMaintenanceActive?.()) });
   const noStore = (_req, res, next) => { res.set('Cache-Control', 'no-store, private'); next(); };
@@ -39,6 +40,11 @@ function registerAdminRoutes(app, options = {}) {
     const utcOffset = parseUtcOffset(req.query.utcOffset);
     if (utcOffset === null) return res.status(400).json({ error: 'invalid_utc_offset' });
     res.json(board(utcOffset));
+  });
+  if (options.healthHistory) app.get('/api/admin/health-history', noStore, auth, (req, res) => {
+    const history = options.healthHistory.summary(req.query.range);
+    if (!history) return res.status(400).json({ error: 'invalid_range' });
+    res.json(history);
   });
   const kernel = app.locals?.imapyKernel;
   kernel?.attachAccountHistory(options.accountHistory);

@@ -282,6 +282,19 @@ function createAskQueue(options = {}) {
     setMaxConcurrent,
     updateLimits,
     stats,
+    hasCapacityWait(accountSlotsFull = false) {
+      const at = now();
+      let waiting = false;
+      for (const entry of queue) {
+        if (activeRequests >= maxConcurrent || !appRunnable(entry) || accountSlotsFull) {
+          entry.capacityWaitSince ??= at;
+          waiting ||= at - entry.capacityWaitSince > 30000;
+        } else {
+          entry.capacityWaitSince = null;
+        }
+      }
+      return waiting;
+    },
     applicationStats,
     wake: drain,
   };

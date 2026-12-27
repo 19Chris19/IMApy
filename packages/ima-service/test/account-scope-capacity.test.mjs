@@ -15,6 +15,9 @@ const { knowledgeAgentContractDigest } = require('../src/ima-knowledge-agent-con
 const { parseModelCatalog } = require('../../ima-core/src/ima-web-protocol-client');
 
 const NOW = 1_800_000_000_000;
+const LOGIN_AT = new Date(NOW - 20_000).toISOString();
+const QUALIFIED_AT = new Date(NOW - 40_000).toISOString();
+const CATALOG_AT = new Date(NOW - 10_000).toISOString();
 const cases = [
   ['login-only', false, false], ['qualified', true, false], ['device', true, true],
   ['catalog-unread', true, false], ['catalog-expired', true, true], ['cooldown', false, false],
@@ -26,20 +29,24 @@ const result = (accounts, capacity = accounts) => ({ accounts, capacity });
 async function observe(name) {
   const backupModel = { model_type: 1000000, model_id: 'SYNTHETIC_BACKUP', model_name: 'Synthetic backup' };
   const upstream = makeUpstream({ editModels: payload => payload.models.push(backupModel) });
-  const now = () => NOW;
+  let time = NOW;
+  const now = () => time;
+  const unchecked = name === 'unchecked';
   const principalFingerprint = 'a'.repeat(64);
   const configuration = { id: 'synthetic', name: 'synthetic', principalFingerprint, knowledgeBaseId: kb,
     headers: { 'x-ima-cookie': 'SYNTHETIC_COOKIE', 'x-ima-bkn': 'SYNTHETIC_BKN' }, maxConcurrent: 1,
     cooldownUntil: name === 'cooldown' ? NOW + 1000 : 0, loginFailed: name === 'login-expired',
     disabled: name === 'disabled', disabledReason: name === 'disabled' ? 'disabled_by_admin' : '',
-    knowledgeReady: name !== 'library-missing', lastCheckAt: new Date(NOW).toISOString() };
-  if (name !== 'login-only') configuration.webQualification = {
+    knowledgeReady: unchecked ? null : name !== 'library-missing', lastCheckAt: unchecked ? null : LOGIN_AT };
+  if (name !== 'login-only' && !unchecked) configuration.webQualification = {
     contract: knowledgeAgentContractDigest(), scope: createHash('sha256').update(kb).digest('hex'),
-    principalFingerprint, verifiedAt: new Date(NOW).toISOString(), requests: 1, terminals: 1,
+    principalFingerprint, verifiedAt: QUALIFIED_AT, requests: 1, terminals: 1,
   };
-  const code = name === 'login-expired' ? 'auth_rejected' : name === 'library-missing' ? 'knowledge_base_unavailable' : 'ok';
-  const runtime = { ...configuration, lastCheckCode: code, sessionValid: !configuration.loginFailed };
-  const stored = { ...configuration, runtime, health: { last_check_code: code, last_checked_at: configuration.lastCheckAt,
+  const code = unchecked ? 'account_not_checked' : name === 'login-expired' ? 'auth_rejected' :
+    name === 'library-missing' ? 'knowledge_base_unavailable' : 'ok';
+  const runtime = { ...configuration, lastCheckCode: code, sessionValid: unchecked ? null : !configuration.loginFailed };
+  if (name === 'recent-answer') runtime.lastAnswerAt = new Date(NOW - 1_000).toISOString();
+  const stored = { ...configuration, runtime, health: { last_check_code: code, last_check_at: configuration.lastCheckAt,
     session_valid: runtime.sessionValid, knowledge_ready: configuration.knowledgeReady, web_ready: true } };
   const directory = { persistenceReady: true, getPoolAccounts: () => [configuration], listAccounts: () => [stored],
     getAccount: () => stored, load: () => ({ settings: { webMode: 'knowledge_agent' }, accounts: [stored] }) };
@@ -52,6 +59,7 @@ async function observe(name) {
   const policies = new AirPolicyCapacity({ directory, pool, now });
   const webReadiness = new AirWebReadiness({ directory, pool, policies });
   const account = pool.accounts[0];
+  if (name === 'checking') account.maintenanceOperation = 'qualification';
   if (!['login-only', 'qualified'].includes(name)) account.client.deviceInfo = wire.qa.quick.request.device_info;
   const kernel = new ImapyKernel({ pool, enabled: true, now });
   pool.imapyKernel = kernel;
@@ -61,18 +69,21 @@ async function observe(name) {
   const official = parsed.models.find(model => model.modes.quick);
   const modelSelection = { modelRef: official.modelRef, mode: 'quick' };
   kernel.policy = { defaultModelRef: official.modelRef, allowedModelRefs: [official.modelRef], backups: [] };
-  if (!['login-only', 'qualified', 'catalog-unread'].includes(name)) kernel.keepCatalog(account, kernel.key(account), parsed);
-  if (name === 'catalog-expired') kernel.catalogs.get(account.id).expiresAt = NOW - 1;
+  if (!['login-only', 'qualified', 'catalog-unread', 'unchecked'].includes(name)) {
+    time = name === 'catalog-expired' ? NOW - 300_001 : Date.parse(CATALOG_AT);
+    kernel.keepCatalog(account, kernel.key(account), parsed);
+    time = NOW;
+  }
   if (name === 'backup') {
     const custom = parsed.customModels.find(model => model.modes.quick);
     kernel.policy.backups = [{ accountId: account.id, modelRef: custom.modelRef, coversModelRef: official.modelRef, coversName: official.name }];
     kernel.noteOfficial({ covered: true, modelRef: official.modelRef, key: kernel.key(account) }, account, true);
   }
   const snapshot = webReadiness.snapshot();
-  const board = createAdminBoard({ accountDirectory: directory, pool, kernel, webReadiness, sharedKnowledgeBaseId: kb, now,
+  const readBoard = createAdminBoard({ accountDirectory: directory, pool, kernel, webReadiness, sharedKnowledgeBaseId: kb, now,
     askQueue: { stats: () => ({ maxConcurrent: 1 }) },
-    accountEvidence: () => ({ state: configuration.disabled ? 'disabled' : configuration.loginFailed ? 'needs_login' :
-      name === 'cooldown' ? 'resting' : 'available' }) })();
+  });
+  const board = readBoard();
   const ready = readiness({ lifecycle: { remaining: () => ({}), storageReady: () => true }, webReadiness, accountDirectory: directory, pool, now });
   async function dispatch(options) {
     let lease;
@@ -97,6 +108,13 @@ async function observe(name) {
   account.activeRequests = 0;
   const knowledge = await dispatch({ mode: 'knowledge_agent', retrievalPolicy: 'knowledge_agent' });
   const website = await dispatch({ modelSelection });
+  let afterTransient;
+  if (name === 'cooldown' || name === 'checking') {
+    time += 1_001;
+    account.maintenanceOperation = '';
+    afterTransient = { knowledge: await dispatch({ mode: 'knowledge_agent', retrievalPolicy: 'knowledge_agent' }),
+      website: await dispatch({ modelSelection }) };
+  }
   let preparedWebsite;
   if (name === 'catalog-unread') {
     await kernel.prepare();
@@ -105,7 +123,8 @@ async function observe(name) {
   return { name, knowledge, website, preparedWebsite, nativeCapacity: snapshot.knowledgeAgentCapacity, eligible: snapshot.eligibleAccounts,
     policyCapacity: policies.policyCapacitySnapshot().knowledge_agent, kernelReady,
     official: officialReady, boardAvailable: board.capacity.accountsAvailable, ready: ready.ready,
-    scopes: snapshot.scopes, boardScopes: board.capacity.scopes, eligibility, busyScopes };
+    scopes: snapshot.scopes, boardScopes: board.capacity.scopes, eligibility, busyScopes,
+    checks: board.accounts[0].checks, state: board.accounts[0].state, afterTransient };
 }
 
 test('knowledge and website capacity match account admission across account states', async t => {
@@ -136,4 +155,41 @@ test('an account whose renewal has run out answers until its current sign-in end
     { mode: 'classic_knowledge', directory: { getAccount: () => ({ runtime: { refreshTokenExpiresAt: NOW - 1 } }) } });
   assert.deepEqual(eligible(NOW + 1000), { ok: true, reason: null });
   assert.deepEqual(eligible(NOW - 1), { ok: false, reason: 'login_expired' });
+});
+
+test('account checks show dispatch capability and the time of each real check', async () => {
+  const scenarios = [...cases.map(([name]) => name), 'checking', 'unchecked', 'recent-answer'];
+  for (const observed of await Promise.all(scenarios.map(observe))) {
+    const { name, checks } = observed;
+    assert.ok(checks, name + ' must publish all three capability checks');
+    assert.deepEqual(Object.keys(checks).sort(), ['knowledge', 'login', 'website']);
+    assert.deepEqual(checks.login,
+      name === 'unchecked' ? { ok: null, reason: null, at: null }
+        : name === 'login-expired' ? { ok: false, reason: 'login_expired', at: LOGIN_AT }
+          : name === 'refresh-unconfirmed' ? { ok: false, reason: 'refresh_unconfirmed', at: null }
+            : { ok: true, reason: null, at: name === 'recent-answer' ? new Date(NOW - 1_000).toISOString() : LOGIN_AT }, name);
+    for (const purpose of ['knowledge', 'website']) {
+      if (name === 'unchecked' || (purpose === 'website' && name === 'catalog-unread')) {
+        assert.equal(checks[purpose].ok, null, name);
+        assert.equal(checks[purpose].at, null, name);
+        continue;
+      }
+      assert.equal(checks[purpose].ok, (observed.afterTransient || observed)[purpose], name + ' ' + purpose);
+      assert.equal(checks[purpose].reason, observed.afterTransient ? null : observed.eligibility[purpose].reason, name);
+    }
+    if (name === 'cooldown' || name === 'checking') {
+      assert.equal(observed.state, name === 'cooldown' ? 'resting' : 'checking');
+      assert.equal(observed.knowledge, false);
+      assert.equal(observed.website, false);
+    }
+    if (name === 'device') {
+      assert.deepEqual(checks.knowledge, { ok: true, reason: null, at: LOGIN_AT });
+      assert.deepEqual(checks.website, { ok: true, reason: null, at: CATALOG_AT });
+    }
+    if (name === 'recent-answer') assert.equal(checks.knowledge.at, new Date(NOW - 1_000).toISOString());
+    if (name === 'catalog-expired') assert.equal(checks.website.at, new Date(NOW - 300_001).toISOString());
+    if (name === 'qualified') assert.deepEqual(checks.website, { ok: false, reason: 'device_context_missing', at: null });
+    if (name === 'library-missing') assert.equal(checks.knowledge.at, LOGIN_AT);
+    if (name === 'disabled') assert.equal(checks.knowledge.at, null);
+  }
 });

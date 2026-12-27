@@ -237,6 +237,8 @@ class WebReadiness {
     const result = { success: job.code === 'ok', code: job.code,
       commitApplied: job.commitApplied,
       warning: warningFor(job) };
+    try { this.onQualification?.(id, result, observer.historyTaskId); }
+    catch { /* The qualification receipt has already been committed. */ }
     try {
       return { ...this.snapshot(), ...result,
         activated: job.commitApplied && this.directory.getAccount(id)?.runtime.disabled === false };

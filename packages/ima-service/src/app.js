@@ -124,8 +124,8 @@ function createApp({
     const onPersistenceStateChange = accountDirectory.onPersistenceStateChange;
     accountDirectory.onPersistenceStateChange = () => {
       // Pool sync publishes availability, which already updates queue capacity.
-      if (accountDirectory.persistenceReady) webReadiness.sync();
-      else onPersistenceStateChange?.();
+      try { if (accountDirectory.persistenceReady) webReadiness.sync(); }
+      finally { onPersistenceStateChange?.(); }
     };
   }
 

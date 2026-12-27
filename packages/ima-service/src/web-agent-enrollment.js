@@ -44,6 +44,7 @@ class WebAgentEnrollmentManager {
     this.config = options.config || {};
     this.onAccountsSynced = options.onAccountsSynced || null;
     this.onEnrolled = options.onEnrolled || null;
+    this.onDeviceSaved = options.onDeviceSaved || null;
     this.onCancelVerification = options.onCancelVerification || null;
     this.clientFactory = options.clientFactory || ((config) => new IMAWebAgentClient(config));
     this.browserLauncher = options.browserLauncher || (this.config.webAgent?.enrollmentBrowserEndpoint
@@ -236,8 +237,10 @@ class WebAgentEnrollmentManager {
   // The account is already saved. Failing here is reported, and the account honestly has no new device information.
   async _saveDeviceContext(job, auth) {
     if (!this.deviceContexts || !auth.deviceContext) return;
-    try { await this.deviceContexts.save(this.accountDirectory.getAccount(job.account.id).principalFingerprint, auth.deviceContext); }
-    catch { job.deviceWarning = 'device_context_save_failed'; }
+    let changed;
+    try { changed = await this.deviceContexts.save(this.accountDirectory.getAccount(job.account.id).principalFingerprint, auth.deviceContext); }
+    catch { job.deviceWarning = 'device_context_save_failed'; return; }
+    if (changed) this.onDeviceSaved?.(job.account, job.id);
   }
 
   async _verifyMembership(job, auth) {
@@ -368,7 +371,7 @@ class WebAgentEnrollmentManager {
     if (this.onEnrolled && !job.withoutQuestion && job.knowledge !== 'passed') {
       job.testing = true;
       job.detail = '授权通过，正在执行已声明的一次知识库问答验证'; this._touch(job);
-      const result = await this.onEnrolled(job.account.id, job.testQuestion);
+      const result = await this.onEnrolled(job.account.id, job.testQuestion, job.id);
       if (!isPending(job)) return;
       job.commitApplied = result.commitApplied === true;
       const answeredNotSaved = result.code === 'answered_not_saved';

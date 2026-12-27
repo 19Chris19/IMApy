@@ -136,6 +136,14 @@ async function runManager(paths, { timings, request, downloadLimits, childEnv, o
     } catch { /* Startup will try again. */ }
   }
 
+  function recordReceiptCleanup({ receiptCleanup } = {}) {
+    if (!receiptCleanup) return;
+    const prior = state.operation.receiptCleanup;
+    state.operation = { ...state.operation, receiptCleanup: prior?.olderThanDays === receiptCleanup.olderThanDays
+      ? { ...receiptCleanup, removed: prior.removed + receiptCleanup.removed } : receiptCleanup };
+    persist();
+  }
+
   async function automaticRollback(op) {
     let rolledBack = false;
     try {
@@ -144,7 +152,7 @@ async function runManager(paths, { timings, request, downloadLimits, childEnv, o
       // Commit the old selection even if there is a problem stopping the failed service.
       switchTo(op.from, state.originalPrevious);
       if (child && !child.exited) await stop(launchedVersion);
-      await start();
+      recordReceiptCleanup(await start());
       await confirm(false);
       rolledBack = true;
     } catch {
@@ -220,7 +228,7 @@ async function runManager(paths, { timings, request, downloadLimits, childEnv, o
       switchTo(to, op.from);
       fallback = 'start_failed';
       await step('starting');
-      await start();
+      recordReceiptCleanup(await start());
       fallback = 'healthcheck_failed';
       await step('confirming');
       await confirm(hadUsable);
@@ -323,6 +331,7 @@ async function runManager(paths, { timings, request, downloadLimits, childEnv, o
         if (nextStart > Date.now()) await sleep(nextStart - Date.now(), undefined, { signal });
         await start();
         if (reverted) {
+          recordReceiptCleanup(child);
           await confirm(false);
           state.operation = outcome(state.operation, 'failed', 'interrupted', true);
           delete state.recovery;

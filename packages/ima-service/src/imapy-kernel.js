@@ -154,7 +154,11 @@ class ImapyKernel {
       fs.renameSync(temp, this.policyPath); fd = fs.openSync(path.dirname(this.policyPath), 'r'); fs.fsyncSync(fd); fs.closeSync(fd); fd = undefined;
       this.policy = next; this.policyReady = true; return clone(next);
     } catch { this.policyReady = false; throw fault('model_policy_storage_unavailable', 503); }
-    finally { if (fd !== undefined) fs.closeSync(fd); if (fs.existsSync(temp)) fs.unlinkSync(temp); }
+    finally {
+      if (fd !== undefined) fs.closeSync(fd);
+      if (fs.existsSync(temp)) fs.unlinkSync(temp);
+      this.onHealthChange?.();
+    }
   }
   setBackups(value) {
     if (!Array.isArray(value) || value.length > 2 || value.some(row => !row || row.coversModelRef !== value[0].coversModelRef) ||
@@ -281,6 +285,9 @@ class ImapyKernel {
     const row = this.catalogs.get(a.id);
     return row?.key === this.key(a) && (allowExpired || row.expiresAt > this.now()) ? row.catalog : null;
   }
+  catalogCheckedAt(account) {
+    return account && this.cached(account, true) ? this.catalogs.get(account.id).checkedAt : null;
+  }
   device(a) { const d = this.deviceProvider(a); return d && typeof d.uskey === 'string' && d.uskey.length && typeof d.uskey_bus_infos_input === 'string' && d.uskey_bus_infos_input.length ? d : null; }
   protocolHeaders(account) {
     const headers = { ...account.client.headers, extension_version: '' };
@@ -321,7 +328,9 @@ class ImapyKernel {
 
   keepCatalog(a, key, catalog) {
     if (this.key(a) !== key || !this.pool.accounts.includes(a)) return false;
-    this.catalogs.set(a.id, { key, catalog, expiresAt: this.now() + 300000 });
+    const checkedAt = this.now();
+    this.catalogs.set(a.id, { key, catalog, checkedAt, expiresAt: checkedAt + 300000 });
+    this.onHealthChange?.();
     return true;
   }
 
@@ -391,9 +400,11 @@ class ImapyKernel {
   noteOfficial(route, a, rejected) {
     if (route.key !== this.key(a)) return;
     const key = this.officialRef(a, route.modelRef);
+    const wasRefused = this.refused(a, route.modelRef);
     for (const [key, until] of this.refusedOfficial) if (until <= this.now()) this.refusedOfficial.delete(key);
     if (rejected) this.refusedOfficial.set(key, this.now() + OFFICIAL_RETRY_MS);
     else this.refusedOfficial.delete(key);
+    if (wasRefused !== rejected) this.onHealthChange?.();
   }
   websiteEligibility(account, { deviceOnly = false, modelSelection, route, web = false, allowExpired = true,
     ignoreTransient = false, ignoreElasticRest = false, officialOnly = false, catalog, collectRoutes } = {}) {

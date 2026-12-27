@@ -9,6 +9,9 @@ const { IMAWebAgentPool } = require('../src/ima-web-agent-pool');
 const { buildRuntimeEnvText } = require('../src/ima-web-agent-client');
 const express = require('express');
 const { registerAdminRoutes } = require('../src/admin-routes');
+const { AccountHistory } = require('../src/account-history');
+const { createAdminBoard } = require('../src/admin-board');
+const { createTrail } = require('../src/trail');
 
 const PENDING = 'pending_enrollment_qualification';
 const capture = (extra = {}) => ({ id: 'synthetic', name: 'synthetic', knowledgeBaseId: 'synthetic-kb',
@@ -199,6 +202,27 @@ for (const reason of ['auth_failed', 'knowledge_base_unavailable']) {
     assert.equal(f.directory.getAccount('synthetic').runtime.disabled, false);
   });
 }
+
+test('a captured replacement reports login recovery only after its successful check', async t => {
+  const f = fixture(t);
+  await f.readiness.verify('synthetic');
+  f.directory.recordAccountHealth('synthetic', { operation: 'check', code: 'auth_expired', sessionValid: false });
+  f.readiness.sync();
+  const history = new AccountHistory({ file: f.directory.storePath + '.history.jsonl' });
+  const board = createAdminBoard({ accountDirectory: f.directory, pool: f.pool, webReadiness: f.readiness, accountHistory: history });
+  const trail = createTrail({ history });
+  const changes = () => trail({ account: 'synthetic' }).changes;
+  history.observe(f.directory, f.pool);
+  assert.equal(board().accounts[0].checks.login.ok, false);
+  f.directory.replaceCapturedAccount('synthetic', capture());
+  f.readiness.sync();
+  history.observe(f.directory, f.pool);
+  assert.ok(!changes().some(row => row.to === 'login_restored'));
+  assert.equal((await f.readiness.verify('synthetic')).success, true);
+  history.observe(f.directory, f.pool);
+  assert.equal(board().accounts[0].checks.login.ok, true);
+  assert.equal(changes().filter(row => row.to === 'login_restored').length, 1);
+});
 
 test('failed revalidation of a previously enabled classic account leaves it disabled', async t => {
   const f = fixture(t);

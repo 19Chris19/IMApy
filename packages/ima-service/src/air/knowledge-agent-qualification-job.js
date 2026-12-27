@@ -293,6 +293,14 @@ class KnowledgeAgentQualificationManager {
       }
       this.pool._notifyAvailability?.();
     }
+    try {
+      const targets = run.accountId ? [run.accountId] : run.targetIds.slice(0, run.results.length);
+      targets.forEach((id, i) => {
+        const code = run.failureStage === 'qualification_commit' && run.results[i]?.passed
+          ? 'answered_not_saved' : run.failureCategory;
+        this.onQualification?.(id, { success: run.status === 'succeeded', commitApplied: run.commitApplied, code }, run.id);
+      });
+    } catch { /* Qualification history is diagnostic. */ }
   }
 
   async start(input = {}) {

@@ -736,6 +736,9 @@ test('website internal task data round-trips between v0.8.2 and the current serv
   await service.kill('SIGTERM');
   service = await startService(fixture);
   const current = await ask('website current follow-up');
+  const historyPath = fixture.values.IMA_WEB_AGENT_ACCOUNT_STORE_PATH + '.history.jsonl';
+  const beforeRollback = fs.readFileSync(historyPath, 'utf8');
+  assert.ok(beforeRollback.trim().split('\n').map(JSON.parse).some(row => row.to === 'service_started'));
   const currentRecord = journal(fixture, current.task.id);
   assert.equal(currentRecord.attempts.length, 1);
   assert.equal(currentRecord.attempts[0].step, 'same_session');
@@ -744,6 +747,8 @@ test('website internal task data round-trips between v0.8.2 and the current serv
   assert.deepEqual((await end(current.task.id)).snapshot, current.snapshot);
   assert.deepEqual(journal(fixture, current.task.id).attempts, currentRecord.attempts);
   await ask('website after rollback');
+  assert.equal(fs.readFileSync(historyPath, 'utf8'), beforeRollback);
+  t.diagnostic('v0.8.2 started with new account events, wrote a new task, and left the history file byte-for-byte intact');
   assert.equal(new Set(fixture.questions().map(row => row.session)).size, 1);
   t.diagnostic('upstream sends: v0.8.2 seed 1, current follow-up 1, v0.8.2 after rollback 1; same Session');
 

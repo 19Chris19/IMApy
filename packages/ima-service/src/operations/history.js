@@ -1,20 +1,59 @@
 'use strict';
 const fs = require('node:fs/promises');
+const { constants } = require('node:fs');
 const path = require('node:path');
 const STATES = new Set(['normal','busy','degraded','outage','maintenance','unknown']);
 const COMPONENTS = ['provider','website','capacity','persistence','private_entry','source_preview'];
 const DAY = 86400000;
-class StatusHistory {
+class HistoryFiles {
   constructor({ directory, now = Date.now, maxBytes = 32*1024*1024, days = 30 }) {
     if (!path.isAbsolute(directory || '')) throw Error('absolute_private_directory_required');
     this.directory = directory; this.now = now; this.maxBytes = maxBytes; this.days = days;
-    this.pending = Promise.resolve(); this.lastMinute = null; this.lastStates = ''; this.error = false;
+    this.pending = Promise.resolve(); this.error = false;
   }
   async initialize() {
     await fs.mkdir(this.directory, { recursive:true, mode:0o700 });
     const stat = await fs.lstat(this.directory);
     if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) || (process.getuid && stat.uid !== process.getuid())) throw Error('history_directory_not_private');
     await this.prune(); return this;
+  }
+  day(at) { return new Date(at).toISOString().slice(0,10)+'.jsonl'; }
+  async write(name, entries) {
+    const filename = path.join(this.directory,name);
+    const handle = await fs.open(filename, constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+    try {
+      await handle.chmod(0o600);
+      const body = entries.map(x=>JSON.stringify(x)+'\n').join('');
+      await handle.writeFile(body);
+      this.bytes += Buffer.byteLength(body);
+    } finally { await handle.close(); }
+  }
+  async read(name) {
+    const handle = await fs.open(path.join(this.directory,name), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try { return await handle.readFile('utf8'); }
+    finally { await handle.close(); }
+  }
+  async files() { return (await fs.readdir(this.directory)).filter(x=>/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(x)).sort(); }
+  async prune() {
+    const files = await this.files(), stats = [], removed = [];
+    for (const file of files) {
+      const p = path.join(this.directory,file), s = await fs.lstat(p);
+      if (s.isSymbolicLink() || !s.isFile() || (s.mode & 0o077)) throw Error('history_file_not_private');
+      if (Date.parse(file.slice(0,10))+DAY <= this.now()-this.days*DAY) { await fs.unlink(p); removed.push(file); continue; }
+      stats.push({file,size:s.size});
+    }
+    let bytes = stats.reduce((n,s)=>n+s.size,0);
+    while (bytes>this.maxBytes && stats.length) {
+      const s=stats.shift(); await fs.unlink(path.join(this.directory,s.file)); bytes-=s.size; removed.push(s.file);
+    }
+    this.bytes=bytes;
+    return removed;
+  }
+}
+class StatusHistory extends HistoryFiles {
+  constructor(options) {
+    super(options);
+    this.lastMinute = null; this.lastStates = '';
   }
   append(snapshot) {
     const at = this.now(), minute = Math.floor(at/60000);
@@ -28,35 +67,18 @@ class StatusHistory {
     this.lastMinute = minute; this.lastStates = signature;
     // Bound queued work: collector awaits this promise before scheduling another tick.
     const write = async () => {
-      const name = new Date(at).toISOString().slice(0,10)+'.jsonl';
-      const filename = path.join(this.directory,name);
-      const handle = await fs.open(filename, require('node:fs').constants.O_APPEND | require('node:fs').constants.O_CREAT | require('node:fs').constants.O_WRONLY | require('node:fs').constants.O_NOFOLLOW, 0o600);
-      try { await handle.chmod(0o600); await handle.writeFile(entries.map(x=>JSON.stringify(x)+'\n').join('')); }
-      finally { await handle.close(); }
+      await this.write(this.day(at), entries);
       await this.prune(); this.error = false;
     };
     this.pending = this.pending.then(write).catch(()=>{this.error=true;this.lastMinute=null;});
     return this.pending;
-  }
-  async files() { return (await fs.readdir(this.directory)).filter(x=>/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(x)).sort(); }
-  async prune() {
-    const files = await this.files(), stats = [];
-    for (const file of files) {
-      const p = path.join(this.directory,file), s = await fs.lstat(p);
-      if (s.isSymbolicLink() || !s.isFile() || (s.mode & 0o077)) throw Error('history_file_not_private');
-      if (Date.parse(file.slice(0,10))+DAY <= this.now()-this.days*DAY) { await fs.unlink(p); continue; }
-      stats.push({file,size:s.size});
-    }
-    let bytes = stats.reduce((n,s)=>n+s.size,0);
-    while (bytes>this.maxBytes && stats.length) { const s=stats.shift(); await fs.unlink(path.join(this.directory,s.file)); bytes-=s.size; }
-    this.bytes=bytes;
   }
   async summary() {
     const end = this.now(), start=end-this.days*DAY;
     const days = Array.from({length:this.days},(_,i)=>({ day:new Date(start+(i+1)*DAY).toISOString().slice(0,10), from:start+i*DAY, to:start+(i+1)*DAY, expectedMinutes:1440, samples:0, states:{}, observedMinutes:0 }));
     const minutes=new Map(); let first=null,last=null; const timeline=[];
     for(const file of await this.files()) {
-      const text = await fs.readFile(path.join(this.directory,file),'utf8');
+      const text = await this.read(file);
       for(const line of text.split('\n')) {
         let r; try { r=JSON.parse(line); } catch { continue; }
         if(!Number.isFinite(r.at)||r.at<start||r.at>end||!r.states) continue;
@@ -78,4 +100,4 @@ const safeCount=v=>Number.isSafeInteger(v)&&v>=0?v:null;
 function safeQA(q) { return q && typeof q==='object' ? { samples:safeCount(q.samples), successRate:typeof q.successRate==='number'&&q.successRate>=0&&q.successRate<=1?q.successRate:null,
   durationP95Ms:Number.isFinite(q.durationP95Ms)?q.durationP95Ms:null, firstDeltaP95Ms:Number.isFinite(q.firstDeltaP95Ms)?q.firstDeltaP95Ms:null }:null; }
 function cleanStates(s) {return Object.fromEntries(COMPONENTS.map(k=>[k,STATES.has(s[k])?s[k]:'unknown']));}
-module.exports={StatusHistory,STATES,COMPONENTS};
+module.exports={StatusHistory,HistoryFiles,STATES,COMPONENTS};

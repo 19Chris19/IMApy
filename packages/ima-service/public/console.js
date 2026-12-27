@@ -301,7 +301,7 @@
     const fresh = ui.healthShown !== health.range; ui.healthKey = key; ui.healthShown = health.range;
     ui.health.classList.toggle('fresh', fresh);
     ui.health.replaceChildren(el('div', { class: 'bar' }, el('h2', {}, '服务状态'), el('div', { class: 'ranges', role: 'group', 'aria-label': '看多久' }, ...RANGES.map(([id, label]) => el('button', { class: `chip ${id === healthRange ? 'on' : ''}`, type: 'button', 'aria-pressed': String(id === healthRange), onclick: () => void readHealth(id) }, label)))),
-      ...health.rows.map(row => el('div', { class: 'health-row' }, el('div', { class: 'health-name' }, el('b', {}, HEALTH_ROWS[row.id] || row.id), el('span', { 'data-health': row.now }, HEALTH[row.now] || HEALTH.unknown),
+      ...health.rows.map(row => el('div', { class: 'health-row' }, el('div', { class: 'health-name' }, el('b', {}, HEALTH_ROWS[row.id] || row.id), el('span', { 'data-health': row.now }, row.now === 'unknown' ? '还没核对' : HEALTH[row.now]),
         el('em', {}, row.uptime === null ? '还没有记录' : `${row.uptime === 1 ? '100' : (Math.floor(row.uptime * 10000) / 100).toFixed(2)}% 可用`)), el('div', { class: 'ticks' }, ...ticks(row.cells, (from, cell) => openTick(from, cell, HEALTH_ROWS[row.id]))))),
       el('div', { class: 'health-foot' }, el('span', {}, RANGES.find(([id]) => id === health.range)[1] + '前'), el('span', { class: 'keys' }, ...Object.entries(HEALTH).map(([id, label]) => el('i', { 'data-health': id }, label))), el('span', {}, '现在')));
   }
@@ -398,7 +398,9 @@
   // Resting passes by itself, so it is not shown as something broken.
   const partTone = part => part.ok === true ? 'ok' : part.ok === false && part.reason !== 'account_resting' ? 'warn' : 'rest';
   const partIcon = part => icon({ ok: 'yes', warn: 'no', rest: 'dash' }[partTone(part)]);
-  const PART_WHY = { core_update: '更新核心', service_stopped: '服务意外停了', service_stopped_normally: '停机维护', storage_unavailable: '数据存不下来', no_ready_account: '没有可用账号', queue_waiting: '问题在排队', running_on_backup: '兜底账号在答', device_context_missing: '缺设备信息，重新扫码补上', login_expired: '登录失效', account_disabled: '账号停用了', account_resting: '歇着，稍后恢复', principal_unproved: '要重新扫码', catalog_unavailable: '还没读到模型',
+  const PART_WHY = { core_update: '更新核心', network: '网络断了一下', upstream_error: 'IMA 暂时出错', protocol_failure: 'IMA 的回答格式变了', web_context_missing: '缺网页登录信息，重新扫码补上',
+    account_store_generation_conflict: '账号文件刚被改过', account_store_locked: '账号文件正被占用', pool_sync_failed: '没能更新账号列表', qualification_binding_changed: '试答时账号换了新登录', probe_duplicate_request: '重复的试答，没有再发',
+    service_stopped: '服务意外停了', service_stopped_normally: '停机维护', storage_unavailable: '数据存不下来', no_ready_account: '没有可用账号', queue_waiting: '问题在排队', running_on_backup: '兜底账号在答', device_context_missing: '缺设备信息，重新扫码补上', login_expired: '登录失效', account_disabled: '账号停用了', account_resting: '歇着，稍后恢复', principal_unproved: '要重新扫码', catalog_unavailable: '还没读到模型',
     knowledge_base_unavailable: '看不到知识库', qualification_required: '还没试答通过', model_hidden: '默认模型没打开', model_unavailable: '没有默认模型', model_refused: 'IMA 不让它用默认模型', refresh_unconfirmed: '续期没有得到确认', account_unavailable: '账号暂时不能用' };
   const partWhy = code => PART_WHY[code] || reasonText(code);
   const partText = (id, part) => part.ok === true ? PART_OK[id] : part.reason ? partWhy(part.reason) : part.ok === false ? '不能用' : '还没核对';

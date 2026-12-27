@@ -132,7 +132,7 @@ async function start(options) {
   assertStartupState({ env: process.env, envLoad });
   const { waitForAbandonedService, cancelled } = require('../src/ops/fence');
   const cancel = new AbortController(), { signal } = cancel, onSignal = () => cancel.abort();
-  let waiting = false, started = false, starting;
+  let waiting = false, started = false, starting, receiptCleanup;
   process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal);
   try {
     if (stat(path.dirname(store))) {
@@ -146,6 +146,7 @@ async function start(options) {
     }
     if (signal.aborted) throw cancelled();
     const service = await require('../provider-a-server').main({ config, envLoad, log: note, requireTasks: true, signal, setup: moduleToken ? { configFile, token: moduleToken } : null });
+    receiptCleanup = service.receiptCleanup;
     if (signal.aborted) { await service.stop(); throw cancelled(); }
     started = true;
   } catch (error) {
@@ -158,7 +159,9 @@ async function start(options) {
     process.off('SIGTERM', onSignal); process.off('SIGINT', onSignal);
     await starting?.close();
   }
-  return { state: 'started', ...versionOf(), port: config.port, pid: process.pid, ...(incomplete ? { needs: ['IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID'] } : {}), keepRunning: true };
+  return { state: 'started', ...versionOf(), port: config.port, pid: process.pid,
+    ...(receiptCleanup ? { receiptCleanup } : {}),
+    ...(incomplete ? { needs: ['IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID'] } : {}), keepRunning: true };
 }
 
 async function running(store) {
