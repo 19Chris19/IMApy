@@ -1,5 +1,7 @@
 # Agent 部署与扫码接入
 
+新核心与网站在无桌面 Linux 上的三容器方案见 [Linux Docker 部署](../../../docs/LINUX.md)。
+
 ## 当前交付状态
 
 2026-10-17 核对：当前稳定版本为 **v0.7.0**，包含持久任务、账号接入引导及异步账号存储可靠性补丁，部署命令保持兼容。安装以 GitHub 最新非预发布 Release 及其镜像清单为准；main 不等于已发布版本。配套网站 v0.5.0 固定配套本版本。旧 tag 不变，见[升级边界](PRERELEASE_UPGRADES.md)及 [v0.7.0 说明](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/releases/v0.7.0.md)。

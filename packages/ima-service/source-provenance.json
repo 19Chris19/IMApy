@@ -44,8 +44,8 @@
    "path": "Dockerfile",
    "sourceSha256": "e045f6f22252945cb0ec9ed35250dc1479776b96211500c556167e684e07e8cd",
    "changed": true,
-   "sha256": "62ddd0adc28772a9659eec4849da92f5961c18d9ea17402586d2bb883018765b",
-   "reason": "从仓库根目录构建，带上 ima-core；补运维命令；带上 ima-login；带上 ima-dispatch"
+   "sha256": "3014596a9eac4ff4be01036e17c29c2e9275eef554616095527878862dd94e63",
+   "reason": "从仓库根目录构建，带上 ima-core；补运维命令；带上 ima-login；带上 ima-dispatch；在 Linux 镜像安装 Chromium 并为只读根配置临时目录"
   },
   {
    "path": "LICENSE",
@@ -55,8 +55,8 @@
    "path": "README.md",
    "sourceSha256": "f2523990a821d8054639d5d80682a956b554e2debdba907c41f89ae3f45137dd",
    "changed": true,
-   "sha256": "73599cf4c7d2a5c0c592a7e3a45eb32665fa9dd6459d324815679ee2c06d7b5a",
-   "reason": "加搬入说明，修正指向旧仓库历史记录的链接，去掉配套网站品牌名；更新打包说明；补运维命令；版本号改为 0.9.0-alpha.3；支持原 Session 续接或更新网站调度的离线验证"
+   "sha256": "4f037736fd8dedb929b9207212dd500c1b43f0899e1aba92ab0ad753a0bea43b",
+   "reason": "加搬入说明，修正指向旧仓库历史记录的链接，去掉配套网站品牌名；更新打包说明；补运维命令；版本号改为 0.9.0-alpha.3；支持原 Session 续接或更新网站调度的离线验证；链接 Linux 三容器部署说明"
   },
   {
    "path": "assets/readme/ASSETS.md",
@@ -165,8 +165,8 @@
    "path": "docs/AGENT_DEPLOYMENT.md",
    "sourceSha256": "afc41e2905dfcd20d77879cc97a611a899eb1119749cf7ce9debbc797a37b038",
    "changed": true,
-   "sha256": "406a310fb26bb17c5f96bca1d1a0cfd24da881142ebe91059c6b0c701ca292b6",
-   "reason": "只修正链接或去掉品牌、内部项目名"
+   "sha256": "7383242ee9bc47f4a7a9fd6104958c7f8f8286fdd8c38494af32a5bc2f0db3c7",
+   "reason": "只修正链接或去掉品牌、内部项目名；指向 Linux 三容器部署说明"
   },
   {
    "path": "docs/AIR_BOT_OVERLAY.md",
@@ -200,12 +200,15 @@
    "path": "docs/DEPLOYMENT.md",
    "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
    "changed": true,
-   "sha256": "0fd9996f4371e6118fc60fadcfce58c061fb5a13bf350f9a09ca3c61955955dc",
-   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌；说明监听地址；说明默认设备保存、独立接入结果和重新登录"
+   "sha256": "ff4ca1a95746e31693da706d2cf3b03ad26f75ade577f427280bd30c4054008a",
+   "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌；说明监听地址；说明默认设备保存、独立接入结果和重新登录；指向 Linux 三容器部署说明"
   },
   {
    "path": "docs/DOCKER_BROWSER_ENROLLMENT.md",
-   "sourceSha256": "ef00c787c3d7d38bb9dc7605db01a2a1d756caf2784a19cf1dc17910a58e4b7e"
+   "sourceSha256": "ef00c787c3d7d38bb9dc7605db01a2a1d756caf2784a19cf1dc17910a58e4b7e",
+   "changed": true,
+   "sha256": "2fb682bd85a6034cdb896feb9e92dcb178b7244453863ead0056d5ca81e27d8a",
+   "reason": "指向 Linux 三容器部署说明"
   },
   {
    "path": "docs/DURABLE_QA_TASKS.md",
@@ -279,8 +282,8 @@
    "path": "docs/VERSIONED_IMAGES.md",
    "sourceSha256": "819f1adc65250daf1a436ba684f44eed3c5be54e8aa7b138a9d02ead11b9cc6d",
    "changed": true,
-   "sha256": "edb6f54362909c45709141c92e1653791a6a78f97e94eda5c4186d2cb93123fb",
-   "reason": "更新 Node 安装命令；增加单独打包说明；带上 ima-login；单独安装包根目录带 module.json"
+   "sha256": "41eb99434a2a8c89f2f812e0aa1adba0e7e4e6635c2a5310fdfab96e384c65d7",
+   "reason": "更新 Node 安装命令；增加单独打包说明；带上 ima-login；单独安装包根目录带 module.json；指向 Linux 三容器部署说明"
   },
   {
    "path": "docs/WEB_AGENT_POOL_STRATEGY.md",
@@ -1112,8 +1115,8 @@
    "path": "src/web-agent-enrollment.js",
    "sourceSha256": "278ec1d5e4587ff4398066a3b3c00982e4c7413158df57f883a38a98e0dca26b",
    "changed": true,
-   "sha256": "d6525c8798eb4f58101ccf6dc16e96b2f520d3fec7cbb84e0ad9a595b16ae37c",
-   "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；新登录可保存设备信息；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；增加扫码步骤、二维码版本及安全失败代码；分别报告登录、知识库资格与网站结果，保留有效的原资格"
+   "sha256": "5693ce95080057c7caf0d6605d5b9a3e157e1342d1576a502f229121acefe4df",
+   "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；新登录可保存设备信息；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；增加扫码步骤、二维码版本及安全失败代码；分别报告登录、知识库资格与网站结果，保留有效的原资格；在 Linux 的后台接入启用 Chromium 沙箱"
   },
   {
    "path": "src/web-readiness.js",

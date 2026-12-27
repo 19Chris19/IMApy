@@ -11,6 +11,11 @@ LABEL org.opencontainers.image.source="https://github.com/19Chris19/ima-qa-web-a
 ENV NODE_ENV=production IMA_QA_RELEASE_REVISION=$SOURCE_REVISION
 WORKDIR /app
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends chromium \
+    && rm -rf /var/lib/apt/lists/*
+ENV XDG_CONFIG_HOME=/tmp/chromium-config XDG_CACHE_HOME=/tmp/chromium-cache
+
 COPY packages/ima-service/package.json packages/ima-service/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 

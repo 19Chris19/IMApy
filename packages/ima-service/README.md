@@ -79,7 +79,7 @@ sh onboard.sh install --share-url '你的官方 IMA 分享链接' --project my-i
 sh onboard.sh check
 ```
 
-Windows 使用对应的 `onboard.ps1`。桌面引导器准备匹配版本的专用 Chromium；Linux 服务端不安装桌面浏览器，由维护电脑经 SSH 扫码。默认管理入口仅监听本机。完整流程见 [Agent 部署说明](docs/AGENT_DEPLOYMENT.md)；已有 Node 安装走 [高级部署](docs/DEPLOYMENT.md)，**不要重新初始化凭证**。
+Windows 使用对应的 `onboard.ps1`。桌面引导流程见 [Agent 部署说明](docs/AGENT_DEPLOYMENT.md)。无桌面 Linux 的核心、网站和网关见 [Linux Docker 部署](../../docs/LINUX.md)。已有 Node 安装走 [高级部署](docs/DEPLOYMENT.md)，**不要重新初始化凭证**。
 
 ## 账号接入
 

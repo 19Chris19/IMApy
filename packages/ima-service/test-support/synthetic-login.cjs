@@ -46,7 +46,8 @@ enrollment.WebAgentEnrollmentManager = class extends Original {
 };
 
 if (kind === 'real') {
-  const { chromium } = require('playwright-core'), connect = chromium.connectOverCDP.bind(chromium), direct = globalThis.fetch;
+  const { chromium } = require(require.resolve('playwright-core', { paths: [root] }));
+  const direct = globalThis.fetch;
   globalThis.fetch = async (url, options) => new URL(url).hostname === 'open.weixin.qq.com'
     ? new Response(picture(), { headers: { 'content-type': 'image/png' } }) : direct(url, options);
   const shell = `<!doctype html><meta charset=utf-8><button onclick="document.body.insertAdjacentHTML('beforeend', '<iframe width=400 height=400 src=https://open.weixin.qq.com/connect/qrconnect?synthetic></iframe>'); this.remove()">登录</button><script>
@@ -54,14 +55,30 @@ if (kind === 'real') {
       JSON.stringify({ userId: who, token: 'SYNTHETIC-SECRET', refreshToken: 'SYNTHETIC-SECRET', tokenType: 0, idType: 1 })); }, 100);</script>`;
   const code = `<!doctype html><meta charset=utf-8><img width=200 height=200 src="https://open.weixin.qq.com/connect/qrcode/synthetic"><p>微信扫码登录</p><script>
     setInterval(async () => { const { text } = await (await fetch('/synthetic-state')).json(); if (text) document.querySelector('p').textContent = '微信扫码登录 ' + text; }, 100);</script>`;
-  chromium.connectOverCDP = async (...args) => {
-    const browser = await connect(...args);
-    await browser.contexts()[0]?.route('**/*', route => {
+  async function routeLogin(context) {
+    await context.route('**/*', route => {
       const url = new URL(route.request().url());
+      if (!['ima.qq.com', 'open.weixin.qq.com'].includes(url.hostname)) return route.abort();
       if (url.pathname === '/synthetic-state') return route.fulfill({ json: page() });
       if (url.pathname.startsWith('/connect/qrcode/')) return route.fulfill({ contentType: 'image/png', body: picture() });
       return route.fulfill({ contentType: 'text/html', body: url.hostname === 'open.weixin.qq.com' ? code : url.pathname === '/wikis' ? shell : '' });
     });
-    return browser;
-  };
+  }
+  if (process.platform === 'darwin') {
+    const connect = chromium.connectOverCDP.bind(chromium);
+    chromium.connectOverCDP = async (...args) => {
+      const browser = await connect(...args);
+      const context = browser.contexts()[0];
+      if (context) await routeLogin(context);
+      return browser;
+    };
+  } else {
+    const launch = chromium.launchPersistentContext.bind(chromium);
+    chromium.launchPersistentContext = async (profile, options) => {
+      require('node:assert/strict').equal(options.chromiumSandbox, true, 'Chromium sandbox must be enabled');
+      const context = await launch(profile, options);
+      await routeLogin(context);
+      return context;
+    };
+  }
 }

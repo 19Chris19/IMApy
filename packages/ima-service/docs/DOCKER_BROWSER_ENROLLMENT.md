@@ -1,5 +1,7 @@
 # Docker Desktop: admin-page enrollment on a maintenance Mac
 
+For headless Linux servers, see [Linux Docker deployment](../../../docs/LINUX.md).
+
 The optional maintenance helper supplies a visible, isolated browser. Provider A
 still owns enrollment jobs, identity checks, verification and encrypted account
 storage. The browser shows the official IMA site. Each job gets a fresh browser
