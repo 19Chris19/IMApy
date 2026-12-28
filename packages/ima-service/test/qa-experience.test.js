@@ -170,17 +170,36 @@ test('history uses the same renderer/copy and clipboard fallback is selectable a
   assert.equal(p.d.activeElement, button);
 });
 
+async function waitFor(condition, description) {
+  const deadline = performance.now() + 1000;
+  while (!condition()) {
+    assert.ok(performance.now() < deadline, `Timed out waiting for ${description}`);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
 test('manual reading suspends follow even near bottom until explicit latest', async t => {
   const p = await page(t);
   const log = p.d.querySelector('#chatLog');
   let height = 1000;
   Object.defineProperties(log, { scrollHeight: { get: () => height }, clientHeight: { value: 500 } });
-  p.draft('synthetic'); p.submit(); await tick();
+  const send = p.d.querySelector('#sendButton');
+  p.draft('synthetic'); p.submit();
+  await waitFor(() => p.asks.length === 1 && send.getAttribute('aria-label') === '停止回答',
+    'the synthetic answer stream to open and the stop button to appear');
   log.scrollTop = 450;
   log.dispatchEvent(new p.w.WheelEvent('wheel', { deltaY: -10 }));
   log.dispatchEvent(new p.w.Event('scroll'));
   height = 1400;
-  p.emit('delta', { text: 'new content' }); await tick();
+  p.emit('delta', { text: 'new content' });
+  await waitFor(() => log.querySelector('.message.assistant:last-child .answer-markdown')?.textContent.trim() === 'new content',
+    'the streamed text “new content” to render');
+  // Let the render frame and any follow-up scroll frame finish before checking that nothing moved.
+  let framesComplete = false;
+  p.w.requestAnimationFrame(() => {
+    p.w.requestAnimationFrame(() => { framesComplete = true; });
+  });
+  await waitFor(() => framesComplete, 'the two animation frames after the streamed text renders');
   assert.equal(log.scrollTop, 450);
   const latest = p.d.querySelector('.return-latest');
   assert.equal(latest.getAttribute('aria-hidden'), 'false');
@@ -189,7 +208,8 @@ test('manual reading suspends follow even near bottom until explicit latest', as
   assert.equal(log.scrollTop, 1400);
   assert.equal(latest.getAttribute('aria-hidden'), 'true');
   assert.equal(latest.tabIndex, -1);
-  p.emit('done', {}); p.finish(); await tick();
+  p.emit('done', {}); p.finish();
+  await waitFor(() => send.getAttribute('aria-label') === '发送', 'the send button to return after the answer finishes');
 });
 
 function select(p, start, end = start) {

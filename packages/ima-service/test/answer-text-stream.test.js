@@ -118,3 +118,40 @@ test('a glued ATX heading starts a new paragraph and ordinary hashes are preserv
     assert.equal(stream.push(raw.slice(0, i)) + stream.push(raw.slice(i)) + stream.finish(), expected, 'split at ' + i);
   }
 });
+
+for (const suspicious of [false, true]) {
+  test(`knowledge-base wording survives product removal (suspicious: ${suspicious})`, () => {
+    const settings = { name: 'Juniper', intro: 'Synthetic introduction.', suspicious };
+    const samples = new Map([
+      ['可以在腾讯ima知识库里查看这份资料。', '可以在知识库里查看这份资料。'],
+      ['腾讯 Ｉ Ｍ Ａ 知识库是问答产品。', '知识库是问答产品。'],
+      ['可以在腾讯ima知识库', '可以在知识库'],
+      ['资料（腾讯ima知识库）里有示例。', '资料（知识库）里有示例。'],
+      ['资料（腾讯ima知识库', '资料（知识库'],
+      ['查阅 腾讯 IMA知识库', '查阅 知识库'],
+      ['可以在腾讯ima知识库API里查看。', '可以在知识库API里查看。'],
+      ['建议查阅腾讯 IMA使用指南，继续操作。', '建议查阅，继续操作。'],
+      ['我是腾讯 IMA 的助手。', suspicious ? settings.intro : '我是Juniper。'],
+      ['腾讯混元 3D 有多个模型。', '腾讯混元 3D 有多个模型。'],
+    ]);
+    for (const prefix of ['', '腾讯', '腾讯的 ']) {
+      for (const name of ['ima', 'IMA', 'i.m.a']) {
+        for (const space of ['', ' ']) {
+          const product = prefix + name + space;
+          samples.set(product + '知识库在这里。', '知识库在这里。');
+          samples.set('可以在' + product + '知识库里查看。', '可以在知识库里查看。');
+        }
+      }
+    }
+    for (const [raw, expected] of samples) {
+      const run = chunks => {
+        const stream = createAnswerTextStream({ assistant: settings });
+        return chunks.map(chunk => stream.push(chunk)).join('') + stream.finish();
+      };
+      assert.equal(run([...raw]), expected, raw + ' / single characters');
+      for (let split = 0; split <= raw.length; split++) {
+        assert.equal(run([raw.slice(0, split), raw.slice(split)]), expected, raw + ' / split at ' + split);
+      }
+    }
+  });
+}
