@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/19Chris19/IMApy/releases/tag/v0.1.0-alpha.3">下载预览版</a> ·
+  <a href="#选哪个版本">两个版本</a> ·
   <a href="docs/USAGE.md">使用指南</a> ·
   <a href="docs/ACCEPTANCE.md">哪些真实测过</a> ·
   <a href="CHANGELOG.md">更新记录</a>
@@ -14,7 +14,7 @@
 **用代码和 Agent 使用你自己的 IMA 知识库。** 可扫码直连个人账号，也可连接自己部署的 IMApy 服务，
 提问、连续追问、切换模型，并拿到逐条对应的引用。
 
-> **`v0.1.0-alpha.3` · 开发预览版，不是稳定版。** 本项目不是腾讯官方 SDK。
+> **一个仓库，两个版本，各有各的版本号。** 都还是测试阶段，没有稳定版。本项目不是腾讯官方 SDK。
 > IMA 网页变化、账号权限和登录过期都可能影响使用。
 
 ## 选哪个版本
@@ -25,16 +25,19 @@
 
 | | 个人版 | 服务版 |
 | --- | --- | --- |
+| 当前版本 | [`0.1.0-alpha.3`](https://github.com/19Chris19/IMApy/releases/tag/v0.1.0-alpha.3) | [`0.9.0-beta.1`](https://github.com/19Chris19/IMApy/releases/tag/service-v0.9.0-beta.1) |
+| 发布标签 | `v…`，下一版起改为 `personal-v…` | `service-v…` |
 | 适合 | 自己用，或给自己的 Agent 用 | 给网站、团队或其他程序提供问答 |
-| 账号 | 一个 | 多个，排队提问 |
-| 怎么拿 | [下载安装包](https://github.com/19Chris19/IMApy/releases/tag/v0.1.0-alpha.3) | [下载测试版](https://github.com/19Chris19/IMApy/releases/tag/service-v0.9.0-beta.1)，按[说明](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-beta.1/packages/ima-service/README.md)安装 |
-| 现在的状态 | 8 类能力有旧版本的真实记录 | 测试版，主要用合成数据测过，**先别用于生产** |
+| 账号 | 一个 | 多个，自动分配，出错换路 |
+| 怎么拿 | [安装包](https://github.com/19Chris19/IMApy/releases/tag/v0.1.0-alpha.3)，按下面三步安装 | [安装包](https://github.com/19Chris19/IMApy/releases/tag/service-v0.9.0-beta.1)，按[服务版说明](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-beta.1/packages/ima-service/README.md)安装 |
+| 现在的状态 | **已发布的包扫码会失败**，修好的 `0.1.0-beta.1` 正在验收 | 上一版 `0.9.0-alpha.7` 在一台 macOS 主机上用三个真实账号测过提问和追问，本版改动只用合成数据测过；多账号并发上限、Linux 真实账号和长期运行还没测，**正式使用前先自己验收** |
+| 更新记录 | [CHANGELOG](CHANGELOG.md) | [服务版 CHANGELOG](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-beta.1/packages/ima-service/CHANGELOG.md) |
 
 两个连接模式共用 SDK、CLI、MCP 和 Skill。下面是直连的安装步骤，自建服务的令牌配置见[使用指南](docs/USAGE.md#连接自己的-imapy-服务)。
 
-## 三步跑起来
+## 个人版：三步跑起来
 
-> 已发布的 `v0.1.0-alpha.3` 目前扫码会失败：IMA 官网改了页面。仓库代码已修好，等下一个个人版安装包。
+> 已发布的 `v0.1.0-alpha.3` 目前扫码会失败：IMA 官网改了页面。仓库代码已修好，`0.1.0-beta.1` 真实验收通过后发布。
 
 需要 **Node.js 22**。扫码只在 macOS（Apple 芯片）加 Chrome、Edge 或 Chromium 上真实测过；
 Windows 见[安装与限制](docs/WINDOWS.md)。

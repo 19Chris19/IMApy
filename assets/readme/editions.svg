@@ -32,7 +32,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Micr
 <g font-size="16" fill="#087b62" text-anchor="middle"><g fill="#e6f6f0"><rect x="690" y="176" width="92" height="36" rx="18"/><rect x="794" y="176" width="92" height="36" rx="18"/><rect x="898" y="176" width="92" height="36" rx="18"/><rect x="1002" y="176" width="92" height="36" rx="18"/></g><text x="736" y="200">SDK</text><text x="840" y="200">CLI</text><text x="944" y="200">MCP</text><text x="1048" y="200">Skill</text></g>
 <rect x="660" y="270" width="484" height="156" rx="20" fill="#fff" stroke="#aac4f7" stroke-width="2"/>
 <text x="690" y="314" font-size="23" font-weight="700" fill="#286ce2">服务版</text>
-<text x="1114" y="313" text-anchor="end" font-size="15" fill="#61736d">给网站和团队用 · 先随源码公开</text>
+<text x="1114" y="313" text-anchor="end" font-size="15" fill="#61736d">给网站和团队用 · 单独安装包</text>
 <text x="690" y="346" font-size="16" fill="#4c605b">多个账号排队提问，任务存盘，断线能接回</text>
 <g font-size="16" fill="#286ce2" text-anchor="middle"><g fill="#eaf1ff"><rect x="690" y="368" width="92" height="36" rx="18"/><rect x="794" y="368" width="92" height="36" rx="18"/><rect x="898" y="368" width="92" height="36" rx="18"/><rect x="1002" y="368" width="92" height="36" rx="18"/></g><text x="736" y="392">问答页</text><text x="840" y="392">后台</text><text x="944" y="392">接口</text><text x="1048" y="392">备份</text></g>
 </svg>
