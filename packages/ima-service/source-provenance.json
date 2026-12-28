@@ -862,7 +862,7 @@
    "path": "src/answer-text-stream.js",
    "sourceSha256": "bab202998e5a85eef29104fc113b19818c7e03ae4b45870f946b589c12549d99",
    "changed": true,
-   "sha256": "928c634da15342102aaf80965d8134559acfe107f8de5efaac5ebe6b7c7a839e",
+   "sha256": "631c3b95c82a953c6881c41946563dca5d20c85a0204da1ec8cce632fa7f495c",
    "reason": "服务端回答清理、助手身份和问答发送证据。"
   },
   {
@@ -1371,7 +1371,7 @@
    "path": "test/answer-text-stream.test.js",
    "sourceSha256": "0b7d5eae035308a8bdb1f04774edc25431fc5d03a0c03944377e77b2b1fdc1df",
    "changed": true,
-   "sha256": "69ccdea1e758aaf2674522bf3e43e9d4f19de0b072a85344d67652f17a70e18e",
+   "sha256": "9a3d22bcd09764945b0e85cf8c174d9bf7e65b8520bbcc595c48c648cea27e2d",
    "reason": "合成验收覆盖回答清理、固定介绍或原发送文字的找回。"
   },
   {
@@ -1720,7 +1720,10 @@
   },
   {
    "path": "test/qa-experience.test.js",
-   "sourceSha256": "d95de53d09fe46cade937bfa8650b1fc5401d6df30947a97ca600212e8928cd0"
+   "sourceSha256": "d95de53d09fe46cade937bfa8650b1fc5401d6df30947a97ca600212e8928cd0",
+   "changed": true,
+   "reason": "等候流式内容渲染和滚动帧后检查手动阅读行为。",
+   "sha256": "41057f9df18103e781797e413e9ea6d47ac1c62d5224f2871e640f60f568eca3"
   },
   {
    "path": "test/qa-failure-reason.test.js",

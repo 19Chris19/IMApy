@@ -198,10 +198,12 @@ const SELF_HEADS = [
   "i am", "i'm", "i was", "as an", "as a", "my name is", "不是",
 ];
 const INDIRECT_HEADS = ["这个助手", "本产品", "this assistant", "this product"];
-const PRODUCT_SUFFIXES = ["copilot", "知识库", "首页问答", "使用指南", "使用说明", "帮助文档"];
+const KNOWLEDGE_BASE = "知识库";
+const PRODUCT_SUFFIXES = ["copilot", "首页问答", "使用指南", "使用说明", "帮助文档"];
 const PRODUCT_LABELS = ["", "腾讯", "腾讯的"].flatMap(prefix =>
-  ["", ...PRODUCT_SUFFIXES].map(suffix => prefix + "ima" + suffix));
-const IMA_NAME = "i[ .]*m[ .]*a(?![a-z0-9_])(?:[ .]*(?:" + PRODUCT_SUFFIXES.join("|") + "))?";
+  ["", KNOWLEDGE_BASE, ...PRODUCT_SUFFIXES].map(suffix => prefix + "ima" + suffix));
+// Recognize 知识库 as a continuation so the product name is removed without consuming the noun.
+const IMA_NAME = "i[ .]*m[ .]*a(?![a-z0-9_])(?:[ .]*(?:(?=" + KNOWLEDGE_BASE + ")|" + PRODUCT_SUFFIXES.join("|") + "))?";
 const PRODUCT_PHRASE = new RegExp("^(?:腾讯(?:的)?[ .]*)?" + IMA_NAME, "iu");
 const ROLE = /(?:助手|机器人|大模型|语言模型|(?:人工智能|ai)(?!工程师)|assistant|language model|chatbot|robot)/iu;
 const OTHER_ROLE = /(?:产品经理|工程师|用户|学生|游戏|student|product manager|engineer|user|game)/iu;
@@ -240,7 +242,8 @@ function cleanIdentitySentence(sentence, name, suspicious) {
     const replacement = /^(?:i am|i'm|i was|my name|as an? |this )/u.test(normalized) ? "I'm " : '我是';
     return { text: lead + replacement + name + bold, rest, kept: lead.length + rest.length };
   }
-  if (PRODUCT_PHRASE.test(normalized)) return { text: lead, rest: '', kept: 0 };
+  const product = PRODUCT_PHRASE.exec(normalized);
+  if (product && !normalized.startsWith(KNOWLEDGE_BASE, product[0].length)) return { text: lead, rest: '', kept: 0 };
   return { text: '', rest: sentence, kept: sentence.length };
 }
 
@@ -272,14 +275,15 @@ function createIdentityTextStream(name, suspicious, inspectSentenceStart = true)
         return '';
       }
       const spaced = /[ \t.]$/u.test(token);
-      if (PRODUCT_LABELS.includes(folded) && (protectedText || spaced || !WORD_CHAR.test(normalize(char)))) {
+      if (PRODUCT_LABELS.includes(folded) &&
+          (folded.endsWith(KNOWLEDGE_BASE) || protectedText || spaced || !WORD_CHAR.test(normalize(char)))) {
+        const matched = PRODUCT_PHRASE.exec(normalize(token));
+        const suffix = matched ? token.slice(matched[0].length) : '';
         const closesWrapper = (wrapper === '(' && char === ')') || (wrapper === '（' && char === '）');
-        if (closesWrapper) {
+        if (closesWrapper && !suffix.startsWith(KNOWLEDGE_BASE)) {
           wrapper = pendingSpace = token = '';
           return '';
         }
-        const matched = PRODUCT_PHRASE.exec(normalize(token));
-        const suffix = matched ? token.slice(matched[0].length) : '';
         if (wrapper || !/[，、；：,.!?;:。！？\r\n]/u.test(suffix || char)) output += pendingSpace;
         output += wrapper + (/[ \t]/u.test(char) ? suffix.replace(/[ \t]+$/u, '') : suffix);
         if (suffix.startsWith('.')) atStart = inspectSentenceStart;
@@ -389,9 +393,12 @@ function createIdentityTextStream(name, suspicious, inspectSentenceStart = true)
     },
     finish() {
       const terminated = sentence ? resolveSentence(sentence) : '';
-      const product = !wrapper && PRODUCT_LABELS.includes(normalizedProduct(token));
-      const rest = product ? token.slice(PRODUCT_PHRASE.exec(normalize(token))?.[0].length ?? token.length) :
-        pendingSpace + wrapper + token;
+      let rest = pendingSpace + wrapper + token;
+      if (PRODUCT_LABELS.includes(normalizedProduct(token))) {
+        const suffix = token.slice(PRODUCT_PHRASE.exec(normalize(token))?.[0].length ?? token.length);
+        if (suffix.startsWith(KNOWLEDGE_BASE)) rest = pendingSpace + wrapper + suffix;
+        else if (!wrapper) rest = suffix;
+      }
       return terminated + (normalizedProduct(lead) === 'ima' ? '' : lead) + rest;
     },
   };
