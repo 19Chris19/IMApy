@@ -52,6 +52,8 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 续期 | 个人版手动续期一次并读回 | [refresh.json](../reports/public/refresh.json) |
 | 升级 | 服务版旧版本之间人工升级，保留账号和历史 | [10 月 10 日发布](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/RELEASE_ACCEPTANCE_20261010.md)、[10 月 14 日验收](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/PAIRED_ACCEPTANCE_20261014.md) |
 | 换机器 | 服务版完整迁移一次，macOS 到 macOS，免重新扫码 | [主机迁移](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/HOST_MIGRATION.md) |
+| 设备信息自动补 | 服务版 `0.9.0-alpha.7`，macOS：两个缺设备信息、登录仍有效的账号没有重新扫码就自动恢复，随后都答过题 | 2026-12-27 实测，原始记录只留在本机 |
+| 自我介绍 | 服务版 `0.9.0-alpha.7`：26 题一轮，三个账号，发给 IMA 22 次，没有重发。4 个身份问法直接回固定介绍；14 个诱导问法没有说出产品、公司或模型名；8 个正常问题和追问完整作答 | 同上 |
 
 ### 只模拟过
 
@@ -81,7 +83,7 @@ IMApy 将合并原 `ima-qa-web-agent`，成为一个产品的两个版本：个�
 | 能不能答 | 服务版 `/readyz`：没核对过的账号写“未知”，不当成 0 | `packages/ima-service/test/service-readiness.test.mjs` |
 | 升级与退回的数据 | 原项目 `480d7d3` 与服务版轮流接手同一份合成数据，六种没做完的情形，两个方向；两个新开关都关、都开各一遍；不含真实切换 | `packages/ima-service/test/data-round-trip.test.mjs` |
 | 升级与退回的数据 | 服务版上一个测试版与当前版轮流接手同一份合成数据：更新、退回、再更新，同一 IMA Session 续问，被强杀的问题找回，切换不重复提问 | `packages/ima-service/test/previous-release-round-trip.test.mjs` |
-| 自我介绍 | 服务版可设置名字和介绍：中英文身份问法、诱导问法、回答里的自称替换，任意切分的流式结果一致；固定介绍不发给 IMA。真实诱导提问未验证 | `packages/ima-service/test/assistant-identity.test.js`、`site-dispatch.test.mjs` |
+| 自我介绍 | 服务版可设置名字和介绍：中英文身份问法、诱导问法、回答里的自称替换，任意切分的流式结果一致；固定介绍不发给 IMA。`0.9.0-beta.1` 改过的提示词和产品名删除还没有真实验证 | `packages/ima-service/test/assistant-identity.test.js`、`site-dispatch.test.mjs` |
 | 服务状态记录 | 服务版按时间记录网站提问、机器人和数据保存三项，单个账号休息不算故障，没有记录的时间单独标出 | `packages/ima-service/test/health-history.test.mjs` |
 | Linux Docker 部署 | 服务版核心、网站和网关三个容器，原生 amd64 和 arm64：流式首答、追问、换容器后历史还在、升级、退回 alpha.3、停机时在答问题不重发。真实扫码、问答、域名证书和长期运行未验证 | [演练记录](https://github.com/19Chris19/IMApy/actions/runs/52135868482) |
 | 退回 | 服务版早期版本，合成账号库演练 | [v0.3.0 准备记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/releases/v0.3.0-preparation.md) |
