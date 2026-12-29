@@ -20,13 +20,216 @@ test('recorded IMA web client identity is applied only to the matching account',
  write();
  assert.equal(new ImapyKernel({pool:f.pool,deviceContextPath:file}).device(f.a),null);
 });
-async function fixture(t,opts={}){const {makeUpstream,wire,kb}=await import('../test-support/imapy-upstream.mjs');const u=makeUpstream(opts);
+async function fixture(t,opts={},now=Date.now){const {makeUpstream,wire,kb}=await import('../test-support/imapy-upstream.mjs');const u=makeUpstream(opts);
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'imapy-kernel-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const a={id:'synthetic-account',principalFingerprint:'a'.repeat(64),knowledgeBaseId:kb,client:{headers:{'x-ima-cookie':'SYNTHETIC_COOKIE','x-ima-bkn':'SYNTHETIC_BKN'},credentialGeneration:1,_fetch:u.fetch,deviceInfo:wire.qa.quick.request.device_info}};
- const pool={accounts:[a],persistenceReady:()=>true};const kernel=new ImapyKernel({pool,enabled:true,policyPath:path.join(dir,'policy.json')});
+ const pool={accounts:[a],persistenceReady:()=>true};const kernel=new ImapyKernel({pool,enabled:true,policyPath:path.join(dir,'policy.json'),now});
  await kernel.capabilities();const catalog=kernel.catalogs.get(a.id).catalog;const model=catalog.models[0];kernel.setPolicy({defaultModelRef:model.modelRef,allowedModelRefs:catalog.models.map(m=>m.modelRef)});
  return {kernel,pool,a,u,dir,model,modelSelection:{modelRef:model.modelRef,mode:'quick'}};}
 async function drain(f,opts={}){let binding=opts.binding||{},events=[];for await(const e of f.kernel.stream(f.a,{question:'Synthetic question',modelSelection:f.modelSelection,signal:new AbortController().signal,onKernelCheckpoint:b=>binding=structuredClone(b),...binding,...opts}))events.push(e);return {binding,events};}
+const libraryReads = f => f.u.calls.filter(call => call.pathname.endsWith('/get_knowledge_base_list')).length;
+const questionsSent = f => f.u.calls.filter(call => call.pathname.endsWith('/qa')).length;
+
+test('a second new conversation reuses the same account library proof and opens its own session', async t => {
+ const f = await fixture(t);
+ const first = await drain(f);
+ const second = await drain(f);
+ assert.notEqual(first.binding.sessionId, second.binding.sessionId);
+ assert.equal(second.events.filter(event => event.type === 'done').length, 1);
+ assert.equal(libraryReads(f), 1);
+ assert.equal(questionsSent(f), 2);
+});
+
+test('credential replacement requires new library proof and cannot publish an old in-flight list', async t => {
+ const f = await fixture(t);
+ await drain(f);
+ f.a.client.credentialGeneration++;
+ await f.kernel.capabilities();
+ const request = f.a.client._fetch;
+ const { promise: arrived, resolve: waitForRequest } = Promise.withResolvers();
+ const { promise: release, resolve: finishRequest } = Promise.withResolvers();
+ f.a.client._fetch = async (url, options) => {
+   const response = await request(url, options);
+   if (url.endsWith('/get_knowledge_base_list') && f.a.client.credentialGeneration === 2) {
+     waitForRequest();
+     await release;
+   }
+   return response;
+ };
+ const firstRead = drain(f);
+ const stale = assert.rejects(firstRead);
+ try {
+   await Promise.race([arrived, firstRead.then(() => assert.fail('replacement skipped verifying the library'))]);
+   f.a.client.credentialGeneration++;
+   await f.kernel.capabilities();
+   await drain(f);
+ } finally {
+   finishRequest();
+ }
+ await stale;
+ await drain(f);
+ assert.equal(libraryReads(f), 3);
+ assert.equal(questionsSent(f), 3);
+});
+
+test('two accounts with identical login headers and a common library each establish their own proof', async t => {
+ const f = await fixture(t);
+ const { makeUpstream } = await import('../test-support/imapy-upstream.mjs');
+ const upstream = makeUpstream();
+ const a = { ...f.a, id: 'second-synthetic-account', client: { ...f.a.client, _fetch: upstream.fetch } };
+ const other = { ...f, a, u: upstream };
+ f.pool.accounts.push(a);
+ await f.kernel.capabilities();
+ await drain(f);
+ await drain(other);
+ await drain(other);
+ await drain(f);
+ assert.deepEqual([libraryReads(f), libraryReads(other)], [1, 1]);
+ assert.deepEqual([questionsSent(f), questionsSent(other)], [2, 2]);
+});
+
+for (const [name, failQuestion, expected] of [
+ ['login rejection', () => new Response(null, { status: 403 }), 'ima_web_auth_denied'],
+ ['invalid session', () => new Response('event: COMPLETED\ndata: {"Code":1402}\n\n'), 'ima_web_session_invalid'],
+ ['disconnected QA', () => { throw new Error('synthetic disconnect'); }, 'ima_web_transport_failed'],
+]) {
+ test('library proof is reread after ' + name + ', without an extra send from the kernel', async t => {
+   let failing = false;
+   const f = await fixture(t, { reply: () => failing ? failQuestion() : undefined });
+   await drain(f);
+   failing = true;
+   await assert.rejects(drain(f), { code: expected });
+   assert.equal(questionsSent(f), 2);
+   assert.equal(libraryReads(f), 1);
+   failing = false;
+   await drain(f);
+   assert.equal(questionsSent(f), 3);
+   assert.equal(libraryReads(f), 2);
+ });
+}
+
+test('caller cancellation after dispatch preserves the cached library proof', async t => {
+ let controller;
+ const f = await fixture(t, { reply: () => { controller?.abort(); } });
+ await drain(f);
+ controller = new AbortController();
+ await assert.rejects(drain(f, { signal: controller.signal }), { code: 'ima_web_request_interrupted' });
+ controller = undefined;
+ await drain(f);
+ assert.equal(questionsSent(f), 3);
+ assert.equal(libraryReads(f), 1);
+});
+
+test('near-expiry library refresh starts after use, coalesces and isolates a failed refresh', async t => {
+ let now = 1000;
+ const f = await fixture(t, {}, () => now);
+ await drain(f);
+ f.a.knowledgeReady = true;
+ f.pool.observeKnowledge = () => assert.fail('refresh changed account health');
+ const realRequest = f.a.client._fetch;
+ const { promise: release, resolve: finish } = Promise.withResolvers();
+ let reads = 0;
+ f.a.client._fetch = async (url, request) => {
+   if (!url.endsWith('/get_knowledge_base_list')) return realRequest(url, request);
+   reads++;
+   await release;
+   return new Response(null, { status: 503 });
+ };
+ now += 240000;
+ await drain(f);
+ assert.equal(reads, 0, 'one minute remaining is outside the refresh window');
+ now++;
+ await new Promise(setImmediate);
+ assert.equal(reads, 0, 'idle time does not trigger a refresh');
+ try {
+   await drain(f);
+   assert.equal(reads, 1);
+   assert.equal((await drain(f)).events.at(-1).type, 'done');
+   assert.equal(reads, 1);
+ } finally { finish(); }
+ await new Promise(setImmediate);
+ await drain(f);
+ assert.equal(reads, 1, 'a failed refresh does not retry the same proof');
+ now += 59999;
+ await assert.rejects(drain(f), { code: 'ima_web_http_failed' });
+ assert.equal(reads, 2);
+ assert.equal(questionsSent(f), 5);
+ assert.equal(f.a.knowledgeReady, true);
+});
+
+test('a successful near-expiry refresh allows use past the old deadline and a cold kernel rereads', async t => {
+ let now = 1000;
+ const f = await fixture(t, {}, () => now);
+ await drain(f);
+ now += 250000;
+ await drain(f);
+ await new Promise(setImmediate);
+ assert.equal(libraryReads(f), 2);
+ now += 50000;
+ await drain(f);
+ assert.equal(libraryReads(f), 2);
+ f.kernel = new ImapyKernel({ pool: f.pool, enabled: true, policyPath: path.join(f.dir, 'policy.json'), now: () => now });
+ await f.kernel.capabilities();
+ await drain(f);
+ assert.equal(libraryReads(f), 3);
+});
+
+test('background discovery of a removed library forces the next turn to check it before QA', async t => {
+ let now = 1000, removed = false;
+ const { kb } = await import('../test-support/imapy-upstream.mjs');
+ const f = await fixture(t, { editLibraries: data => {
+   if (removed) for (const group of data.results) group.knowledge_base_list = group.knowledge_base_list.filter(row => row.id !== kb);
+ } }, () => now);
+ await drain(f);
+ now += 250000;
+ removed = true;
+ await drain(f);
+ await new Promise(setImmediate);
+ assert.equal(libraryReads(f), 2);
+ await assert.rejects(drain(f), { code: 'ima_web_library_not_in_catalog' });
+ assert.equal(libraryReads(f), 3);
+ assert.equal(questionsSent(f), 2);
+});
+
+test('kernel shutdown cancels the in-flight library refresh and does not restart it', async t => {
+ let now = 1000, aborted = false, reads = 0;
+ const f = await fixture(t, {}, () => now);
+ await drain(f);
+ const realRequest = f.a.client._fetch;
+ f.a.client._fetch = (url, request) => {
+   if (!url.endsWith('/get_knowledge_base_list')) return realRequest(url, request);
+   reads++;
+   return new Promise((_, reject) => request.signal.addEventListener('abort', () => {
+     aborted = true;
+     reject(request.signal.reason);
+   }, { once: true }));
+ };
+ now += 250000;
+ await drain(f);
+ assert.equal(reads, 1);
+ f.kernel.stopCatalogWarmup();
+ assert.equal(aborted, true);
+ await drain(f);
+ assert.equal(reads, 1);
+});
+
+test('expired proof is never used after a library request deadline', async t => {
+ let now = 1000;
+ const f = await fixture(t, {}, () => now);
+ await drain(f);
+ now += 300001;
+ await f.kernel.capabilities();
+ const realRequest = f.a.client._fetch;
+ const controller = new AbortController();
+ f.a.client._fetch = (url, request) => {
+   if (!url.endsWith('/get_knowledge_base_list')) return realRequest(url, request);
+   controller.abort(new DOMException('Synthetic deadline', 'TimeoutError'));
+   request.signal.throwIfAborted();
+ };
+ await assert.rejects(drain(f, { signal: controller.signal }), { code: 'ima_web_request_interrupted' });
+ assert.equal(questionsSent(f), 1);
+});
+
 test('idle catalog expiry keeps known account capacity while dispatch revalidates the same selection', async t => {
  let removeDefault=false;
  const f=await fixture(t,{editModels:payload=>{if(removeDefault)payload.models.shift();}});

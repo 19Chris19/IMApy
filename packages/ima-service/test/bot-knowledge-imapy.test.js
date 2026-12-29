@@ -197,6 +197,32 @@ test('missing account, device, catalog selection and library are pre-dispatch fa
   assert.equal(noLibrary.qa().length, 0);
 });
 
+test('library removal with a warm proof returns one failure without an answer or automatic resend', async t => {
+  let removed = false;
+  const { kb } = await import('../test-support/imapy-upstream.mjs');
+  const editLibraries = value => {
+    if (!removed) return;
+    for (const group of value.results) group.knowledge_base_list = group.knowledge_base_list.filter(row => row.id !== kb);
+  };
+  let denied = 0;
+  const warm = await fixture(t, { editLibraries, reply: () => {
+    if (removed) { denied++; return new Response(null, { status: 403 }); }
+  } });
+  const seed = await warm.submit(await warm.conversation());
+  done(await warm.observe(seed.value.task.id));
+  removed = true;
+  const cold = await fixture(t, { editLibraries });
+  for (const f of [cold, warm]) {
+    const posted = await f.submit(await f.conversation());
+    assert.equal(posted.status, 202);
+    const result = await f.observe(posted.value.task.id);
+    assert.equal(result.task.status, 'failed');
+    assert.equal(result.snapshot.events.filter(event => event.event === 'error').length, 1);
+    assert.equal(result.snapshot.events.filter(event => ['delta', 'done'].includes(event.event)).length, 0);
+  }
+  assert.deepEqual([cold.qa().length, warm.qa().length - 1, denied], [0, 1, 1]);
+});
+
 test('lost dispatch survives restart, same key replays and a new key cannot re-ask', async t => {
   const f = await fixture(t, { preserve: true, reply: () => { throw Error('synthetic transport loss'); } });
   let resumed;
