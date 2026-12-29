@@ -1,6 +1,6 @@
 # 实验性 Provider 适配
 
-`@ima-local/standalone/provider-adapter` 是受信宿主接口，不是完整 Provider 服务。
+`imapy-service/provider-adapter` 是受信宿主接口，不是完整 Provider 服务。
 个人安装和使用不需要 Provider URL、服务凭据、Docker 或账号池。
 
 宿主负责应用权限、真实账号租约、CAS/可靠提交、维护互斥、排空、持久任务和网络授权。
