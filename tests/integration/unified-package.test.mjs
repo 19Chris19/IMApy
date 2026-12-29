@@ -65,7 +65,7 @@ test('the release ships a single versioned, offline-installable IMApy package', 
     [...guards, executable, ...args, '--json'], { cwd: directory, env })).stdout);
   await t.test('npm bin resolves the bundled Skill', async () => {
     const skill = await installedCommand('skill', 'path');
-    assert.equal(skill.path, path.join(installed, 'skills/ima-standalone'));
+    assert.equal(skill.path, await fs.realpath(path.join(installed, 'skills/ima-standalone')));
     assert.match(await fs.readFile(path.join(skill.path, 'SKILL.md'), 'utf8'), /name: ima-standalone/u);
   });
   await t.test('documented .mcp.json can be inspected, registered and rolled back', async () => {
