@@ -7,7 +7,7 @@
     const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','关闭模型选择');head.append(title,close);
     const body=document.createElement('div');body.className='model-picker-body';const note=document.createElement('p');note.className='model-picker-note';note.setAttribute('aria-live','polite');dialog.append(head,body,note);document.body.append(dialog);
     let data=null,value=null,epoch=0,loading=false,context='',error='',lastChecked=0,placementFrame=0;
-    const reasonText={legacy_session:'此会话使用旧版内核，请新建会话选择模型',default_not_configured:'管理员尚未设置默认模型',default_unavailable:'默认模型暂不可用，请选择其他可用模型',policy_unavailable:'模型设置暂不可用',device_context_missing:'账号缺少新版问答所需的设备上下文'};
+    const reasonText={legacy_session:'此会话使用旧版内核，请新建会话选择模型',default_not_configured:'管理员尚未设置默认模型',default_unavailable:'默认模型暂不可用，请选择其他可用模型',policy_unavailable:'模型设置暂不可用',device_context_missing:'账号的设备信息还没补齐，暂时不能提问，后台会继续补'};
     const showNotice=text=>{notice(text);note.textContent=text;note.hidden=false;};
     const modes=[['quick','快速'],['deep','深度']];
     function label(text,className){const span=document.createElement('span');span.className=className;span.textContent=text;return span;}

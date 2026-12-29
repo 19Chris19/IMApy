@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { fail, stat, read, presentFiles, inspectAccounts } = require('./state-files');
 const { readConfigFile, editConfig, writeDurably } = require('./service-config');
-const { LIBRARY_ID } = require('./install');
+const { knowledgeTarget, resolveKnowledgeTarget } = require('./knowledge-target');
 const { accountLogins, readiness, UNKNOWN } = require('./readiness');
 const { writePrivateJson } = require('../durable-qa-store');
 const { classifyAccountHealthError } = require('../account-health');
@@ -74,6 +74,7 @@ class SetupKnowledge {
   // `accounts` throws when they cannot be counted; `inUse` says whether other data may belong to the library.
   constructor({ configFile, running, accounts, signingIn = () => false, inUse = () => false, changed = () => {} }) {
     Object.assign(this, { configFile, running: running || '', accounts, signingIn, inUse, changed });
+    this.revision = 0;
     // A write that was cut off by a kill left a copy of the whole configuration behind.
     const directory = path.dirname(configFile), own = path.basename(configFile);
     for (const name of fs.readdirSync(directory)) if (name.startsWith(own) && /^\.[a-f0-9-]{36}\.tmp$/u.test(name.slice(own.length))) fs.rmSync(path.join(directory, name), { force: true });
@@ -98,22 +99,27 @@ class SetupKnowledge {
     if (this.signingIn()) return ['login_busy', 409];
     try { return known && this.inUse() ? ['knowledge_in_use', 409] : null; } catch { return ['storage_unavailable', 503]; }
   }
-  set(value, startAfterFirstKnowledge) {
+  set(value, startAfterFirstKnowledge, check = () => {}) {
     if (typeof value !== 'string') throw refuse('invalid_request', 400);
-    let id = value.trim();
-    if (!LIBRARY_ID.test(id)) {
-      try {
-        const url = new URL(id);
-        const ids = url.searchParams.getAll('knowledgeBaseId');
-        if (url.origin === 'https://ima.qq.com' && !url.username && !url.password && ids.length === 1) id = ids[0];
-      } catch { /* Fall through to the usual validation error. */ }
-    }
-    if (!LIBRARY_ID.test(id)) throw refuse('knowledge_id_invalid', 400);
-    let current;
-    try { current = this.id(); } catch { throw refuse('config_unreadable', 503); }
+    const id = knowledgeTarget(value);
+    if (!id) throw refuse('knowledge_id_invalid', 400);
+    if (typeof id === 'string') return this.write(id, startAfterFirstKnowledge, check);
+    // Capture the configuration before yielding. Every actual write still checks the live state.
+    const expected = { initial: this.current(), revision: this.revision };
+    return resolveKnowledgeTarget(id).then(resolved => this.write(resolved, startAfterFirstKnowledge, check, expected));
+  }
+
+  current() {
+    try { return this.id(); } catch { throw refuse('config_unreadable', 503); }
+  }
+
+  write(id, startAfterFirstKnowledge, check, expected) {
+    const current = this.current();
     if (current === id) return;
+    check();
     const refused = this.refusal(current, id);
     if (refused) throw refuse(...refused);
+    if (expected && (current !== expected.initial || this.revision !== expected.revision)) throw refuse('knowledge_already_set', 409);
     const first = startAfterFirstKnowledge && !current && !this.running;
     if (first) {
       try {
@@ -126,6 +132,7 @@ class SetupKnowledge {
       const text = fs.readFileSync(this.configFile, 'utf8');
       writeDurably(this.configFile, editConfig(text, [{ name: LIBRARY, to: id }]), stat(this.configFile).mode & 0o777);
     } catch (error) { throw refuse(['ENOSPC', 'EDQUOT'].includes(error.code) ? 'disk_full' : 'config_not_writable', 503); }
+    this.revision += 1;
     this.changed(id !== this.running);
     return first;
   }
@@ -245,8 +252,9 @@ class SetupLogin {
   async stop() { const attempt = this.active(); if (attempt) await this.cancel(attempt.attemptId, 'service_stopping'); await this.closing; await this.cleaned; }
 }
 
-function setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool, now = Date.now() }) {
-  const base = knowledge.state(), result = (login, reason) => ({ knowledge: base.knowledge, login, scopeRef: base.scopeRef, restartRequired: base.restartRequired, knowledgeChangeable: base.knowledgeChangeable, reason });
+function setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool, deviceBackfill, now = Date.now() }) {
+  let devicePreparation = null;
+  const base = knowledge.state(), result = (login, reason) => ({ knowledge: base.knowledge, login, scopeRef: base.scopeRef, restartRequired: base.restartRequired, knowledgeChangeable: base.knowledgeChangeable, reason, devicePreparation });
   let login = UNKNOWN, rows = [];
   try {
     if (accountDirectory.persistenceReady === false) throw Error();
@@ -258,13 +266,17 @@ function setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool
   if (base.knowledge === 'missing') return result(login, 'setup_required');
   if (base.restartRequired) return result(login, 'restart_required');
   if (login !== 'ready') return result(login, { none: 'login_required', expired: 'login_expired', [UNKNOWN]: 'login_unknown' }[login]);
+  if (deviceBackfill) {
+    const states = pool.accounts.map(account => deviceBackfill.preparation(account)).filter(Boolean);
+    devicePreparation = states.find(row => row.state === 'ready') ?? states.find(row => row.state === 'preparing') ?? states[0] ?? null;
+  }
   const current = readiness({ lifecycle, webReadiness, accountDirectory, pool, now });
   if (current.ready) return result(login, null);
   // Signed in, but no account has passed the one test question that lets it answer.
   return result(login, current.reason === 'no_ready_account' && rows.some(row => row.enrollmentQualificationRequired) ? 'qualification_required' : current.reason);
 }
 
-function registerSetupRoutes(app, { token, adminToken, restartAfterFirstKnowledge, configFile, config, lifecycle, webReadiness, accountDirectory, pool, manager, onAccountsSynced, conversationStore }) {
+function registerSetupRoutes(app, { token, adminToken, restartAfterFirstKnowledge, configFile, config, lifecycle, webReadiness, accountDirectory, pool, manager, onAccountsSynced, conversationStore, deviceBackfill }) {
   const accounts = () => accountDirectory.listAccounts();
   const knowledge = new SetupKnowledge({ configFile, running: config.webAgent.sharedKnowledgeBaseId, accounts: () => countedAccounts({ config, accountDirectory }),
     signingIn: () => Boolean(login.active() || manager.getActive()), inUse: () => knowledgeInUse({ config, lifecycle, accountDirectory, conversationStore }),
@@ -287,13 +299,14 @@ function registerSetupRoutes(app, { token, adminToken, restartAfterFirstKnowledg
   const route = (method, where, run) => router[method](where, async (req, res, next) => {
     try { const value = await run(req, res); if (!res.headersSent) res.json(value); } catch (error) { next(error); }
   });
-  const state = () => setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool });
-  const question = new SetupQuestion({ file: `${path.resolve(config.webAgent.accountStorePath)}${QUESTIONS}`, state, lifecycle, webReadiness, accounts, pool, onAccountsSynced });
+  const state = () => setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool, deviceBackfill });
+  const question = new SetupQuestion({ file: `${path.resolve(config.webAgent.accountStorePath)}${QUESTIONS}`, state, lifecycle, webReadiness, accounts, pool, onAccountsSynced, deviceBackfill });
   route('get', '/state', state);
-  route('put', '/knowledge', (req, res) => {
+  route('put', '/knowledge', async (req, res) => {
     const restart = req.baseUrl === admin && restartAfterFirstKnowledge;
-    if (restart && lifecycle.draining) throw refuse('service_draining', 503);
-    if (knowledge.set(req.body?.knowledgeBaseId, restart)) {
+    const check = () => { if (restart && lifecycle.draining) throw refuse('service_draining', 503); };
+    check();
+    if (await knowledge.set(req.body?.knowledgeBaseId, restart, check)) {
       const resume = () => {
         res.off('finish', resume);
         res.off('close', resume);

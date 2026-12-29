@@ -10,6 +10,10 @@ const REASONS = {
   result_unconfirmed: '试答结果尚未确认。请在后台查看。',
   connection_lost: '试答时连接中断。请在后台查看。',
   knowledge_id_invalid: '这个链接无效。请从 IMA 知识库的地址栏复制完整链接。',
+  knowledge_share_invalid: '这个分享链接不完整。请在 IMA 里重新复制。',
+  knowledge_share_login_required: '这个知识库要登录后才能查看。请改用网页地址栏里的链接。',
+  knowledge_share_unreadable: '从这个分享链接读不到知识库。请改用网页地址栏里的链接。',
+  knowledge_share_unavailable: '暂时连不上 IMA。请稍后再点一次。',
   knowledge_already_set: '知识库已配置。如需更换，请打开后台。',
   knowledge_in_use: '已有账号或问答使用这个知识库。请打开后台处理。',
   disk_full: '磁盘空间不足。请清理后再保存。',
@@ -82,6 +86,7 @@ export async function startSetup({ session, done }) {
   if (!token) { done(); return; }
 
   let fresh = false, stopped = false, state, poll, qrUrl = '', version = 0, operation = false;
+  let preparing = false;
   let login = getSaved(SCAN_KEY), question = getSaved(QUESTION_KEY);
   const activity = new AbortController();
   function releaseQr() {
@@ -167,6 +172,8 @@ export async function startSetup({ session, done }) {
         show('question');
         if (question?.scope !== state.scopeRef) question = null;
         if (question?.id) { test.disabled = true; void followQuestion(); }
+        else if (state.devicePreparation?.state === 'preparing') prepare();
+        else if (preparing) { preparing = false; test.disabled = false; announce(); }
       } else {
         show(state.knowledge === 'set' ? 'login' : 'knowledge');
         if (state.knowledge === 'set') scan.disabled = true;
@@ -182,6 +189,13 @@ export async function startSetup({ session, done }) {
         again(() => void refresh({ retry: true }));
       } else enter();
     }
+  }
+
+  // The service is still reading what this account needs; the button opens by itself.
+  function prepare() {
+    preparing = test.disabled = true;
+    announce('登录成功，正在准备账号…');
+    again(() => void refresh());
   }
 
   inputForm.addEventListener('submit', async event => {
@@ -287,6 +301,7 @@ export async function startSetup({ session, done }) {
       if (stopped) return;
       if (!error.status || error.status >= 500) { again(() => void followQuestion()); return; }
       question = null; keep(QUESTION_KEY, null);
+      if (error.message === 'device_preparing') { prepare(); return; }
       rejection(error.message);
       test.disabled = false;
     }

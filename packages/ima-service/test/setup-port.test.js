@@ -18,3 +18,31 @@ test('setup enrolment hint uses the selected host port without exposing secrets'
     assert.equal(result.stdout.includes(secret), false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('deployment configuration resolves a share before creating the config or state directory', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-share-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const log = path.join(dir, 'share.log');
+  const configure = (name, value) => spawnSync(process.execPath, ['--require', './test-support/synthetic-share.cjs',
+    'scripts/setup-provider-a.mjs', '--kb=' + value, '--allowed-origins', '', '--env', path.join(dir, name + '.env'),
+    '--deployment', 'node', '--state-dir', path.join(dir, name)], {
+    encoding: 'utf8', env: { PATH: process.env.PATH, SYNTHETIC_SHARE_LOG: log },
+  });
+  const library = name => fs.readFileSync(path.join(dir, name + '.env'), 'utf8')
+    .match(/^IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID=(.*)$/mu)?.[1];
+  assert.equal(configure('direct', '7000000000000001').status, 0);
+  assert.equal(configure('link', 'https://ima.qq.com/wiki/?knowledgeBaseId=7000000000000001').status, 0);
+  assert.equal(library('link'), '7000000000000001');
+  assert.equal(fs.existsSync(log), false);
+  const share = key => 'https://ima.qq.com/wiki/?shareId=' + key.repeat(64);
+  const denied = configure('denied', share('1'));
+  assert.equal(denied.status, 1);
+  assert.match(denied.stderr, /knowledge_share_login_required/u);
+  assert.doesNotMatch(denied.stderr, /shareId=|synthetic upstream/u);
+  assert.equal(fs.existsSync(path.join(dir, 'denied.env')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'denied')), false);
+  const completed = configure('shared', share('a'));
+  assert.equal(completed.status, 0, completed.stderr);
+  assert.equal(library('shared'), '7000000000000001');
+  assert.equal(fs.readFileSync(log, 'utf8'), '1\na\n');
+});

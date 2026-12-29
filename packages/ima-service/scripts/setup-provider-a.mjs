@@ -6,6 +6,7 @@ import readline from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import providerAReleaseModule from '../src/provider-a-release.js';
 import startupStateGuard from '../src/startup-state-guard.js';
+import knowledge from '../src/ops/knowledge-target.js';
 
 const { buildProviderAEnv } = providerAReleaseModule;
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,10 +25,12 @@ async function main() {
 
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const sharedKnowledgeBaseId = cleanRequired(
-      args.kb || args.knowledgeBaseId || (await rl.question('IMA Web 共享知识库数字 ID: ')),
+    const input = cleanRequired(
+      args.kb || args.knowledgeBaseId || (await rl.question('IMA Web 共享知识库 ID 或链接：')),
       '共享知识库 ID',
     );
+    const target = knowledge.knowledgeTarget(input);
+    const sharedKnowledgeBaseId = target instanceof URL ? await knowledge.resolveKnowledgeTarget(target) : target ?? input;
     const allowedOrigins = cleanSingleLine(
       args.allowedOrigins ?? (await rl.question('允许嵌入或直调的网页域名，多个用逗号分隔（可直接回车）: ')),
     );
@@ -47,7 +50,7 @@ async function main() {
         IMA_QA_CONVERSATION_STORE_PATH: path.join(hostStateDir, 'ima-qa-conversations.json'),
       });
     }
-    fs.writeFileSync(envPath, content, { mode: 0o600 });
+    fs.writeFileSync(envPath, content, { mode: 0o600, flag: args.force ? 'w' : 'wx' });
     try {
       fs.chmodSync(envPath, 0o600);
     } catch {
@@ -72,7 +75,9 @@ function parseArgs(values) {
     if (!value.startsWith('--')) {
       continue;
     }
-    const [rawKey, inlineValue] = value.slice(2).split('=');
+    const equals = value.indexOf('=');
+    const rawKey = value.slice(2, equals < 0 ? undefined : equals);
+    const inlineValue = equals < 0 ? undefined : value.slice(equals + 1);
     const key = rawKey.replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
     if (inlineValue !== undefined) {
       result[key] = inlineValue;

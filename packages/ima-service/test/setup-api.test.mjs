@@ -52,6 +52,198 @@ async function start(fixture, { env = {}, preloads = [page], token = TOKEN } = {
 const end = async service => assert.deepEqual(await service.kill('SIGTERM'), { code: 0, signal: null });
 const browserPath = fixture => fs.appendFileSync(fixture.config, `IMA_WEB_AGENT_BROWSER_PATH=${process.execPath}\nIMA_WEB_AGENT_ENROLLMENT_SCREENSHOT_INTERVAL_MS=250\n`);
 
+async function deviceSetup(t, { enabled = true, hold = '', deadline = false, noBrowser = false } = {}) {
+  const f = await installed(t, '--knowledge-base-id', ID);
+  browserPath(f);
+  const devices = path.join(f.state, 'devices.json');
+  fs.appendFileSync(f.config, `IMA_IMAPY_ENABLED=${enabled ? '1' : '0'}\nIMA_IMAPY_DEVICE_CONTEXT_PATH=${devices}\nIMA_QA_ADMIN_TOKEN=${TOKENS.admin}\nIMA_QA_API_TOKEN=${TOKENS.api}\n`);
+  const set = file => fs.writeFileSync(path.join(f.control, file), '');
+  const clear = file => fs.rmSync(path.join(f.control, file), { force: true });
+  const lines = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
+  const events = () => lines(path.join(f.control, 'device-browser.jsonl'));
+  const history = () => lines(f.store + '.history.jsonl');
+  const startDevice = () => start(f, { preloads: [page, path.join(root, 'test-support/device-browser.cjs')],
+    env: { IMA_WEB_AGENT_BROWSER_PATH: process.execPath, ...(deadline ? { SYNTHETIC_DEVICE_DEADLINE: '1' } : {}),
+      ...(noBrowser ? { SYNTHETIC_NO_DEVICE_BROWSER: '1' } : {}) } });
+  if (hold) set('hold-' + hold);
+  const service = await startDevice();
+  return { f, devices, set, clear, events, history, startDevice, service,
+    held: stage => until(() => events().some(event => event.event === 'held' && event.stage === stage), 'device ' + stage, 2000),
+    async scan(deviceMissing = true) {
+      const attempt = await service.login();
+      await service.reaches(attempt.attemptId, 'waiting_scan');
+      f.show({ who: 'WECHAT-FIRST', deviceMissing });
+      await service.reaches(attempt.attemptId, 'done');
+      const board = await service.api('/api/admin/board', { token: TOKENS.admin });
+      assert.equal(board.status, 200, JSON.stringify(board.value));
+      return board.value.accounts[0].id;
+    } };
+}
+
+test('a captured device is ready at scan completion with no background read', async t => {
+  const d = await deviceSetup(t);
+  await d.scan(false);
+  assert.deepEqual((await d.service.state()).devicePreparation, { state: 'ready', reason: null });
+  assert.equal(d.history().filter(row => row.to === 'device_saved').length, 1);
+  assert.equal(d.events().some(row => row.event === 'open'), false);
+  assert.deepEqual(d.f.questions(), []);
+});
+
+async function expectOrdinaryTaskHeld(service, questions) {
+  const posted = await service.submit(await service.conversation(), 'synthetic ordinary question while unqualified');
+  assert.equal(posted.status, 202, JSON.stringify(posted.value));
+  const taskId = posted.value.task.id;
+  await until(async () => {
+    const { value: { task } } = await service.task(taskId);
+    assert.equal(task.status, 'queued');
+    assert.equal(task.trace.dispatchedAt, null);
+    return task.lastEventId > posted.value.task.lastEventId;
+  }, 'unqualified task held without dispatch', 2000);
+  assert.deepEqual(questions(), []);
+  const cancelled = await service.api(`/api/tasks/${taskId}`, { method: 'DELETE', token: TOKENS.api });
+  assert.equal(cancelled.value.task.status, 'cancelled');
+}
+
+test('guided login immediately prepares a missing device, and the same refused trial key later sends exactly once', async t => {
+  const d = await deviceSetup(t, { hold: 'reading' }), key = randomUUID();
+  await d.scan();
+  const refused = await d.service.ask(key);
+  assert.deepEqual([refused.status, refused.error], [409, 'device_preparing']);
+  assert.deepEqual((await d.service.state()).devicePreparation, { state: 'preparing', reason: null });
+  await d.held('reading');
+  assert.equal((await d.service.setup('GET', `/test-question/${key}`)).value.error, 'question_not_found');
+  assert.equal(fs.existsSync(d.f.store + QUESTIONS), false);
+  assert.deepEqual(d.f.questions(), []);
+  const caps = await d.service.api('/api/chat-capabilities', { token: TOKENS.api });
+  assert.equal(caps.status, 200);
+  assert.deepEqual(caps.value.models, []);
+  await expectOrdinaryTaskHeld(d.service, d.f.questions);
+  d.clear('hold-reading');
+  await until(async () => (await d.service.state()).devicePreparation?.state === 'ready', 'device ready', 2000);
+  assert.equal((await d.service.state()).reason, 'qualification_required');
+  await expectOrdinaryTaskHeld(d.service, d.f.questions);
+  const results = await Promise.all([d.service.ask(key), d.service.ask(key)]);
+  assert.ok(results.every(row => row.status === 200));
+  assert.equal((await d.service.asked(key)).state, 'passed');
+  assert.equal(d.f.questions().length, 1);
+  const history = d.history().filter(row => ['device_missing', 'device_saved'].includes(row.to));
+  assert.deepEqual(history.map(row => [row.to, row.reason ?? null]), [
+    ['device_missing', 'login_device_context_failed'], ['device_saved', null],
+  ]);
+  assert.ok(history.every(row => Number.isFinite(Date.parse(row.at))));
+  assert.doesNotMatch(JSON.stringify(history), /synthetic-uskey|synthetic-q36|SYNTHETIC-SECRET|WECHAT-FIRST/u);
+});
+
+test('device failure is reported during backoff and the setup trial stays available', async t => {
+  const d = await deviceSetup(t);
+  d.set('bad-module-WECHAT-FIRST');
+  await d.scan();
+  assert.deepEqual(d.history().filter(row => row.to === 'device_missing').map(row => row.reason), ['login_device_context_failed']);
+  const failed = await until(async () => {
+    const state = (await d.service.state()).devicePreparation;
+    return state?.state === 'failed' && state;
+  }, 'device failure', 2000);
+  assert.deepEqual(failed, { state: 'failed', reason: 'page_changed' });
+  assert.equal(fs.existsSync(d.devices), false);
+  const attempt = await d.service.ask();
+  assert.equal(attempt.status, 200);
+  assert.equal((await d.service.asked(attempt.id)).state, 'passed');
+  assert.equal(d.f.questions().length, 1);
+});
+
+test('the 25-second device deadline ends preparation even when cleanup has not returned', async t => {
+  const d = await deviceSetup(t, { hold: 'reading', deadline: true });
+  await d.scan();
+  assert.equal((await d.service.state()).devicePreparation?.state, 'preparing');
+  await d.held('reading');
+  d.set('device-deadline');
+  const failed = await until(async () => {
+    const current = (await d.service.state()).devicePreparation;
+    return current?.state === 'failed' && current;
+  }, 'bounded preparation', 2000);
+  assert.deepEqual(failed, { state: 'failed', reason: 'timeout' });
+  assert.equal(fs.existsSync(d.devices), false);
+  d.clear('hold-reading');
+});
+
+test('the setup trial still works with no device backfill configured', async t => {
+  const d = await deviceSetup(t, { enabled: false });
+  await d.scan();
+  assert.equal((await d.service.state()).devicePreparation, null);
+  const attempt = await d.service.ask();
+  assert.equal(attempt.status, 200);
+  assert.equal((await d.service.asked(attempt.id)).state, 'passed');
+  assert.equal(d.f.questions().length, 1);
+  assert.deepEqual(d.events(), []);
+});
+
+test('an unavailable device browser is a failure, never an active preparation', async t => {
+  const d = await deviceSetup(t, { noBrowser: true });
+  await d.scan();
+  assert.deepEqual((await d.service.state()).devicePreparation, { state: 'failed', reason: 'browser_unavailable' });
+  assert.deepEqual(d.events(), []);
+  const trial = await d.service.ask();
+  assert.equal(trial.status, 200);
+  assert.equal((await d.service.asked(trial.id)).state, 'passed');
+  assert.equal(d.f.questions().length, 1);
+});
+
+test('restarting while preparing resumes the device read for the saved pending account', async t => {
+  const d = await deviceSetup(t, { hold: 'reading' });
+  await d.scan();
+  assert.equal((await d.service.state()).devicePreparation?.state, 'preparing');
+  await d.held('reading');
+  await end(d.service);
+  assert.equal(fs.existsSync(d.devices), false);
+  d.clear('hold-reading');
+  const restarted = await d.startDevice();
+  await until(async () => (await restarted.state()).devicePreparation?.state === 'ready', 'device after restart', 2000);
+  assert.equal(d.events().filter(({ event }) => event === 'open').length, 2);
+  assert.deepEqual(d.f.questions(), []);
+});
+
+for (const action of ['disable', 'delete']) {
+  test(`${action} during device preparation cancels the read and does not leave preparation state or device data`, async t => {
+    const d = await deviceSetup(t, { hold: 'reading' }), id = await d.scan();
+    assert.equal((await d.service.state()).devicePreparation?.state, 'preparing');
+    await d.held('reading');
+    const route = '/api/admin/accounts/' + id;
+    const response = await d.service.api(action === 'delete' ? route : route + '/disable', { token: TOKENS.admin,
+      ...(action === 'delete' ? { method: 'DELETE' } : { body: {} }) });
+    assert.equal(response.status, 200);
+    assert.equal((await d.service.state()).devicePreparation, null);
+    await until(() => d.events().some(({ event }) => event === 'close'), 'cancelled read closed', 2000);
+    d.clear('hold-reading');
+    assert.equal(fs.existsSync(d.devices), false);
+    assert.deepEqual(d.f.questions(), []);
+  });
+}
+
+test('device completion while the setup trial is in flight preserves both writes and a single send', async t => {
+  const d = await deviceSetup(t, { hold: 'published' });
+  await d.scan();
+  await d.held('published');
+  assert.equal((await d.service.state()).devicePreparation?.state, 'ready');
+  d.f.hold();
+  try {
+    const attempt = await d.service.ask();
+    assert.equal(attempt.status, 200);
+    await until(() => d.f.questions().length === 1, 'single trial dispatched', 2000);
+    d.clear('hold-published');
+    await until(() => d.history().some(row => row.to === 'device_saved'), 'device completion recorded', 2000);
+    assert.equal((await d.service.ask(attempt.id)).state, 'running');
+    d.f.release();
+    assert.equal((await d.service.asked(attempt.id)).state, 'passed');
+    assert.equal((await d.service.state()).reason, null);
+    assert.equal((await d.service.state()).devicePreparation?.state, 'ready');
+    assert.equal(d.f.questions().length, 1);
+    assert.equal(JSON.parse(fs.readFileSync(d.devices)).accounts.length, 1);
+  } finally {
+    d.clear('hold-published');
+    d.f.release();
+  }
+});
+
 test('first-time automatic restart refuses an existing login, task or conversation content', async t => {
   const fixture = await installed(t);
   const make = ({ accounts = [], active = false, job = false, conversation = false } = {}) => new SetupKnowledge({
@@ -77,7 +269,7 @@ test('from an empty installation to a signed-in account without asking IMA anyth
   const fixture = await installed(t); browserPath(fixture);
   fs.appendFileSync(fixture.config, '# my own note\nEXTRA_SETTING="kept as it is"\n');
   let service = await start(fixture);
-  const empty = { knowledge: 'missing', login: 'none', scopeRef: null, restartRequired: false, knowledgeChangeable: true, reason: 'setup_required' };
+  const empty = { knowledge: 'missing', login: 'none', scopeRef: null, restartRequired: false, knowledgeChangeable: true, reason: 'setup_required', devicePreparation: null };
   assert.deepEqual(await service.state(), empty);
   const early = await service.login();
   assert.deepEqual([early.status, early.error], [409, 'setup_required']); assert.equal((await service.ask()).error, 'setup_required');
@@ -88,7 +280,7 @@ test('from an empty installation to a signed-in account without asking IMA anyth
   }
   assert.equal(fs.readFileSync(fixture.config, 'utf8'), before);
 
-  const scopeRef = createHash('sha256').update(ID).digest('hex'), set = { knowledge: 'set', login: 'none', scopeRef, restartRequired: true, knowledgeChangeable: true, reason: 'restart_required' };
+  const scopeRef = createHash('sha256').update(ID).digest('hex'), set = { knowledge: 'set', login: 'none', scopeRef, restartRequired: true, knowledgeChangeable: true, reason: 'restart_required', devicePreparation: null };
   for (let i = 0; i < 2; i += 1) { const { status, value } = await service.setup('PUT', '/knowledge', { knowledgeBaseId: ID }); assert.equal(status, 200); assert.deepEqual(value, set); }
   assert.equal(fs.readFileSync(fixture.config, 'utf8'), before.replace(new RegExp(`^${LIBRARY}=$`, 'mu'), `${LIBRARY}=${ID}`)); assert.equal(fs.statSync(fixture.config).mode & 0o777, 0o600);
   assert.deepEqual([(await service.login()).error, (await service.login()).status], ['restart_required', 409]);

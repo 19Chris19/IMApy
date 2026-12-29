@@ -292,11 +292,25 @@ class WebAgentEnrollmentManager {
   // The account is already saved. Failing here is reported, and the account honestly has no new device information.
   async _saveDeviceContext(job, auth) {
     job.deviceContextIssue = auth.deviceContextIssue;
-    if (!this.deviceContexts || !auth.deviceContext) return;
+    if (!this.deviceContexts) return;
+    if (!auth.deviceContext) {
+      this._recordDeviceIssue(job, job.deviceContextIssue || 'device_context_missing');
+      return;
+    }
     let changed;
     try { changed = await this.deviceContexts.save(this.accountDirectory.getAccount(job.account.id).principalFingerprint, auth.deviceContext); }
-    catch { job.deviceWarning = 'device_context_save_failed'; return; }
+    catch {
+      job.deviceWarning = 'device_context_save_failed';
+      this._recordDeviceIssue(job, job.deviceWarning);
+      return;
+    }
     if (changed) this.onDeviceSaved?.(job.account, job.id);
+  }
+
+  _recordDeviceIssue(job, reason) {
+    if (job.deviceIssueRecorded) return;
+    job.deviceIssueRecorded = true;
+    this.accountHistory?.append({ accountId: job.account.id, accountName: job.account.name, to: 'device_missing', cause: 'check', reason });
   }
 
   async _verifyMembership(job, auth) {

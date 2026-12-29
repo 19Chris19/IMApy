@@ -268,8 +268,8 @@ restore --from <备份> --state-dir <临时目录> --target-dir <最终目录> -
 
 | 请求，前面加 `/internal/setup` | 作用 |
 | --- | --- |
-| `GET /state` | `knowledge`、`login`、`scopeRef`、`restartRequired`、`knowledgeChangeable`、`reason` |
-| `PUT /knowledge` | 正文 `{"knowledgeBaseId":"..."}`，写进配置文件，重启后生效。还没有账号时填错了可以改；同值重发成功 |
+| `GET /state` | `knowledge`、`login`、`scopeRef`、`restartRequired`、`knowledgeChangeable`、`reason`、`devicePreparation` |
+| `PUT /knowledge` | 正文 `{"knowledgeBaseId":"..."}`，接受数字 ID、带 `knowledgeBaseId` 的官方链接和官方 `/wiki/?shareId=…` 分享链接。写进配置文件，重启后生效。同值重发成功 |
 | `POST /login` | 正文 `{"requestId":"<UUID>"}`，返回 `attemptId`、`state`、`expiresAt` |
 | `GET /login/:attemptId` | 进度：`state`、`reason`、`qrVersion`（二维码换一张加 1，还没有是 0） |
 | `GET /login/:attemptId/qr` | 二维码图片；没有时 404 `qr_not_ready` |
@@ -281,14 +281,19 @@ restore --from <备份> --state-dir <临时目录> --target-dir <最终目录> -
 
 - `knowledgeChangeable` 是 `true` 时才能换成别的知识库 ID。改回正在运行的那个，不用重启。
 - 改了 ID 还没重启时，本进程不接受提问，也不能添加账号，`/readyz` 是 `setup_required`。改回来就恢复。
+- `imapy-service init --knowledge-base-id` 和生成部署配置的 `npm run setup:provider-a -- --kb` 接受同样的输入。只有主动提交分享链接时才访问 IMA 换取编号。
 
 | `PUT /knowledge` 被拒绝，配置没有改动 | 含义 |
 | --- | --- |
-| 409 `knowledge_already_set` | 已有账号，停用的和写在配置里的也算 |
+| 409 `knowledge_already_set` | 已有账号（包括停用和配置中的账号），或解析分享链接期间另一个设置请求已写入 |
 | 409 `login_busy` | 有进行中的登录，管理页的也算 |
 | 409 `knowledge_in_use` | 没有账号，但有问过的会话、任务或请求回执。它们没有都记下属于哪个库，换库后可能串到新库 |
 | 503 `storage_unavailable` | 账号库或这些数据读不到、数不清 |
 | 400 `knowledge_id_invalid` | ID 格式不对 |
+| 400 `knowledge_share_invalid` | 分享链接格式或地址不对 |
+| 403 `knowledge_share_login_required` | IMA 明确要求登录才能打开分享 |
+| 422 `knowledge_share_unreadable` | 没有读到与此分享相符的知识库信息 |
+| 503 `knowledge_share_unavailable` | 连接超时、请求失败或响应超过大小上限 |
 | 503 `config_unreadable`、`config_not_writable`、`disk_full` | 配置读不了、写不了、磁盘满 |
 
 - 同一个登录的 `requestId` 只开一次，重启后也一样。已有进行中的，新的 `requestId` 归到那一次。
@@ -313,6 +318,8 @@ restore --from <备份> --state-dir <临时目录> --target-dir <最终目录> -
 ### 测试提问
 
 整组接口里只有 `POST /test-question` 会提问，必须由人点了才调用。它就是管理页的“验证账号”，问题固定，返回里没有答案。
+
+`devicePreparation` 为 `null` 时，当前没有适用的已登录账号，或未配置自动补取。其它情况下返回 `{ state, reason }`。状态 `ready` 表示设备信息已就绪，`preparing` 表示后台正在补取或已排队，`failed` 附带最近的固定原因码。单次补取限时 25 秒，失败后可按后台计划重试。补取过程中试答返回 409 `device_preparing`，这次点击不发题也不登记请求编号，可以用原编号重试。补取失败时仍可按原有规则试答。
 
 | `state` | 含义 |
 | --- | --- |

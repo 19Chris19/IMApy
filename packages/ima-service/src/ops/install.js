@@ -8,10 +8,9 @@ const { fail, stat, read } = require('./state-files');
 const { readConfigFile, applyConfig, writeDurably, syncDirectory, editConfig } = require('./service-config');
 const { buildProviderAEnv } = require('../provider-a-release');
 const { authorizeNewInstall, markerPath, setupMarkerPath } = require('../startup-state-guard');
+const { LIBRARY_ID } = require('./knowledge-target');
 
 const CONFIG = 'service.env', NOTE = '.imapy-service-installing', LIBRARY = 'IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID';
-// The digits in the address of the knowledge base page.
-const LIBRARY_ID = /^[1-9][0-9]{0,29}$/u;
 const TEMPORARY = '\\.[a-f0-9-]{36}\\.tmp$';
 const NOTE_PART = new RegExp(`^\\${NOTE}${TEMPORARY}`, 'u'), PART = new RegExp(`^(?:service\\.env|ima-web-agent-accounts\\.json\\.setup-required)${TEMPORARY}`, 'u');
 // Includes the report path emitted for rollback to earlier releases.

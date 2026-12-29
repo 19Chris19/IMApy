@@ -1,7 +1,7 @@
 'use strict';
 
 const { isDeepStrictEqual } = require('node:util');
-const { captureFirstPartyClientContext } = require('./air/ima-first-party-client-context');
+const { captureFirstPartyClientContext, DEFAULT_CAPTURE_TIMEOUT_MS } = require('./air/ima-first-party-client-context');
 const { localEnrollmentBrowserPath } = require('./enrollment-browser-bridge');
 const { accountCredentialReason } = require('./ima-web-agent-pool');
 const { protocolPrincipal } = require('./imapy-kernel');
@@ -29,11 +29,22 @@ class DeviceContextBackfill {
   }
 
   wake() {
+    if (this.active) {
+      const account = this.active, saved = this.directory.getAccount(account.id);
+      if (!this.pool.accounts.includes(account) || !this._usableLogin(account, saved)) {
+        this.attempts.delete(account);
+        this.controller.abort();
+      }
+    }
     if (this.paused || this.stopped || this.running) return;
     const now = this.pool.now();
     let nextRetry = Infinity;
     for (const account of this.pool.accounts) {
       const saved = this.directory.getAccount(account.id);
+      if (!this._usableLogin(account, saved)) {
+        this.attempts.delete(account);
+        continue;
+      }
       if (!this._canRead(account, saved)) continue;
       const key = this.kernel.key(account);
       const secret = saved.secret;
@@ -46,6 +57,7 @@ class DeviceContextBackfill {
         attempt = { key, secret, failures: 0 };
         this.attempts.set(account, attempt);
       }
+      attempt.nextRetryAt = null;
       this._schedule(Infinity);
       this.active = account;
       const controller = this.controller = new AbortController();
@@ -75,16 +87,33 @@ class DeviceContextBackfill {
   }
 
   status(account) {
-    if (!account || this.kernel.device(account) || !protocolPrincipal(account.principalFingerprint)) return null;
-    const attempt = this._currentAttempt(account, this.kernel.key(account), this.directory.getAccount(account.id)?.secret);
-    const reading = this.active === account && !this.controller.signal.aborted;
-    const waitingForRetry = attempt?.nextRetryAt > this.pool.now();
+    if (!account || !this.pool.accounts.includes(account)) return null;
+    const saved = this.directory.getAccount(account.id);
+    if (!this._needsDevice(account, saved)) return null;
+    const attempt = this._currentAttempt(account, this.kernel.key(account), saved.secret);
+    const reading = this.active === account && attempt && !this.controller.signal.aborted && attempt.nextRetryAt == null;
+    const waitingForRetry = attempt?.nextRetryAt > this.pool.now()
+      || (this.active === account && attempt?.nextRetryAt != null);
     return {
       state: reading ? 'reading' : waitingForRetry ? 'retry_wait' : 'waiting',
       failureReason: attempt?.failureReason ?? null,
       failedAt: iso(attempt?.failedAt),
       nextRetryAt: iso(attempt?.nextRetryAt),
     };
+  }
+
+  preparation(account) {
+    const saved = this.directory.getAccount(account.id);
+    if (!this._usableLogin(account, saved)) return null;
+    if (this.kernel.device(account)) return { state: 'ready', reason: null };
+    if (!localEnrollmentBrowserPath(this.browserConfig)) return { state: 'failed', reason: 'browser_unavailable' };
+    const status = this.status(account);
+    if (status?.state === 'reading') return { state: 'preparing', reason: null };
+    if (status?.state === 'retry_wait') return { state: 'failed', reason: status.failureReason };
+    const queued = this.running && this.active !== account && !this.controller.signal.aborted
+      && this.attempts.get(this.active)?.nextRetryAt == null && this._canRead(account, saved);
+    if (queued) return { state: 'preparing', reason: null };
+    return status?.failureReason ? { state: 'failed', reason: status.failureReason } : null;
   }
 
   _schedule(at) {
@@ -114,23 +143,38 @@ class DeviceContextBackfill {
   }
 
   _needsDevice(account, saved) {
+    return this._usableLogin(account, saved) && !this.kernel.device(account);
+  }
+
+  _usableLogin(account, saved) {
     const { client, id, principalFingerprint } = account;
     const expiresAt = client.tokenExpiresAt;
+    // Setup signs in before the separate qualification question. This exception is only for this read.
+    const pending = saved?.runtime?.sessionValid === true && saved.runtime.enrollmentQualificationRequired === true
+      && saved.runtime.disabledReason === 'pending_enrollment_qualification' && account.disabledReason === saved.runtime.disabledReason;
     return saved?.id === id && saved.principalFingerprint === principalFingerprint && protocolPrincipal(principalFingerprint)
-      && !account.disabled && !saved.runtime?.disabled && saved.runtime?.sessionValid !== false
-      && !account.loginFailurePending && !this.kernel.device(account)
+      && ((!account.disabled && !saved.runtime?.disabled) || pending) && saved.runtime?.sessionValid !== false
+      && !account.loginFailurePending
       && !accountCredentialReason.call(this.pool, account, { directory: this.directory })
       && (expiresAt ? expiresAt > this.pool.now() : saved.runtime?.sessionValid === true);
   }
 
-  async _read(account, attempt, signal) {
+  async _read(account, attempt, cancelled) {
     const { key, secret } = attempt;
     const { id, principalFingerprint, client } = account;
-    const canSave = () => {
+    const currentLogin = () => {
       const current = this.directory.getAccount(id);
-      return !signal.aborted && this.pool.accounts.includes(account) && this._needsDevice(account, current)
+      return this.pool.accounts.includes(account) && this._needsDevice(account, current)
         && key === this.kernel.key(account) && isDeepStrictEqual(current.secret, secret);
     };
+    const deadline = AbortSignal.timeout(DEFAULT_CAPTURE_TIMEOUT_MS);
+    const signal = AbortSignal.any([cancelled, deadline]);
+    const canSave = () => !signal.aborted && currentLogin();
+    const timedOut = () => {
+      // Publish the timeout even if the aborted browser is still closing or the write is still unwinding.
+      if (!cancelled.aborted && currentLogin()) this._fail(attempt, 'timeout');
+    };
+    deadline.addEventListener('abort', timedOut, { once: true });
     let saving = false;
     try {
       const value = await captureFirstPartyClientContext({
@@ -153,6 +197,8 @@ class DeviceContextBackfill {
       }
     } catch (error) {
       if (canSave()) this._fail(attempt, saving ? 'save_failed' : failureReason(error));
+    } finally {
+      deadline.removeEventListener('abort', timedOut);
     }
   }
 

@@ -44,8 +44,8 @@ async function fakeBrowser(profile) {
     async evaluate(look) {
       if (typeof look !== 'string') return /innerText/u.test(look) ? page().text || '' : /Storage/u.test(look) ? []
         : page().qr === null ? null : { x: 1, y: 1, width: 200, height: 200 };
-      const { who } = page();
-      if (look.includes('getQimei36')) return { origin, userAgent, q36, deviceInfo: {
+      const { who, deviceMissing } = page();
+      if (look.includes('getQimei36')) return deviceMissing ? null : { origin, userAgent, q36, deviceInfo: {
         uskey: 'synthetic-uskey', uskey_bus_infos_input: q36 + '_1234567890',
       } };
       const accountInfo = who ? { userId: who, token: 'SYNTHETIC-SECRET', refreshToken: 'SYNTHETIC-SECRET', tokenType: 0, idType: 1 } : null;

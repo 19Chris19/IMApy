@@ -402,7 +402,7 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "d53505c482a4d6738c1997af8dbd8725b9385bb0ac6768201d4e3ed14e6b582e",
+   "sha256": "f883176a4007001d86144f1b0ead69ca62c3b4e47ab515a1b68eaf64a8976c61",
    "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录；模型范围调度、登录拒绝停派及账号健康证据；接入核心更新管理接口；账号和任务双向查询及收据清理；服务启动读取容量实测旁文件；记录服务生命周期、账号事件和回执清理；移除旧批量演练或七题验证，保留单题和回退兼容；接入模型列表串行读取，并随服务停止及恢复暂停和继续；统一 IMApy 版本、安装包和首次启动。"
   },
   {
@@ -495,14 +495,14 @@
    "path": "public/embed.html",
    "sourceSha256": "af9ef78ce35d9a406b1cda83fa1d7b31bbe2c8862da62c3f0631d6fe13244995",
    "changed": true,
-   "sha256": "27649b2f755fc9b9acd567f16bd1394f7625d360c24afb394ea7268b27a54284",
+   "sha256": "d6b6ed620d3dd582fdccfc64d8d54a76cd23928ee1edb7d054de2bf5fb61db0b",
    "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/index.html",
    "sourceSha256": "85ab76b0afc048732c649bca4604da9e0256e305ea44ac34cd9b2d96e89ea6c4",
    "changed": true,
-   "sha256": "f4a6a3621a189dc7523a9066c38c7aa3f9bfa1e9d75ade6104c8d9ff5cc994d0",
+   "sha256": "e1220c01c15326980afae65cc7cc56e02dc31dfe2d4947970e03bd226733ff35",
    "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
@@ -513,7 +513,7 @@
    "path": "public/model-picker.js",
    "sourceSha256": "ea255b0a79e5447a1eb095efbcc50b508ca897092b7157cc342629c3e29767db",
    "changed": true,
-   "sha256": "d8c0bb02a4cbcb42d3e20a6294cf6a7a8293e55bfdcff396a28fd0b1f2a7afe0",
+   "sha256": "00bc8dafab9f68b819f599bce565c665fd9b90d3a016610e200edd7f369c0fe1",
    "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
@@ -699,7 +699,7 @@
    "path": "scripts/setup-provider-a.mjs",
    "sourceSha256": "0936785ea35e274664860ffd120f02bc51d6a09dd583a0c54f2f68967692a22e",
    "changed": true,
-   "sha256": "8f1207e8285cb20a610747122b7fdaf18a14e304b212da8e33266729b2ca2894",
+   "sha256": "b84efecec7cadf050f2b254b66956f79e5b32fdf421fca42dd0f873ddeb6ea86",
    "reason": "区分 Docker 与 Node 安装，写绝对路径并登记新安装"
   },
   {
@@ -838,7 +838,7 @@
    "path": "src/air/ima-first-party-client-context.js",
    "sourceSha256": "165a74bb43ffeef57b3ee4c07986205595dffd3d17ab61a664660fb661112806",
    "changed": true,
-   "sha256": "b6cf50bb93bc9ee5cd045511c035dc3fdf04c0be3950b27dd54575a3cad8fec8",
+   "sha256": "0ce7292349d50ccd3d6ba49347b5c1b0ffae66397307ec07f54e83c6dce35476",
    "reason": "复用扫码设备提取，兼容官网新版模块与聊天资源地址"
   },
   {
@@ -1221,7 +1221,7 @@
    "path": "src/web-agent-enrollment.js",
    "sourceSha256": "278ec1d5e4587ff4398066a3b3c00982e4c7413158df57f883a38a98e0dca26b",
    "changed": true,
-   "sha256": "380096912fafe31c22e7d24100ad05c039965f5fc8118a66a079dfcc7221d242",
+   "sha256": "e3fb3c880c21ce94d679baef618fab2583a30b160546841c9fdb3a6d72b07444",
    "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；新登录可保存设备信息；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；增加扫码步骤、二维码版本及安全失败代码；分别报告登录、知识库资格与网站结果，保留有效的原资格；以接入任务编号归属设备和资格事件；在 Linux 的后台接入启用 Chromium 沙箱；扫码结果保留设备读取与保存原因，网站列表在后台读取"
   },
   {
@@ -1847,7 +1847,7 @@
    "path": "test/setup-port.test.js",
    "sourceSha256": "edfc204ce94019a56f40a53247a6fe9910bae6cc07280e77496ef429d4c1da4f",
    "changed": true,
-   "sha256": "6ed6c7f9860f0a9d179706fee2f99e8b1a7df1fa5773c723124a4303d40026a8",
+   "sha256": "ed7cf022a06cd27f211e7ed99282cea8d3f0a86a921c4fabd8c8bda53e60bca9",
    "reason": "使用临时数据目录，不写源码目录"
   },
   {
@@ -1980,7 +1980,7 @@
   {
    "path": "bin/imapy-service.js",
    "reason": "运维命令入口；启动结果附回执清理统计",
-   "sha256": "68dfbcaa750e181f15caf56486cf589c417a07954e4e14e64fed274a3a97a4b5"
+   "sha256": "fe8e169d68cfe6b001ed8757a8427a7082d1b4261be133cde9f162360066aa95"
   },
   {
    "path": "module.json",
@@ -2271,7 +2271,7 @@
   {
    "path": "src/account-history.js",
    "reason": "账号和任务双向查询及收据清理；账号事件、固定原因、共享事件和近 24 小时区间；使用已有网站事件记录模型列表失败与网站恢复",
-   "sha256": "71fdec88deac2fdc06a88d7e8c696e27cd7a20ce6307d216dcb61d020d377cdc"
+   "sha256": "d1013bf8547d2b3b35d64fb80124fa78f1c4366a20e34eac80028c35ee498010"
   },
   {
    "path": "src/trail.js",
@@ -2418,6 +2418,22 @@
   {
    "path": "src/ops/password-folder.js",
    "reason": "登录页在本机打开管理密码所在的文件夹"
+  },
+  {
+   "path": "src/ops/knowledge-target.js",
+   "reason": "统一解析知识库编号、网页链接和分享链接，只有分享链接才联网"
+  },
+  {
+   "path": "test-support/synthetic-share.cjs",
+   "reason": "分享链接的离线替身"
+  },
+  {
+   "path": "test-support/takeover-trace.cjs",
+   "reason": "记录旧锁何时移除，仅测试使用"
+  },
+  {
+   "path": "test/first-use-share.test.mjs",
+   "reason": "两个命令行入口接受分享链接，失败不留下半套安装"
   }
  ],
  "leftBehind": [

@@ -73,9 +73,13 @@ function configure(options) {
   return { store, envLoad, adminConfigFile, configFile: options.config && path.resolve(options.config), configText: () => text ?? Object.entries(owned(process.env)).map(([name, value]) => `${name}=${quote(value)}\n`).join('') };
 }
 
-function init(options, modern = false) {
+async function init(options, modern = false) {
   const directory = absolute(options['state-dir'], 'state-dir');
-  return require('../src/ops/install').install({ directory, port: options.port, library: options['knowledge-base-id'], modern });
+  const input = options['knowledge-base-id'];
+  const { knowledgeTarget, resolveKnowledgeTarget } = require('../src/ops/knowledge-target');
+  const target = input && knowledgeTarget(input);
+  const library = target instanceof URL ? await resolveKnowledgeTarget(target) : target ?? input;
+  return require('../src/ops/install').install({ directory, port: options.port, library, modern });
 }
 
 function adopt(options) {
@@ -337,7 +341,7 @@ async function runDefaultStart(directory) {
 async function startLocal(options, directory) {
   const file = options.config;
   const localPort = read(process.env, 'PORT');
-  if (!stat(file)) init({ 'state-dir': directory, port: localPort || '3117' }, true);
+  if (!stat(file)) await init({ 'state-dir': directory, port: localPort || '3117' }, true);
   const values = readConfigFile(file);
   if (values.IMA_QA_LISTEN_ADDRESS !== '127.0.0.1') throw fail('config_invalid', '默认数据目录的服务必须仅监听 127.0.0.1');
   const store = read(values, 'IMA_WEB_AGENT_ACCOUNT_STORE_PATH');

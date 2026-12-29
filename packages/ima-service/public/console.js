@@ -492,7 +492,8 @@
   // Resting passes by itself, so it is not shown as something broken.
   const partTone = part => part.ok === true ? 'ok' : part.ok === false && part.reason !== 'account_resting' ? 'warn' : 'rest';
   const partIcon = part => icon({ ok: 'yes', warn: 'no', rest: 'dash' }[partTone(part)]);
-  const PART_WHY = { core_update: '更新核心', network: '网络断了一下', upstream_error: 'IMA 暂时出错', protocol_failure: 'IMA 的回答格式变了', web_context_missing: '缺网页登录信息，重新扫码补上',
+  const PART_WHY = { login_device_context_failed: '没读到', login_device_context_timeout: '读取超时', login_device_setup_failed: '没能开始读取', device_context_save_failed: '读到了，但没存上',
+    core_update: '更新核心', network: '网络断了一下', upstream_error: 'IMA 暂时出错', protocol_failure: 'IMA 的回答格式变了', web_context_missing: '缺网页登录信息，重新扫码补上',
     account_store_generation_conflict: '账号文件刚被改过', account_store_locked: '账号文件正被占用', pool_sync_failed: '没能更新账号列表', qualification_binding_changed: '试答时账号换了新登录', probe_duplicate_request: '重复的试答，没有再发',
     service_stopped: '服务意外停了', service_stopped_normally: '停机维护', storage_unavailable: '数据存不下来', no_ready_account: '没有可用账号', queue_waiting: '问题在排队', running_on_backup: '兜底账号在答', device_context_missing: '缺设备信息', login_expired: '登录失效', account_disabled: '账号停用了', account_resting: '歇着，稍后恢复', principal_unproved: '要重新扫码', catalog_unavailable: '还没读到模型',
     knowledge_base_unavailable: '看不到知识库', qualification_required: '还没试答通过', model_hidden: '默认模型没打开', model_unavailable: '没有默认模型', model_refused: 'IMA 不让它用默认模型', refresh_unconfirmed: '续期没有得到确认', account_unavailable: '账号暂时不能用' };
@@ -865,7 +866,7 @@
     node.querySelector('.head').focus({ preventScroll: true });
   }
   const CHANGES = { available: '恢复可用', resting: '需要歇一会儿', needs_login: '登录失效，停止派题', disabled: '被停用', added: '添加', deleted: '删除', login_restored: '扫码恢复', renewed: '登录自动续上', check_failed: '检查没有通过', backup_on: '开始兜底', backup_off: '官方恢复',
-    qualified: '试答通过，开始接题', qualify_failed: '试答没通过', answered_not_saved: '试答答对了，但没存上', device_saved: '设备信息已保存', website_on: '网站提问可用', website_off: '网站提问用不了',
+    qualified: '试答通过，开始接题', qualify_failed: '试答没通过', answered_not_saved: '试答答对了，但没存上', device_missing: '扫码时没拿到设备信息，后台接着补', device_saved: '设备信息已保存', website_on: '网站提问可用', website_off: '网站提问用不了',
     service_started: '服务启动', store_paused: '账号数据存不下来，全部暂停', store_resumed: '账号数据恢复正常' };
   function pathOf(row) {
     const who = row.account ? row.account.name || '已删除的账号' : '', steps = [];
@@ -1227,7 +1228,7 @@
     disabled: n => `${n} 停用`, enabled: n => `${n} 启用`, added: n => `${n} 添加进来`, deleted: n => `${n} 删除`, test_ok: n => `${n} 试答通过`, test_failed: n => `${n} 试答没有通过`,
     renewed: n => `${n} 登录自动续上`, backup_on: n => `官方答不了，换成${n}兜底`, backup_off: () => '官方恢复，兜底账号回去待命', model_added: () => '官方新增了模型', model_removed: () => '官方下线了模型',
     website_on: n => `${n} 能答网站提问了`, website_off: n => `${n} 答不了网站提问`, qualified: n => `${n} 试答通过`, qualify_failed: n => `${n} 试答没有通过`, answered_not_saved: n => `${n} 试答答对了，但没存上`,
-    device_saved: n => `${n} 设备信息已保存`, service_started: () => '服务启动', store_paused: () => '数据存不下来，暂停接题', store_resumed: () => '数据恢复保存，继续接题' };
+    device_missing: n => `${n} 扫码时没拿到设备信息，后台接着补`, device_saved: n => `${n} 设备信息已保存`, service_started: () => '服务启动', store_paused: () => '数据存不下来，暂停接题', store_resumed: () => '数据恢复保存，继续接题' };
   function drawLog() {
     const rows = board.events.filter(row => EVENTS[row.code]).slice(0, 8), key = JSON.stringify(rows);
     if (ui.logKey === key) return;
