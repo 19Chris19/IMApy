@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 470" role="img" aria-labelledby="t d">
+<title id="t">装一次，两种用法</title>
+<desc id="d">本人扫码登录 IMA 网页端。装好 IMApy 后，可以在网页里提问、在后台管理账号，也可以通过 CLI、SDK、MCP、Skill 交给代码和 Agent。</desc>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.w{fill:none;stroke-width:3;stroke-linecap:round}
+.f{fill:none;stroke-width:4;stroke-linecap:round;stroke-dasharray:14 126;animation:flow 2.8s linear infinite}
+.f.b{animation-delay:-1.4s}
+.ring{transform-box:fill-box;transform-origin:center;animation:ring 2.8s ease-out infinite}
+@keyframes flow{from{stroke-dashoffset:140}to{stroke-dashoffset:0}}
+@keyframes ring{0%{transform:scale(1);opacity:.5}100%{transform:scale(1.22);opacity:0}}
+@media (prefers-reduced-motion:reduce){.f,.ring{animation:none}.f{opacity:0}.ring{opacity:0}}
+</style>
+<rect x="1" y="1" width="1198" height="468" rx="24" fill="#f6faf8" stroke="#dbe7e3"/>
+<text x="56" y="62" font-size="26" font-weight="700" fill="#142d2a">装一次，两种用法</text>
+<path class="w" d="M248 250H330" stroke="#c4d6d1"/><path class="f" d="M248 250H330" stroke="#087b62"/>
+<path class="w" d="M530 220C600 220 590 156 660 156" stroke="#bfe0d5"/><path class="f" d="M530 220C600 220 590 156 660 156" stroke="#0aa37f"/>
+<path class="w" d="M530 280C600 280 590 348 660 348" stroke="#c5d5f8"/><path class="f b" d="M530 280C600 280 590 348 660 348" stroke="#286ce2"/>
+<rect x="56" y="196" width="192" height="108" rx="18" fill="#fff" stroke="#d3e0dc" stroke-width="2"/>
+<text x="152" y="244" text-anchor="middle" font-size="21" font-weight="700" fill="#142d2a">IMA 网页端</text>
+<text x="152" y="274" text-anchor="middle" font-size="15" fill="#61736d">本人扫码登录</text>
+<rect class="ring" x="330" y="180" width="200" height="140" rx="24" fill="none" stroke="#0aa37f" stroke-width="2"/>
+<rect x="330" y="180" width="200" height="140" rx="24" fill="#142d2a"/>
+<text x="430" y="252" text-anchor="middle" font-size="30" font-weight="800" fill="#fff" letter-spacing="-.5">IMApy</text>
+<text x="430" y="284" text-anchor="middle" font-size="16" fill="#9fe0c6">一个安装包</text>
+<rect x="660" y="78" width="484" height="156" rx="20" fill="#fff" stroke="#9fd8c5" stroke-width="2"/>
+<text x="690" y="122" font-size="23" font-weight="700" fill="#087b62">打开网页就能问</text>
+<text x="1114" y="121" text-anchor="end" font-size="15" fill="#61736d">给人用</text>
+<text x="690" y="154" font-size="16" fill="#4c605b">一个账号就能用，多加几个会自动分配</text>
+<g font-size="16" fill="#087b62" text-anchor="middle"><g fill="#e6f6f0"><rect x="690" y="176" width="92" height="36" rx="18"/><rect x="794" y="176" width="92" height="36" rx="18"/><rect x="898" y="176" width="92" height="36" rx="18"/><rect x="1002" y="176" width="92" height="36" rx="18"/></g><text x="736" y="200">问答页</text><text x="840" y="200">后台</text><text x="944" y="200">接口</text><text x="1048" y="200">备份</text></g>
+<rect x="660" y="270" width="484" height="156" rx="20" fill="#fff" stroke="#aac4f7" stroke-width="2"/>
+<text x="690" y="314" font-size="23" font-weight="700" fill="#286ce2">交给代码和 Agent</text>
+<text x="1114" y="313" text-anchor="end" font-size="15" fill="#61736d">给程序用</text>
+<text x="690" y="346" font-size="16" fill="#4c605b">命令行和 MCP 可以直接用，不必常开服务</text>
+<g font-size="16" fill="#286ce2" text-anchor="middle"><g fill="#eaf1ff"><rect x="690" y="368" width="92" height="36" rx="18"/><rect x="794" y="368" width="92" height="36" rx="18"/><rect x="898" y="368" width="92" height="36" rx="18"/><rect x="1002" y="368" width="92" height="36" rx="18"/></g><text x="736" y="392">CLI</text><text x="840" y="392">SDK</text><text x="944" y="392">MCP</text><text x="1048" y="392">Skill</text></g>
+</svg>
