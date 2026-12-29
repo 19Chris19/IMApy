@@ -172,7 +172,8 @@ export async function main(args, dependencies = {}) {
       if (options.output) { await outputFile(options.output, Buffer.from(text + '\n')); value = { exported: true, format: value.format, complete: (value.result || value).complete, overwritten: false }; }
     } else if (command === 'skill path') {
       const binPath = dependencies.binPath || process.argv[1]; if (!binPath || !path.isAbsolute(binPath)) fault('registration_path_invalid');
-      value = { path: path.resolve(path.dirname(binPath), '..', 'skills/ima-standalone'), installed: false };
+      const executable = await fs.realpath(binPath);
+      value = { path: path.resolve(path.dirname(executable), '..', 'skills/ima-standalone'), installed: false };
     } else if (command === 'setup inspect') value = await inspectRegistration(options.config);
     else if (command === 'setup rollback') value = await rollbackRegistration({ receipt: options.receipt, confirm: options.confirm });
     else {

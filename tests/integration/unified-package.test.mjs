@@ -8,6 +8,8 @@ import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const execute = promisify(execFile);
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -25,7 +27,7 @@ test('the release ships a single versioned, offline-installable IMApy package', 
 
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'imapy-install-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
-  const home = path.join(directory, 'home'), prefix = path.join(directory, 'install');
+  const home = path.join(directory, 'home'), prefix = path.join(directory, '用户 install');
   await fs.mkdir(home);
   const env = { HOME: home, USERPROFILE: home, PATH: process.env.PATH, TMPDIR: directory };
   const npm = path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js');
@@ -57,6 +59,64 @@ test('the release ships a single versioned, offline-installable IMApy package', 
   assert.equal(manager.code, 1);
   assert.equal(JSON.parse(manager.stdout).error, 'manager_not_running');
   assert.deepEqual(await safeResult('imapy', ['manager', 'status', '--home', path.join(home, 'manager')]), manager);
+
+  const executable = path.join(prefix, 'node_modules/.bin/imapy');
+  const installedCommand = async (...args) => JSON.parse((await execute(process.execPath,
+    [...guards, executable, ...args, '--json'], { cwd: directory, env })).stdout);
+  await t.test('npm bin resolves the bundled Skill', async () => {
+    const skill = await installedCommand('skill', 'path');
+    assert.equal(skill.path, path.join(installed, 'skills/ima-standalone'));
+    assert.match(await fs.readFile(path.join(skill.path, 'SKILL.md'), 'utf8'), /name: ima-standalone/u);
+  });
+  await t.test('documented .mcp.json can be inspected, registered and rolled back', async () => {
+    const config = path.join(home, '.mcp.json');
+    await fs.chmod(home, 0o700);
+    await fs.writeFile(config, '{"mcpServers":{}}\n', { mode: 0o600 });
+    const before = await installedCommand('setup', 'inspect', '--config', config);
+    const applied = await installedCommand('setup', 'apply', '--config', config, '--expected-sha', before.sha256, '--confirm');
+    assert.equal(applied.changed, true);
+    assert.equal((await json(config)).mcpServers['ima-standalone-local'].args[0], executable);
+    assert.equal((await installedCommand('setup', 'rollback', '--receipt', applied.receipt, '--confirm')).originalBytesRestored, true);
+    assert.equal((await installedCommand('setup', 'inspect', '--config', config)).sha256, before.sha256);
+  });
+  await t.test('both installed MCP modes publish their argument fields and still reject conflicting selectors', async () => {
+    const state = path.join(home, 'profiles-state');
+    await installedCommand('init', '--state-dir', state, '--profile', 'service-shape',
+      '--service-url', 'http://127.0.0.1:1', '--token-env', 'SYNTHETIC_MCP_TOKEN');
+    for (const profile of ['direct-shape', 'service-shape']) {
+      const transport = new StdioClientTransport({ command: process.execPath,
+        args: [...guards, executable, 'mcp', '--profile', profile, '--state-dir', state], cwd: directory, env, stderr: 'pipe' });
+      const client = new Client({ name: 'installed-mcp-schema-test', version: '1' });
+      const errors = [];
+      client.onerror = error => errors.push(error);
+      transport.stderr.on('data', data => errors.push(String(data)));
+      try {
+        await client.connect(transport);
+        const { tools } = await client.listTools();
+        const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]));
+        assert.deepEqual(Object.keys(byName.ima_ask.inputSchema.properties),
+          ['requestKey', 'question', 'modelRef', 'mode', 'knowledgeBaseId', 'kind', 'conversationId', 'webSearch', 'timeoutMs']);
+        for (const name of ['ima_task', 'ima_recover_task', 'ima_export_task', 'ima_cancel_task']) {
+          const { properties, additionalProperties } = byName[name].inputSchema;
+          assert.ok(properties.taskId && properties.requestKey, name);
+          assert.equal(additionalProperties, false, name);
+          const arguments_ = { requestKey: 'synthetic-key', taskId: profile === 'direct-shape'
+            ? `t_${'0'.repeat(64)}` : '00000000-0000-4000-8000-000000000000' };
+          const result = await client.callTool({ name, arguments: arguments_ });
+          assert.equal(result.isError, true, name);
+          assert.match(result.content[0].text, /Invalid arguments for tool/u);
+        }
+        if (profile === 'service-shape') {
+          const result = await client.callTool({ name: 'ima_ask', arguments: {
+            requestKey: 'synthetic', question: 'Synthetic input', modelRef: '0'.repeat(64),
+          } });
+          assert.equal(result.isError, true);
+          assert.match(result.content[0].text, /Invalid arguments for tool ima_ask/u);
+        }
+      } finally { await client.close(); }
+      assert.deepEqual(errors, []);
+    }
+  });
 });
 
 test('imapy start creates its local service once and serves the website and admin page', { timeout: 30000 }, async t => {

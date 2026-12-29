@@ -10,7 +10,7 @@
 单批最多 100 个。运行：
 
 ~~~sh
-ima-local upload plan --profile personal --input "$PWD/upload-plan.json" --json
+imapy upload plan --profile personal --input "$PWD/upload-plan.json" --json
 ~~~
 
 把计划中的文件、检查结果和目标告知使用者。静态格式声明不证明网页可上传。
@@ -18,6 +18,6 @@ ima-local upload plan --profile personal --input "$PWD/upload-plan.json" --json
 
 ## 已有批次
 
-用 ima-local upload status --profile personal --batch-id ID --json 读取私有批次状态。
+用 imapy upload status --profile personal --batch-id ID --json 读取私有批次状态。
 分别报告已传输、已登记、解析和检索验证。状态不明就保留原批次、请求键和保护文件。
 本地 cancel 仅停止当前进程和队列。

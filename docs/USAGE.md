@@ -11,7 +11,7 @@ export PATH="$HOME/.local/opt/imapy/node_modules/.bin:$PATH"
 imapy doctor --local --json
 ~~~
 
-安装只写入所选目录。按工作方式选入口：
+安装将程序写入所选前缀，npm 可能另写本机缓存和日志。按工作方式选入口：
 
 | 入口 | 适合 |
 | --- | --- |
@@ -32,7 +32,7 @@ imapy doctor --local --json
 
 ## 从旧版本迁移
 
-- 原个人版沿用同一个 profile，原登录资料、历史和任务在原路径读。原来的 `IMA_STANDALONE_HOME` 或 `--state-dir` 继续使用。现有 `ima-local` 脚本和 MCP 配置可以保留。Node.js 项目把 `@ima-local/standalone` 导入改为 `imapy-service`，子路径也使用新包名。
+- 原个人版沿用同一个 profile，原登录资料、历史和任务在原路径读。原来的 `IMA_STANDALONE_HOME` 或 `--state-dir` 继续使用。`ima-local` 命令仍可使用；MCP 若写了旧安装的绝对路径，重新生成注册计划并核对命令位置。Node.js 项目把 `@ima-local/standalone` 导入改为 `imapy-service`。公共子路径是 `imapy-service/protocol` 和 `imapy-service/provider-adapter`。`createIMAClient` 从主包导入，适配器是实验接口。
 - 原服务版已由更新器托管时，通过管理页更新。自主运行时先停止并备份，再用 `imapy start --config <原配置>`。服务账号、任务和历史仍读原数据路径。旧配置含相对路径时先用 `imapy adopt --config <原配置> --check` 检查实际位置。[更新与退回](../packages/ima-service/docs/CORE_UPDATES.md)。
 
 ## 先创建 profile
@@ -50,6 +50,9 @@ imapy libraries --profile personal --json
 ~~~
 
 默认状态目录为 ~/.local/share/ima-standalone-local。用 --state-dir 可指定其他私有目录。
+`imapy status --profile personal --json` 显示本地是否保存了凭证。`stored_unverified`
+表示本机有凭证，需用 models 和 libraries 核对上游可用性。`auth_access_expired`
+是访问凭证过期，`auth_reauthentication_required` 表示需要本人重新扫码。
 不要共享状态、Cookie、二维码或令牌。账号访问凭证过期时，可在本人授权后执行
 imapy auth refresh --profile personal --json。长期自动维护和原生宿主真实问答的证据见[验收范围](ACCEPTANCE.md)。
 
@@ -72,6 +75,10 @@ imapy models --profile work --json
 显示 not_checked；models（MCP 的 ima_models）会验证连通和令牌，同时返回模型和模式。
 knowledgeBaseId、列库、扫码、续期和上传由服务管理，服务问句请省略 knowledgeBaseId。
 旧服务或关闭模型内核的服务可能返回空的模型目录；以 durableTasksAvailable 判断持久任务能力。
+
+默认 `imapy start` 是无普通 API 令牌的本机服务。若要让自己的本机客户端连接这个默认实例，
+仍需给 profile 提供一个私有令牌文件，可在文件内写入任意非空占位值。此时服务仅靠回环监听限制访问。
+已设置普通 API 令牌的服务必须使用匹配的令牌。普通 API 令牌与后台打开码、管理员密码、内部服务令牌各自独立。
 
 ## CLI 提问
 
@@ -104,7 +111,8 @@ modelRef、knowledgeBaseId 和所选 mode（quick 或 deep）。在问之前保�
 查服务任务时若收到 service_request_already_exists，表示服务上已有此键而本机缺收据，
 请用 recover-task --request-key 原键 读回。任务和历史都有服务保留期限，逾期可能找不回。
 
-取消用 cancel-task --task-id ID。直连取消由持有任务的进程执行；服务模式记录任务取消状态。
+服务取消用 `imapy cancel-task --profile work --task-id ID --json`。直连 CLI 在运行
+`ask` 的终端按 Ctrl+C。直连 SDK 或 MCP 可从持有任务的同一进程请求取消。
 两种模式都以返回字段区分客户端或服务受理和上游取消。导出时选私有新路径：
 
 ~~~sh
@@ -172,7 +180,8 @@ ima_task({"requestKey":"handbook-mcp-01","view":"result"})
 
 ima_ask 返回 taskId、conversationId 和任务状态。queued 或 running 时至少间隔一秒再查。
 断线用 ima_recover_task，传原键或 taskId。正文过长时用 ima_task 的 answerOffset 分页；
-引用数据太大时用 CLI 导出。默认工具列表有 11 个问答工具。此前使用上传候选工具的客户端
+想查看流式进度，用 `ima_task` 的 `view=events` 和 `afterEventId` 读新事件。引用数据太大时用 CLI 导出。
+默认工具列表有 11 个问答工具。此前使用上传候选工具的客户端
 可刷新工具列表；本地上传规划仍可用直连 CLI 或 SDK。
 
 ## Skill
@@ -186,3 +195,18 @@ imapy skill path --json
 > 使用 ima-standalone，从已选的知识库找出报销提交期限。每条结论附依据，标出没有核验的内容。
 
 可用 MCP 或 CLI 完成同一流程。见 [Skill 说明](../skills/ima-standalone/README.md)及[验收范围](ACCEPTANCE.md)。
+
+## 试跑 HTTP 接入示例
+
+在已安装包的服务目录运行下列任一示例。它们默认使用合成回答。
+
+~~~sh
+cd "$HOME/.local/opt/imapy/node_modules/imapy-service/packages/ima-service"
+node examples/bot-adapter/run.mjs
+node examples/web-bff/server.mjs
+~~~
+
+网页示例默认在 `http://127.0.0.1:4320/`，可用 `WEB_BFF_PORT` 选择其他空闲回环端口。
+正式接入时，[网页后端合同](../packages/ima-service/docs/WEB_BFF_CONTRACT.md)描述带请求键的原生流式接口，
+[持久任务 API](../packages/ima-service/docs/DURABLE_QA_TASKS.md)描述提交、事件续读、取消和
+`durable_qa_tasks_v1` 能力声明。服务会优先沿用上轮的 IMA 会话，原路线失效时可按规则换路。
