@@ -157,3 +157,4 @@ html,body{height:100%;overflow:hidden}
 .step .setup-status{margin:10px 0 4px 30px;font-size:13px}
 .step .setup-status+.hint{margin-top:2px}
 @container (max-width:560px){.step .setup-status{margin-left:3px}}
+.text pre .chat-tool{background:#f5f7f9}

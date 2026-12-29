@@ -215,7 +215,7 @@
    "path": "docs/DEPLOYMENT.md",
    "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
    "changed": true,
-   "sha256": "ad4b36c342deb91cb44da3ad4d8dedb745e1f21a3823ebc15470fc8ef3bd2717",
+   "sha256": "f4013b3c6b4c020aa7740d11d59c2a3965979cd828d3e44eb4bf87d6f0250cb3",
    "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌；说明监听地址；说明默认设备保存、独立接入结果和重新登录；指向 Linux 三容器部署说明；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -275,7 +275,10 @@
   },
   {
    "path": "docs/QA_EXPERIENCE.md",
-   "sourceSha256": "35e07c3090bb2f06aec15d34be4c5cdb6413022e00be466aabad35dfa5f67174"
+   "sourceSha256": "35e07c3090bb2f06aec15d34be4c5cdb6413022e00be466aabad35dfa5f67174",
+   "changed": true,
+   "sha256": "d583494f3e96d4f79da7d290db63fd5e18eaa7b48bed0b3c9011a6e5efc43564",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "docs/SESSION_POOL_OPERATING_MODEL.md",
@@ -458,7 +461,10 @@
   },
   {
    "path": "public/answer-renderer.js",
-   "sourceSha256": "518d39ad3842bfc0efc7ad4168be79ed99f66908d7491524412f57f81d7ddbfe"
+   "sourceSha256": "518d39ad3842bfc0efc7ad4168be79ed99f66908d7491524412f57f81d7ddbfe",
+   "changed": true,
+   "sha256": "b2ecafc1b398b8be6411c1d1da9dceea34b8ff21ce701a161d04b1340fb01030",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/chat-controls.css",
@@ -466,7 +472,10 @@
   },
   {
    "path": "public/chat-controls.js",
-   "sourceSha256": "ef5f25b953612a779e56700782c567b9928c2f86c62048bedc491cf61b09e105"
+   "sourceSha256": "ef5f25b953612a779e56700782c567b9928c2f86c62048bedc491cf61b09e105",
+   "changed": true,
+   "sha256": "742df014c6d1b5eb18bb56bebab69f1ca472624b3b55ae93a67bd9f74186ead6",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/chat-presentation.css",
@@ -474,19 +483,24 @@
   },
   {
    "path": "public/chat-presentation.js",
-   "sourceSha256": "bcb44ee0384e78ecdb8cd80dc042a2c26774a3d3ce10eb10532682f04e0a074e"
-  },
-  {
-   "path": "public/client.js",
-   "sourceSha256": "f93d7feee63699a6759072bcb4c22679dbfdaf6359e418d357f17295c619c4ca"
+   "sourceSha256": "bcb44ee0384e78ecdb8cd80dc042a2c26774a3d3ce10eb10532682f04e0a074e",
+   "changed": true,
+   "sha256": "efa00aa2d1105d9947c8b11a67d82c54da5320561189a9abf1b46915ce81ab35",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/embed.html",
-   "sourceSha256": "af9ef78ce35d9a406b1cda83fa1d7b31bbe2c8862da62c3f0631d6fe13244995"
+   "sourceSha256": "af9ef78ce35d9a406b1cda83fa1d7b31bbe2c8862da62c3f0631d6fe13244995",
+   "changed": true,
+   "sha256": "27649b2f755fc9b9acd567f16bd1394f7625d360c24afb394ea7268b27a54284",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/index.html",
-   "sourceSha256": "85ab76b0afc048732c649bca4604da9e0256e305ea44ac34cd9b2d96e89ea6c4"
+   "sourceSha256": "85ab76b0afc048732c649bca4604da9e0256e305ea44ac34cd9b2d96e89ea6c4",
+   "changed": true,
+   "sha256": "f4a6a3621a189dc7523a9066c38c7aa3f9bfa1e9d75ade6104c8d9ff5cc994d0",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/model-picker.css",
@@ -494,7 +508,10 @@
   },
   {
    "path": "public/model-picker.js",
-   "sourceSha256": "ea255b0a79e5447a1eb095efbcc50b508ca897092b7157cc342629c3e29767db"
+   "sourceSha256": "ea255b0a79e5447a1eb095efbcc50b508ca897092b7157cc342629c3e29767db",
+   "changed": true,
+   "sha256": "d8c0bb02a4cbcb42d3e20a6294cf6a7a8293e55bfdcff396a28fd0b1f2a7afe0",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/model-policy-admin.js",
@@ -525,11 +542,17 @@
   },
   {
    "path": "public/qa-experience.js",
-   "sourceSha256": "016d83c143580f13c095ebcd73e34ec82af8170692ec75ce79e5c4225417497a"
+   "sourceSha256": "016d83c143580f13c095ebcd73e34ec82af8170692ec75ce79e5c4225417497a",
+   "changed": true,
+   "sha256": "e7e74cc3831f080cfacae2dde225759c17ba6c64b9a5f3ddf9c7eeb5a80cd6d1",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/qa-tasks.js",
-   "sourceSha256": "5ed34177506245e7d9e231d0ff1af6bce077f098594651552dda5f7eaec72294"
+   "sourceSha256": "5ed34177506245e7d9e231d0ff1af6bce077f098594651552dda5f7eaec72294",
+   "changed": true,
+   "sha256": "0d6e611bc9c429fe4eae02e3892f9e3649c4ef89b58cd86caf780ad0ffcd8c45",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/styles.css",
@@ -589,7 +612,10 @@
   },
   {
    "path": "scripts/check-mobile-ui.mjs",
-   "sourceSha256": "a6ac165e331de4227ac70630f4f21c53b2dae73a7b316b90f56a7624f8736890"
+   "sourceSha256": "a6ac165e331de4227ac70630f4f21c53b2dae73a7b316b90f56a7624f8736890",
+   "changed": true,
+   "sha256": "65e87477b20402d10f347e4ad81c3a3c59ffb347ab6997989e7c87f5196fda3d",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "scripts/check-onboarding-helper.mjs",
@@ -878,7 +904,7 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "f5c478f5e6d7bfef7dcdca1b0cc8d8aa4406b5b0ec5124f9f51b3c6abd29b9e1",
+   "sha256": "a667e9765286d16587594bf87bbd5fbdad0c4ade5551c1adc9a5dc33ba00d56a",
    "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态；普通提问到达即暂停容量实测探针；支持网站任务调度和原 Session 续接的合成验收；存储恢复通知传给历史记录；服务端回答清理、助手身份和问答发送证据。；移除旧批量演练或七题验证，保留单题和回退兼容；统一 IMApy 版本、安装包和首次启动。"
   },
   {
@@ -1236,16 +1262,22 @@
    "path": "test-support/imapy-upstream.mjs",
    "sourceSha256": "367b4aea1b00245afb5c2285ea981e4c8bc9ff00c16cba4db5c6150983c1b752",
    "changed": true,
-   "sha256": "de3792572b4baaa1552cc4d6666a7c22d692d3c287e3b66d45b2af80c8e9a13a",
+   "sha256": "60aa1c5e1571c21bf99e6c685252151d49c2b8da21b7f60f76a935e6a3a856ca",
    "reason": "复用模型、会话、流式答复和历史模板搭建本机 HTTP 故障测试"
   },
   {
    "path": "test-support/mobile-ui-checks.mjs",
-   "sourceSha256": "a60d146a7aad8c378c0aeb5f2c1fb2da64d96cc37c3143346a975d9791143b39"
+   "sourceSha256": "a60d146a7aad8c378c0aeb5f2c1fb2da64d96cc37c3143346a975d9791143b39",
+   "changed": true,
+   "sha256": "975786da379ac12cd6211e24593e9a6b8452492d03080104c5e54f641b5719f1",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test-support/mobile-ui-fixture.mjs",
-   "sourceSha256": "0e2bc2b7365c24a0f21990a3d05d8aa292b3a525d5d9e753b4272626f71415fc"
+   "sourceSha256": "0e2bc2b7365c24a0f21990a3d05d8aa292b3a525d5d9e753b4272626f71415fc",
+   "changed": true,
+   "sha256": "eb9f484e967fce2e839668e136e27584c18d032e922315397d27409397da46fc",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test-support/mobile-ui-page.js",
@@ -1264,11 +1296,17 @@
   },
   {
    "path": "test-support/recovery-ui-checks.mjs",
-   "sourceSha256": "67bcb3f5e08bc04747b95bdc2a1a3b5c70b1c38502fc3c2c170018a2ab023886"
+   "sourceSha256": "67bcb3f5e08bc04747b95bdc2a1a3b5c70b1c38502fc3c2c170018a2ab023886",
+   "changed": true,
+   "sha256": "d057ad63e696f2fcf46e1f032fdac13a554675b648f6c1e2f464699900bb540e",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test-support/recovery-ui-fixture.mjs",
-   "sourceSha256": "c418856f6886ee139c39b4950048213abd20e0aff3068aad044adad0546ee333"
+   "sourceSha256": "c418856f6886ee139c39b4950048213abd20e0aff3068aad044adad0546ee333",
+   "changed": true,
+   "sha256": "8de5dc6b2de9ba83eb7bf2ab9ef63faa23f15d97004750e69b3b8fad313c0be1",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test-support/source-preview-ui-worker.cjs",
@@ -1474,11 +1512,17 @@
   },
   {
    "path": "test/client-answer-flow.test.js",
-   "sourceSha256": "fc27f13e34ce23bc8aedc46baf6706122b86a999c03fd7d3590fd3f013f23e97"
+   "sourceSha256": "fc27f13e34ce23bc8aedc46baf6706122b86a999c03fd7d3590fd3f013f23e97",
+   "changed": true,
+   "sha256": "e6b97851c6ee0ee57ef18230dfbd2db54989e0b65785a0d549437f354e2b9602",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test/client-durable-tasks.test.js",
-   "sourceSha256": "9b27cdf77fa64afde532531e2ab89783f21a3d2fdb8c39e643ffe887e10c31c7"
+   "sourceSha256": "9b27cdf77fa64afde532531e2ab89783f21a3d2fdb8c39e643ffe887e10c31c7",
+   "changed": true,
+   "sha256": "a695e9c350f99df9b702300c2a94a7022482eb23083963fced3d74832af16a7a",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test/concurrency-probe.test.js",
@@ -1734,14 +1778,17 @@
   },
   {
    "path": "test/qa-composer-layout.test.js",
-   "sourceSha256": "c0fb1bba004e9cb9b840d002c48d67f4af42d51838b1af2bfa08c2b6b3d058fb"
+   "sourceSha256": "c0fb1bba004e9cb9b840d002c48d67f4af42d51838b1af2bfa08c2b6b3d058fb",
+   "changed": true,
+   "sha256": "1452d71f7b119bf2f25ef8d21e2abf73c7d8e9212af6f70185e3df39645f28fd",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test/qa-experience.test.js",
    "sourceSha256": "d95de53d09fe46cade937bfa8650b1fc5401d6df30947a97ca600212e8928cd0",
    "changed": true,
    "reason": "等候流式内容渲染和滚动帧后检查手动阅读行为。",
-   "sha256": "41057f9df18103e781797e413e9ea6d47ac1c62d5224f2871e640f60f568eca3"
+   "sha256": "740d643e155dc988218e98b33f34953791998bb8dd7ead5bb3270e9fbcb90a45"
   },
   {
    "path": "test/qa-failure-reason.test.js",
@@ -1749,7 +1796,10 @@
   },
   {
    "path": "test/qa-task-observation.test.js",
-   "sourceSha256": "ef8f887a25e6a6d116a196a06aec9f2bf6a9f82e6318ee8e7bea6a8183cab94e"
+   "sourceSha256": "ef8f887a25e6a6d116a196a06aec9f2bf6a9f82e6318ee8e7bea6a8183cab94e",
+   "changed": true,
+   "sha256": "67814486e934c23c7c3938bb9bf7cdf696a63fb1ded052ddb5d58f5d59a04e02",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test/readme-preview.test.mjs",
@@ -2323,6 +2373,38 @@
   {
    "path": "scripts/refuse-pack.cjs",
    "reason": "阻止生成缺依赖的普通 npm 包，统一使用根目录打包"
+  },
+  {
+   "path": "public/ask.css",
+   "reason": "新提问页样式"
+  },
+  {
+   "path": "public/ask.mjs",
+   "reason": "新提问页入口和外观读取"
+  },
+  {
+   "path": "public/ask-chat.js",
+   "reason": "新提问页的提交、恢复、追问和历史"
+  },
+  {
+   "path": "public/ask-view.js",
+   "reason": "新提问页的回答、来源和弹出层"
+  },
+  {
+   "path": "public/ask-reveal.mjs",
+   "reason": "按可读速度显示已收到的文字，改自项目所有者授权的网站前端"
+  },
+  {
+   "path": "public/ask-setup.mjs",
+   "reason": "第一次打开的三步引导"
+  },
+  {
+   "path": "public/admin-session.js",
+   "reason": "提问页和后台在同一浏览器内共用登录"
+  },
+  {
+   "path": "src/ask-skin.js",
+   "reason": "可选的名字、标志、主色和示例问题"
   }
  ],
  "leftBehind": [
@@ -2538,6 +2620,12 @@
     "src/account-pool-exercise.js": "b7d3f234aafa47a99050ef7669ba2507dd9f5af1bdc8338774c00b8bb5294a7e",
     "test/account-pool-exercise.test.js": "fc66fd45fb6f86c830bed946f2a3865f0aabd9b0623f938840ca5698cfa1c049"
    }
+  },
+  {
+   "reason": "旧提问页入口，由新提问页替代",
+   "paths": [
+    "public/client.js"
+   ]
   }
  ]
 }
