@@ -10,7 +10,7 @@ const publicRoot = resolve(root, 'public');
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
 
 export async function startRecoveryUiFixture(port = 0) {
-  const website = JSON.parse(await readFile(resolve(root, 'package.json'))).name === 'explorer-ai-qa-demo';
+  const website = JSON.parse(await readFile(resolve(root, 'package.json'))).name !== 'ima-qa-web';
   const conversationId = 'synthetic-recovery-conversation';
   const recent = Date.now() - 6000;
   const failedQuestion = '【本地合成演示，不连接真实服务】这条问题用于检查失败后重试。';

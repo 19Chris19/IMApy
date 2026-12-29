@@ -97,7 +97,7 @@
       }
     }
 
-    async function follow(id, { signal, onEvent, onStatus, onReconnect }) {
+    async function follow(id, { signal, onEvent, onStatus, onReconnect, direct = false }) {
       let cursor = 0;
       let failures = 0;
       let status = '';
@@ -117,18 +117,20 @@
       while (!signal.aborted) {
         const before = cursor;
         try {
-          const snapshot = await json(`/api/tasks/${encodeURIComponent(id)}`, { signal });
-          if (signal.aborted) return null;
-          status = snapshot.task.status;
-          const expired = snapshot.task.eventsExpired || snapshot.snapshot?.eventsExpired;
-          if (expired) {
-            if (!terminal(status)) throw new Error('任务事件已过期');
-            return { task: snapshot.task, eventsExpired: true };
+          if (!direct) {
+            const snapshot = await json(`/api/tasks/${encodeURIComponent(id)}`, { signal });
+            if (signal.aborted) return null;
+            status = snapshot.task.status;
+            const expired = snapshot.task.eventsExpired || snapshot.snapshot?.eventsExpired;
+            if (expired) {
+              if (!terminal(status)) throw new Error('任务事件已过期');
+              return { task: snapshot.task, eventsExpired: true };
+            }
+            for (const event of snapshot.snapshot?.events || []) receive(event);
+            status = snapshot.task.status;
+            onStatus(status);
+            if (terminal(status)) return { task: snapshot.task };
           }
-          for (const event of snapshot.snapshot?.events || []) receive(event);
-          status = snapshot.task.status;
-          onStatus(status);
-          if (terminal(status)) return { task: snapshot.task };
 
           const result = await observe(`/api/tasks/${encodeURIComponent(id)}/events?after=${cursor}&presentation=chat_v1`, {
             signal, headers: { Accept: 'text/event-stream' },
@@ -163,7 +165,12 @@
           if (signal.aborted) return null;
         } catch (error) {
           if (signal.aborted) return null;
-          if ([401, 403, 404].includes(error.status)) throw error;
+          if (!direct && [401, 403, 404].includes(error.status)) throw error;
+        }
+        if (direct) {
+          direct = false;
+          onReconnect();
+          continue;
         }
         // Rotation/EOF is only a subscription loss, never a task failure or re-submit.
         failures = cursor > before ? 0 : failures + 1;

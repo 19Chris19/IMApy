@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { JSDOM } = require('jsdom');
+const { startAsk } = require('../test-support/ask-dom.cjs');
 const publicRoot = path.resolve(__dirname, '../public');
 const tick = () => new Promise(resolve => setTimeout(resolve, 30));
 
@@ -43,9 +44,7 @@ async function page(t, { mode = 'index', history = null, clipboardFails = false 
     }
     throw Error(`Unexpected synthetic URL: ${url}`);
   };
-  for (const file of ['vendor/marked.umd.js', 'vendor/purify.min.js', 'answer-renderer.js', 'qa-experience.js', 'chat-controls.js', 'qa-tasks.js', 'model-picker.js', 'client.js']) {
-    w.eval(fs.readFileSync(path.join(publicRoot, file), 'utf8'));
-  }
+  startAsk(w);
   await tick();
   const input = d.querySelector('#questionInput'), form = d.querySelector('#askForm');
   function draft(text) { input.value = text; input.dispatchEvent(new w.Event('input')); }
@@ -72,7 +71,7 @@ for (const mode of ['index', 'embed']) {
     assert.equal(primary.getAttribute('aria-label'), '停止回答');
     assert.equal(primary.getAttribute('aria-disabled'), 'false');
     assert.equal(p.d.querySelector('#draftStopButton'), null);
-    assert.equal(p.form.querySelectorAll('button:not([hidden])').length, 1);
+    assert.equal(p.form.querySelectorAll('.composer-tools button:not([hidden])').length, 1);
     primary.click(); await tick();
     assert.equal(p.asks[0].signal.aborted, true);
     assert.equal(p.input.value, 'retained draft');
@@ -192,7 +191,7 @@ test('manual reading suspends follow even near bottom until explicit latest', as
   log.dispatchEvent(new p.w.Event('scroll'));
   height = 1400;
   p.emit('delta', { text: 'new content' });
-  await waitFor(() => log.querySelector('.message.assistant:last-child .answer-markdown')?.textContent.trim() === 'new content',
+  await waitFor(() => log.querySelector('.turn:last-child .answer-markdown')?.textContent.trim() === 'new content',
     'the streamed text “new content” to render');
   // Let the render frame and any follow-up scroll frame finish before checking that nothing moved.
   let framesComplete = false;
@@ -230,7 +229,7 @@ test('selection copy allows only one assistant answer, preserves selection and s
   ] });
   const toolbar = p.d.querySelector('.selection-copy-toolbar');
   const answer = p.d.querySelector('.answer-markdown p');
-  select(p, p.d.querySelector('.message.user .bubble > div'));
+  select(p, p.d.querySelector('.message.user .message-actions-target'));
   assert.equal(toolbar.hidden, true);
   select(p, p.d.querySelector('.source-title'));
   assert.equal(toolbar.hidden, true);

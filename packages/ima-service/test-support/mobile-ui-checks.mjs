@@ -95,8 +95,11 @@ export async function runMobileUiChecks(page, baseUrl, paths = ['/', '/embed.htm
       const layout = await evaluate(() => {
         const f = window.mobileFixture;
         f.log.scrollTop = f.log.scrollHeight;
-        const form = document.querySelector('#askForm').getBoundingClientRect(), send = document.querySelector('#sendButton').getBoundingClientRect();
-        return { gap: innerHeight - form.bottom, top: form.top, sendBottom: send.bottom, draft: f.input.value,
+        const composer = document.querySelector('#askForm');
+        const form = composer.getBoundingClientRect(), send = document.querySelector('#sendButton').getBoundingClientRect();
+        // The docked ask page reserves the viewport gap inside its composer.
+        const inset = composer.classList.contains('ask') ? parseFloat(getComputedStyle(composer).paddingBottom) : 0;
+        return { gap: innerHeight - form.bottom + inset, top: form.top, sendBottom: send.bottom, draft: f.input.value,
           safeAreaEnabled: document.querySelector('meta[name="viewport"]').content.includes('viewport-fit=cover') };
       });
       assert.ok(layout.gap >= 31.5, `${path} ${width}x${height} bottom gap ${layout.gap}`);

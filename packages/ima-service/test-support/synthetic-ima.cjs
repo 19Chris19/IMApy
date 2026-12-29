@@ -16,9 +16,15 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const sessionsFile = path.join(directory, 'sessions.json');
 let upstream;
 async function load() {
-  const { makeUpstream, sse } = await import('./imapy-upstream.mjs');
+  const { makeUpstream, sse, kb } = await import('./imapy-upstream.mjs');
   const save = () => fs.writeFileSync(sessionsFile, JSON.stringify([...upstream.sessions]));
-  const made = makeUpstream({ reply: ({ record, session }) => {
+  const library = process.env.IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID;
+  const made = makeUpstream({ editLibraries(result) {
+    if (!/^[1-9][0-9]{0,29}$/u.test(library || '')) return;
+    for (const group of result.results || []) {
+      for (const item of group.knowledge_base_list || []) if (item.id === kb) item.id = library;
+    }
+  }, reply: ({ record, session }) => {
     fs.appendFileSync(path.join(directory, 'questions.jsonl'), JSON.stringify({ question: record.question, session: session.id, pid: process.pid }) + '\n');
     const encoder = new TextEncoder();
     return new Response(new ReadableStream({ async start(controller) {

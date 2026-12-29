@@ -18,16 +18,18 @@ export function makeUpstream({ reply, editModels, editLibraries, editHistory, in
         const kind = body.envInfo.robotType === 5 ? 'knowledge' : 'scoped_agent', id = sessionIdPrefix + ++sequence;
         const value = structuredClone(kind === 'knowledge' ? knowledge.profiles.quick.response : general.sessionResponse);
         value.session_id = id; value.session_info.id = id;
-        if (kind === 'knowledge') { value.session_info.related_url = kb; value.session_info.knowledge_base_info_with_folder.knowledge_base_id = kb; }
-        sessions.set(id, { id, kind, records: [] }); return Response.json(value);
+        const library = body.knowledgeBaseInfoWithFolder?.knowledgeBaseId || kb;
+        if (kind === 'knowledge') { value.session_info.related_url = library; value.session_info.knowledge_base_info_with_folder.knowledge_base_id = library; }
+        sessions.set(id, { id, kind, library, records: [] }); return Response.json(value);
       }
       if (pathname.endsWith('/get_session')) {
         const session = sessions.get(body.session_id); if (!session) throw Error('SYNTHETIC_UNKNOWN_SESSION');
         const value = structuredClone(session.kind === 'knowledge' ? boundHistory.response : scopedHistory.response);
         value.session.id = session.id; value.session.is_msgs_end = session.records.length <= 5;
         if (session.kind === 'knowledge') {
-          value.session.related_url = kb; value.session.knowledge_base_info_with_folder.knowledge_base_id = kb;
-          if (value.knowledge_base_info) value.knowledge_base_info.id = kb;
+          const library = session.library || kb;
+          value.session.related_url = library; value.session.knowledge_base_info_with_folder.knowledge_base_id = library;
+          if (value.knowledge_base_info) value.knowledge_base_info.id = library;
         }
         const template = value.session.msgs[0];
         value.session.msgs = session.records.slice(-5).map(record => {

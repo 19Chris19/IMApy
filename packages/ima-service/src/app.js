@@ -16,6 +16,7 @@ const { createAssistantSettings, registerAssistantRoutes, assistantFor, assistan
 const { IMAUpstreamProtocolError } = require('./ima-upstream-protocol');
 const { DurableQATasks } = require('./durable-qa-tasks');
 const { registerDurableQARoutes } = require('./durable-qa-routes');
+const { registerAskSkin } = require('./ask-skin');
 const { registerSourcePreviewRoutes } = require('./source-preview-routes');
 const { releaseMetadata } = require('./release-metadata');
 const { ServiceLifecycle } = require('./ops/lifecycle');
@@ -173,6 +174,7 @@ function createApp({
       res.json({ policy: imapyKernel.setPolicy(req.body) });
     } catch (error) { res.status(error.statusCode || 503).json({ error: error.code || 'model_policy_unavailable' }); }
   });
+  registerAskSkin(app);
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
   let durableTasks = null;

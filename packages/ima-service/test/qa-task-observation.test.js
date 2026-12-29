@@ -128,3 +128,31 @@ test('navigation abort releases pending reads/timers without DELETE or another s
   assert.equal(p.calls.length, 2);
   assert.equal(p.timers.size, 0);
 });
+
+for (const fault of ['404', 'gap', 'EOF']) {
+  test(`new task tries SSE before GET and immediately falls back on ${fault}`, async t => {
+    function sse(rows) {
+      return rows.map(item => `id: ${item.id}\nevent: ${item.event}\ndata: ${JSON.stringify(item.data)}\n\n`).join('');
+    }
+    const first = { id: 1, event: 'delta', data: { text: 'first ' } };
+    const second = { id: 2, event: 'delta', data: { text: 'second' } };
+    const complete = { id: 3, event: 'task.status', data: { status: 'succeeded' } };
+    const p = fixture(t, async (url, _options, count) => {
+      if (count === 1 && url.includes('/events?')) {
+        if (fault === '404') return Response.json({}, { status: 404 });
+        if (fault === 'gap') return new Response(sse([{ ...second, id: 3 }]));
+        return new Response(sse([first]));
+      }
+      return Response.json({ task: { status: 'succeeded' }, snapshot: { events: [first, second, complete] } });
+    });
+    const events = [];
+    const found = await p.tasks.follow('synthetic-task', {
+      direct: true, signal: new AbortController().signal, onEvent: event => events.push(event), onStatus() {}, onReconnect() {},
+    });
+    assert.equal(found.task.status, 'succeeded');
+    assert.match(p.calls[0].url, /\/events\?after=0&presentation=chat_v1$/u);
+    assert.equal(p.calls[1].url, '/api/tasks/synthetic-task?presentation=chat_v1');
+    assert.deepEqual(events.map(event => Number(event.id)), [1, 2, 3]);
+    assert.equal(p.timers.size, 0);
+  });
+}

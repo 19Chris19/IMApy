@@ -186,15 +186,26 @@
       // global listeners or permanent observers survive a history rerender.
       active.observer = new win.MutationObserver(() => { if (!binding.message.isConnected) close(); });
       active.observer.observe(doc.body, { childList: true, subtree: true });
-      const sheet = win.matchMedia?.('(max-width: 640px), (pointer: coarse)').matches;
+      const sheet = !binding.anchored && win.matchMedia?.('(max-width: 640px), (pointer: coarse)').matches;
       dialog.dataset.sheet = String(Boolean(sheet));
-      if (!sheet) {
+      if (!sheet && !binding.anchored) {
         const rect = binding.target.getBoundingClientRect();
         panel.style.left = `${Math.max(12, Math.min(win.innerWidth - 300, rect.right - 288))}px`;
         panel.style.top = `${Math.max(12, Math.min(win.innerHeight - 260, rect.bottom + 6))}px`;
       }
       binding.button.setAttribute('aria-expanded', 'true');
       if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
+      if (binding.anchored) {
+        dialog.dataset.anchor = '';
+        const rect = binding.button.getBoundingClientRect();
+        const width = win.visualViewport?.width || win.innerWidth, height = win.visualViewport?.height || win.innerHeight;
+        const left = Math.max(12, Math.min(rect.right - panel.offsetWidth, width - panel.offsetWidth - 12));
+        const below = rect.bottom + 6, above = rect.top - panel.offsetHeight - 6;
+        const top = Math.max(12, Math.min(below + panel.offsetHeight < height - 12 || above < 12 ? below : above, height - panel.offsetHeight - 12));
+        panel.style.left = left + 'px'; panel.style.top = top + 'px';
+        panel.style.setProperty('--origin-x', Math.max(12, rect.left - left + rect.width / 2) + 'px');
+        panel.style.setProperty('--origin-y', top < rect.top ? '100%' : '0%');
+      }
       copy.focus({ preventScroll: true });
       dismiss.addEventListener('click', close);
       dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
@@ -270,7 +281,7 @@
     } }; actionServices.set(doc, service); return service;
   }
 
-  function messageActions({ message, target = message, getText, locale = () => 'zh' }) {
+  function messageActions({ message, target = message, getText, locale = () => 'zh', anchored = false }) {
     const doc = message.ownerDocument, service = actionService(doc);
     if (service.bindings.has(message)) return service.bindings.get(message).control;
     const button = doc.createElement('button'); button.type = 'button'; button.className = 'message-actions-trigger';
@@ -284,7 +295,7 @@
       title: '消息操作', close: '关闭', copy: '复制问题', copied: '已复制', select: '请选择下方文字复制。',
       retry: '先核对原任务，再新增一轮。保留草稿和原回答。', recover: '检查原任务，不会重新发送问题。', copyOnly: '复制这条已发送的问题。',
     };
-    const binding = { message, target, getText, button, labels, action: null, kind: '' };
+    const binding = { message, target, getText, button, labels, anchored, action: null, kind: '' };
     const refresh = () => { button.title = labels().title; button.setAttribute('aria-label', labels().title); };
     const control = { button, refresh, setAction(action, kind = 'retry') { binding.action = action; binding.kind = kind; service.update(binding); } };
     binding.control = control; service.bindings.set(message, binding);
