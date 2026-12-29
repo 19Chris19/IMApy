@@ -168,7 +168,8 @@ test('an idle read-only check restores a rejoined library to dispatch without se
   assert.equal(directory.getAccount(account.id).runtime.knowledgeReady, true);
   assert.deepEqual(routes(), ['ready']);
   assert.deepEqual(upstream.calls.map(call => call.pathname.split('/').at(-1)),
-    ['get_models', 'get_knowledge_base_list', 'get_models', 'get_knowledge_base_list']);
+    // The empty Session is prepared alongside the library check; no question follows it.
+    ['get_models', 'get_knowledge_base_list', 'init_session', 'get_models', 'get_knowledge_base_list']);
   directory.setDisabled(account.id, true, 'knowledge_base_unavailable');
   pool.syncAccounts(directory.getPoolAccounts());
   assert.deepEqual(routes(), ['down']);
