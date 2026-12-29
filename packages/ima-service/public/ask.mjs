@@ -2,9 +2,9 @@ import { createStreamReveal } from './ask-reveal.mjs';
 import { startSetup } from './ask-setup.mjs';
 
 const DEFAULT_EXAMPLES = [
-  '新员工入职第一周，需要完成哪些事？',
-  '出差报销要准备哪些材料？',
-  '我们的退款规则是什么？',
+  '这个知识库主要讲了什么？',
+  '哪些内容最值得先看？',
+  '用三句话总结最重要的观点',
 ];
 
 const app = document.querySelector('#app');

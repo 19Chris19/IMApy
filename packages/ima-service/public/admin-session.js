@@ -93,10 +93,11 @@
           }
         } catch { /* Another open page may already have exchanged the code. */ }
         waiting.clear();
-        if (!exchanged && (!token || await check(token) !== true)) {
+        // A slow answer is no proof that a kept login is bad.
+        if (!exchanged && token && await check(token) === false) remember('');
+        if (!exchanged && !token) {
           const peer = await askPeer();
           if (peer) remember(peer);
-          else remember('');
         }
       }
       return { token, message: launched && !token ? LINK_USED : '' };

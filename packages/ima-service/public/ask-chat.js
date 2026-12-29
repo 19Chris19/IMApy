@@ -734,9 +734,7 @@
         choice.textContent = value;
         choice.addEventListener('click', () => {
           if (input.value.trim()) { input.focus(); return; }
-          input.value = value;
-          input.dispatchEvent(new Event('input'));
-          input.focus();
+          void submitQuestion(value);
         });
         choices.append(choice);
       }

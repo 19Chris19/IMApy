@@ -207,7 +207,6 @@ test('synthetic setup: validates links, waits for restart, resumes the original 
   await page.getByRole('textbox', { name: '知识库链接' }).fill('https://ima.qq.com/wiki/?knowledgeBaseId=7000000000000001');
   await page.getByRole('button', { name: '继续', exact: true }).click();
   await contains(page, '#setupStatus', '正在保存');
-  await page.locator('#startScan').click();
   await visible(page, '.qr');
   await visible(page, '#testQuestion');
   assert.equal(fixture.counts().trials, 0);
@@ -241,6 +240,8 @@ test('synthetic setup: QR expiry, administrator handoff, failed and unknown tria
         } else assert.equal(await page.locator('#testQuestion').isEnabled(), true);
         assert.equal(fixture.counts().trials, 1);
       } else {
+        await visible(page, '#startScan');
+        assert.equal(fixture.counts().loginPosts, 0, 'opening the page starts no scan');
         await page.locator('#startScan').click();
         await visible(page, '.qr');
         await contains(page, '#setupStatus', scene === 'qr-expired' ? '已过期' : '账号与已有记录冲突');
@@ -386,7 +387,6 @@ test('whole local service from printed launch link through qualification and two
   await page.getByRole('textbox', { name: '知识库链接' }).fill('https://ima.qq.com/wiki/?knowledgeBaseId=7000000000000001');
   await page.getByRole('button', { name: '继续', exact: true }).click();
   await contains(page, '#setupStatus', '正在保存');
-  await page.locator('#startScan').click();
   try { await visible(page, '.qr'); }
   catch (error) {
     throw new Error(JSON.stringify({ setupResponses, notices: await page.locator('#setupGuide').innerText(), errors, stderr }), { cause: error });

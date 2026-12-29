@@ -81,7 +81,7 @@ export async function startSetup({ session, done }) {
   if (message) { banner.textContent = message; banner.hidden = false; }
   if (!token) { done(); return; }
 
-  let stopped = false, state, poll, qrUrl = '', version = 0, operation = false;
+  let fresh = false, stopped = false, state, poll, qrUrl = '', version = 0, operation = false;
   let login = getSaved(SCAN_KEY), question = getSaved(QUESTION_KEY);
   const activity = new AbortController();
   function releaseQr() {
@@ -118,6 +118,7 @@ export async function startSetup({ session, done }) {
       step.classList.toggle('done', index < current);
       step.querySelector('.fold').toggleAttribute('inert', index !== current);
       step.querySelector('em').textContent = index < current ? '已完成' : '';
+      if (index === current) step.querySelector('.fold > div').append(status, admin.parentElement);
     }
   }
   function again(action) {
@@ -160,6 +161,8 @@ export async function startSetup({ session, done }) {
         show('login');
         if (login?.scope !== state.scopeRef) login = null;
         if (login?.id) void followLogin();
+        // Only right after this person saved the library; opening the page starts no browser.
+        else if (fresh) { fresh = false; scan.click(); }
       } else if (state.reason === 'qualification_required') {
         show('question');
         if (question?.scope !== state.scopeRef) question = null;
@@ -184,7 +187,7 @@ export async function startSetup({ session, done }) {
   inputForm.addEventListener('submit', async event => {
     event.preventDefault();
     if (operation || next.disabled) return;
-    operation = true;
+    operation = fresh = true;
     next.disabled = true;
     announce('正在保存…');
     keep(SAVE_KEY, true);
