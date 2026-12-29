@@ -55,7 +55,7 @@
    "path": "README.md",
    "sourceSha256": "f2523990a821d8054639d5d80682a956b554e2debdba907c41f89ae3f45137dd",
    "changed": true,
-   "sha256": "53fbd850ef9eec8921de4e754fa14ea7ca891ce4756a097c4a4060b18f18b1fc",
+   "sha256": "4e519bf1981286b80245d027bcbf3bacd0b77ac4c7bd01cad5a50fc54431aaa6",
    "reason": "按服务版现状重写：安装、管理页、调度规则、更新退回和验收边界；统一 IMApy 版本、安装包和首次启动。"
   },
   {

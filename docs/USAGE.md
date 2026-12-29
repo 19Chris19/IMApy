@@ -156,6 +156,7 @@ imapy setup plan --host codex --profile work --json
 Claude Code 使用计划中 commands.inspect（claude mcp get）、commands.register
 （claude mcp add，当前项目 local scope）、commands.remove（claude mcp remove，同 scope）。
 Codex 使用对应的 codex mcp get、add、remove。执行注册前私有备份宿主配置，避免覆盖同名项。
+Codex 每次用 `ima_ask` 提问前会请你确认。无人值守的 `codex exec` 没人能确认，提问会被拒绝；确实需要时，自己在 Codex 配置里只给这一个工具加 `approval_mode = "approve"`。
 撤回时先核对当前项仍是这次生成的配置，再执行 remove。重新加载宿主后可先调用 ima_status。
 注册参数只包含本机可执行路径、profile 和状态目录；桌面宿主优先选私有令牌文件，避免环境未继承。
 
