@@ -150,6 +150,8 @@ h1, h2, h3, p { margin: 0; }
 .qr img { width: 100%; height: 100%; object-fit: contain; transition: filter .4s, opacity .4s; }
 .qr.used img { filter: blur(5px); opacity: .22; }
 .qr.dead img { opacity: .15; }
+.qr.used.held::after { border-color: #409eff; }
+.why.last { margin: -4px 0 12px; font-size: 13px; color: var(--mid); text-align: left; white-space: normal; }
 .steps .stuck { color: var(--bad); }
 .steps .stuck::before { background: var(--bad); }
 .qr.used:not(.dead)::after { content: ""; position: absolute; left: 77px; top: 58px; width: 20px; height: 42px; border: solid var(--ok); border-width: 0 5px 5px 0; transform: rotate(42deg); animation: tick .4s var(--ease); }
