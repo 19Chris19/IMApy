@@ -51,7 +51,7 @@ for (const folder of ['ima-login', 'ima-dispatch', 'ima-service']) {
     ? ['package-lock.json', 'provider-a-server.js', 'module.json', 'LICENSE', 'README.md', 'CHANGELOG.md', 'bin', 'src',
       'docs/CORE_UPDATES.md', 'docs/DEPLOYMENT.md', 'docs/DURABLE_QA_TASKS.md', 'docs/MANAGEMENT.md', 'docs/VERSIONED_IMAGES.md',
       'docs/WEB_BFF_CONTRACT.md', 'examples/bot-adapter', 'examples/web-bff', 'assets/readme/ASSETS.md',
-      'assets/readme/screenshots/console.png', 'eval/questions.jsonl', 'source-provenance.json', ...(webFiles ? [] : ['public'])]
+      'assets/readme/screenshots/ask.png', 'assets/readme/screenshots/console.png', 'eval/questions.jsonl', 'source-provenance.json', ...(webFiles ? [] : ['public'])]
     : folder === 'ima-login' ? ['src'] : metadata.files;
   for (const file of ['package.json', ...files]) await add(directory + '/' + file);
 }

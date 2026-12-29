@@ -23,7 +23,7 @@ imapy doctor --local --json
 
 ## 启动网页和后台
 
-运行 `imapy start`。终端会给出网页和后台地址以及手动读取后台令牌的命令。链接里的打开码十分钟内可用一次。
+运行 `imapy start`。终端会给出网页和后台地址。忘了管理密码，在后台登录页点“不知道密码？”。链接里的打开码十分钟内可用一次。
 第一次在后台输入知识库编号，或粘贴带 `knowledgeBaseId` 的 IMA 知识库网址。等待同一端口重新连上，再按页面提示扫码。
 默认配置文件是 `$HOME/.local/share/ima-standalone-local/service/service.env`。如果已有 `IMA_STANDALONE_HOME`，服务配置放在它的 `service` 子目录。
 默认只监听本机，端口为 `3117`。端口占用时可用 `PORT=3118 imapy start` 选择其他空闲端口。

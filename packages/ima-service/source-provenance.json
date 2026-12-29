@@ -62,7 +62,7 @@
    "path": "assets/readme/ASSETS.md",
    "sourceSha256": "ded208634a86ba0c2eeaff359dce9da0318b78a9df9108024aea0da6e72d445f",
    "changed": true,
-   "sha256": "fc48a62f811d09a0ad9c6d8644ee2d86871734c63b3b1254af9036142f6df780",
+   "sha256": "04293e29d47dbddcbdb80918691ec8e4325f50d8b465281cc0443208146a3b86",
    "reason": "登记新管理页截图的来源"
   },
   {
@@ -399,7 +399,7 @@
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "1b89969f378a421ce3acf4985101e3fa2d0ffe52f73bead2aaefe7ccdebb7743",
+   "sha256": "d53505c482a4d6738c1997af8dbd8725b9385bb0ac6768201d4e3ed14e6b582e",
    "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录；模型范围调度、登录拒绝停派及账号健康证据；接入核心更新管理接口；账号和任务双向查询及收据清理；服务启动读取容量实测旁文件；记录服务生命周期、账号事件和回执清理；移除旧批量演练或七题验证，保留单题和回退兼容；接入模型列表串行读取，并随服务停止及恢复暂停和继续；统一 IMApy 版本、安装包和首次启动。"
   },
   {
@@ -444,7 +444,7 @@
   {
    "path": "public/admin.html",
    "sourceSha256": "e6ec0fb9c4c94df1e7e18d45c6be94817a619da9ca19b95f213bc414845a6d4b",
-   "sha256": "0c696aef83489522e8256380a837c907940f16273fef18c756544003a28c1f4c",
+   "sha256": "d6587efda526154803f8a9aa98f14948ca6c98a1c345128a6a9c4e4d9fa3557d",
    "changed": true,
    "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
@@ -904,7 +904,7 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "a667e9765286d16587594bf87bbd5fbdad0c4ade5551c1adc9a5dc33ba00d56a",
+   "sha256": "4444a8d0829774ad586f13f959c5292064fb891ee8716ee12a9310d58d7283ff",
    "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态；普通提问到达即暂停容量实测探针；支持网站任务调度和原 Session 续接的合成验收；存储恢复通知传给历史记录；服务端回答清理、助手身份和问答发送证据。；移除旧批量演练或七题验证，保留单题和回退兼容；统一 IMApy 版本、安装包和首次启动。"
   },
   {
@@ -1167,7 +1167,10 @@
   },
   {
    "path": "src/runtime-env.js",
-   "sourceSha256": "4a3d7980da35a80ea38f8952849c8ebff8c5a1e90b116a24b00e886f2a734084"
+   "sourceSha256": "4a3d7980da35a80ea38f8952849c8ebff8c5a1e90b116a24b00e886f2a734084",
+   "changed": true,
+   "sha256": "7daef7ebcc60e62eeec5da41ba7f2a1daaf7d946b5f4022f00932ded9ec5de00",
+   "reason": "记下管理密码来自哪个配置文件"
   },
   {
    "path": "src/shared-kb-target.js",
@@ -1971,7 +1974,7 @@
   {
    "path": "bin/imapy-service.js",
    "reason": "运维命令入口；启动结果附回执清理统计",
-   "sha256": "9921db842f268d87ebad2362bab31c9b80c531187c6c62ed9ed469b96445e047"
+   "sha256": "68dfbcaa750e181f15caf56486cf589c417a07954e4e14e64fed274a3a97a4b5"
   },
   {
    "path": "module.json",
@@ -2405,6 +2408,10 @@
   {
    "path": "src/ask-skin.js",
    "reason": "可选的名字、标志、主色和示例问题"
+  },
+  {
+   "path": "src/ops/password-folder.js",
+   "reason": "登录页在本机打开管理密码所在的文件夹"
   }
  ],
  "leftBehind": [
