@@ -119,6 +119,75 @@ test('idle checks are spaced, skip gated accounts and stop a pending read', asyn
   assert.equal(timers.size, 0);
 });
 
+test('an idle read-only check restores a rejoined library to dispatch without sending a question', async t => {
+  const { makeUpstream, wire, kb } = await import('../test-support/imapy-upstream.mjs');
+  let now = 1000, isMember = false, timer;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-library-recheck-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const directory = new WebAgentAccountDirectory({ storePath: path.join(dir, 'accounts.json'),
+    keyPath: path.join(dir, 'accounts.key'), now: () => now });
+  directory.addCapturedAccount({ id: 'fixture', knowledgeBaseId: kb, headers: {
+    'x-ima-cookie': 'IMA-UID=synthetic; IMA-TOKEN=synthetic', 'x-ima-bkn': '0',
+  } });
+  const upstream = makeUpstream({ editLibraries: data => {
+    if (!isMember) for (const group of data.results) {
+      group.knowledge_base_list = group.knowledge_base_list.filter(row => row.id !== kb);
+    }
+  } });
+  const pool = new IMAWebAgentPool({ accounts: directory.getPoolAccounts() }, {
+    now: () => now, setTimeout(fn, delay) { timer = { fn, at: now + delay }; return timer; }, clearTimeout() { timer = null; },
+    clientFactory: config => ({ headers: config.headers, credentialGeneration: 1,
+      _fetch: upstream.fetch, deviceInfo: wire.qa.quick.request.device_info }),
+    onAccountHealth: (id, outcome) => directory.recordAccountHealth(id, outcome),
+  });
+  t.after(() => pool.stopIdleChecks());
+  pool.accountDirectory = directory;
+  const kernel = pool.imapyKernel = new ImapyKernel({ pool, enabled: true, now: () => now });
+  const { parseModelCatalog } = require('../../ima-core/src/ima-web-protocol-client');
+  const modelRef = parseModelCatalog(wire.models.response).models[0].modelRef;
+  kernel.policy.defaultModelRef = modelRef;
+  kernel.policy.allowedModelRefs = [modelRef];
+  await kernel.capabilities();
+  const account = pool.accounts[0];
+  const modelSelection = { modelRef, mode: 'quick' };
+  const routes = () => pool.dispatchRoutes({ modelSelection }).map(row => row.state);
+  assert.deepEqual(routes(), ['ready']);
+  const attempt = async () => { for await (const event of pool.streamAsk({ modelSelection, question: 'Synthetic question' })) void event; };
+  await assert.rejects(attempt, { code: 'ima_web_library_not_in_catalog' });
+  assert.deepEqual(routes(), ['down']);
+  assert.equal(account.disabled, false);
+  assert.equal(account.loginFailed, false);
+  assert.equal(directory.getAccount(account.id).runtime.knowledgeReady, false);
+  isMember = true;
+  pool.startIdleChecks(30);
+  assert.equal(timer.at - now, 30 * 60_000);
+  assert.deepEqual(routes(), ['down']);
+  now = timer.at;
+  timer.fn();
+  await pool.idleChecks.inFlight;
+  assert.equal(directory.getAccount(account.id).runtime.knowledgeReady, true);
+  assert.deepEqual(routes(), ['ready']);
+  assert.deepEqual(upstream.calls.map(call => call.pathname.split('/').at(-1)),
+    // The empty Session is prepared alongside the library check; no question follows it.
+    ['get_models', 'get_knowledge_base_list', 'init_session', 'get_models', 'get_knowledge_base_list']);
+  directory.setDisabled(account.id, true, 'knowledge_base_unavailable');
+  pool.syncAccounts(directory.getPoolAccounts());
+  assert.deepEqual(routes(), ['down']);
+  directory.setDisabled(account.id, false);
+  pool.setAccountDisabled(account.id, false);
+  pool.syncAccounts(directory.getPoolAccounts());
+  assert.equal((await pool.checkAccount(account.id)).healthCheck.knowledgeReady, true);
+  assert.deepEqual(routes(), ['ready']);
+  directory.recordRuntimeState({ id: account.id, disabled: true, disabledReason: '' });
+  pool.syncAccounts(directory.getPoolAccounts());
+  assert.equal(pool.accounts[0].disabledReason, '');
+  assert.deepEqual(routes(), ['down']);
+  directory.setDisabled(account.id, false);
+  pool.syncAccounts(directory.getPoolAccounts());
+  assert.deepEqual(routes(), ['ready']);
+  assert.equal(upstream.calls.filter(call => call.pathname.endsWith('/qa')).length, 0);
+});
+
 for (const outcome of ['saved', 'rejected', 'unknown', 'journal disabled', 'journal unavailable', 'scan before drain']) {
   test('question auth rejection drains existing work before refresh: ' + outcome, async t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-refresh-after-answer-'));

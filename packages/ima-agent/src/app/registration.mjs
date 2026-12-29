@@ -8,8 +8,9 @@ const fail = code => { throw new PersonalAuthError(code); };
 const digest = bytes => bytes === null ? 'absent' : createHash('sha256').update(bytes).digest('hex');
 const plain = value => value && typeof value === 'object' && !Array.isArray(value);
 const nameOK = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(value);
+const configNameOK = value => value === '.mcp.json' || nameOK(value);
 function target(file) {
-  if (typeof file !== 'string' || !path.isAbsolute(file) || !nameOK(path.basename(file))) fail('registration_path_invalid');
+  if (typeof file !== 'string' || !path.isAbsolute(file) || !configNameOK(path.basename(file))) fail('registration_path_invalid');
   return { file, directory: path.dirname(file) };
 }
 async function existing(file) { try { return await readPrivate(file); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } }
@@ -94,7 +95,7 @@ export async function rollbackRegistration({ receipt, confirm = false }) {
   target(receipt); const directory = path.dirname(receipt); await checkedDirectory(directory);
   let saved;
   try { saved = JSON.parse((await readPrivate(receipt)).toString('utf8')); } catch { fail('registration_receipt_invalid'); }
-  if (!plain(saved) || saved.schemaVersion !== 1 || !nameOK(saved.file) || !/^[a-f0-9]{64}$/u.test(saved.installedSha256) ||
+  if (!plain(saved) || saved.schemaVersion !== 1 || !configNameOK(saved.file) || !/^[a-f0-9]{64}$/u.test(saved.installedSha256) ||
       !(saved.beforeSha256 === 'absent' && saved.backup === null || /^[a-f0-9]{64}$/u.test(saved.beforeSha256) && /^\.ima-before-[a-f0-9-]{36}$/u.test(saved.backup))) fail('registration_receipt_invalid');
   const file = path.join(directory, saved.file);
   return locked(file, async () => {

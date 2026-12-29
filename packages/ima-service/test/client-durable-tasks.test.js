@@ -6,6 +6,7 @@ const path = require('node:path');
 const { createHash, webcrypto } = require('node:crypto');
 const test = require('node:test');
 const { JSDOM } = require('jsdom');
+const { startAsk } = require('../test-support/ask-dom.cjs');
 
 const publicRoot = path.resolve(__dirname, '../public');
 const tick = () => new Promise(resolve => setTimeout(resolve, 15));
@@ -103,8 +104,7 @@ async function page(t, options = {}) {
     if (!sequence) record.events.push(item);
     streams.get(id)?.enqueue(new TextEncoder().encode(`id: ${item.id}\r\nevent: ${event}\r\ndata: ${JSON.stringify(data)}\r\n\r\n`));
   }
-  for (const file of ['vendor/marked.umd.js', 'vendor/purify.min.js', ...(options.presentation ? ['chat-presentation.js'] : []), 'answer-renderer.js', 'qa-experience.js', 'chat-controls.js', 'qa-tasks.js', 'model-picker.js', 'client.js']) {
-    w.eval(fs.readFileSync(path.join(publicRoot, file), 'utf8'));
+  startAsk(w, file => {
     if (file === 'answer-renderer.js') {
       const render = w.ImaAnswerRenderer.updateAnswerElement;
       w.ImaAnswerRenderer.updateAnswerElement = (target, markdown, settings) => {
@@ -112,7 +112,7 @@ async function page(t, options = {}) {
         return render(target, markdown, settings);
       };
     }
-  }
+  });
   t.after(() => { w.dispatchEvent(new w.Event('pagehide')); w.close(); });
   await waitFor(() => calls.some(call => call.url.startsWith('/api/conversations?')));
   await tick();
@@ -189,7 +189,7 @@ for (const mode of ['index', 'embed']) {
     p.submit(); await waitFor(() => p.streams.size === 1);
     const first = '\r\n# Synthetic burst\r\n\r\n| A | B |\r\n| --- | --- |\r\n| 你好 | 👩‍💻 |\r\n' + ' body '.repeat(80);
     for (const text of Array.from(first)) p.emit('synthetic-task-1', 'delta', { text });
-    await waitFor(() => p.d.querySelector('#statusPill').textContent === '生成中');
+    await waitFor(() => p.d.querySelector('#statusPill').textContent === '正在写');
     await tick();
     assert.equal(p.frames.size, 1);
     assert.equal(p.paints.filter(row => row.settings?.streaming).length, 0);
@@ -275,28 +275,35 @@ test('HTTP 408 remains ambiguous: query the original identity, keep sends blocke
   assert.equal(p.calls.some(call => call.method === 'DELETE'), false);
 });
 
-test('queued, waiting, generating and reconnecting reflect real task/transport evidence', async t => {
-  let snapshots = 0;
+test('direct task stream uses only real progress and reconnects by snapshot', async t => {
   const recovery = deferred(); t.after(() => recovery.release());
   const p = await page(t, { taskStatus: 'queued', intercept: async url => {
-    if (url === '/api/tasks/synthetic-task-1' && ++snapshots > 1) await recovery.promise;
+    if (url === '/api/tasks/synthetic-task-1') await recovery.promise;
   } });
   p.submit(); await waitFor(() => p.streams.size === 1);
-  assert.equal(p.d.querySelector('#statusPill').textContent, '排队中');
+  const state = () => p.d.querySelector('.state:not(.mstate)');
+  assert.equal(state().hidden, true);
+  assert.equal(p.calls.some(call => /tasks\/synthetic-task-1\?presentation/.test(call.url)), false);
   p.records[0].task.status = 'running';
   p.emit('synthetic-task-1', 'task.status', { status: 'running' });
-  await waitFor(() => p.d.querySelector('#statusPill').textContent === '等待回答');
+  await waitFor(() => state().textContent === '已收到');
   p.emit('synthetic-task-1', 'process', { text: 'Synthetic upstream message' });
-  await tick(); assert.equal(p.d.querySelector('#statusPill').textContent, '等待回答');
+  await tick(); assert.equal(state().textContent, '已收到');
+  p.emit('synthetic-task-1', 'process', { phase: 'knowledge', status: 'running' });
+  await waitFor(() => state().textContent === '正在查资料');
+  p.emit('synthetic-task-1', 'sources', { sourceCount: 2 });
+  await waitFor(() => state().textContent === '找到 2 篇资料');
   p.emit('synthetic-task-1', 'delta', { text: 'Synthetic received text' });
-  await waitFor(() => p.d.querySelector('#statusPill').textContent === '生成中');
+  await waitFor(() => state().textContent === '正在写');
   p.streams.get('synthetic-task-1').close(); p.streams.delete('synthetic-task-1');
   await waitFor(() => p.d.querySelector('#statusPill').textContent === '重新连接中');
   assert.match(p.d.querySelector('#composerNotice').textContent, /同一任务/);
-  assert.match(p.d.querySelector('.message:last-child .answer-markdown').textContent, /Synthetic received text/);
+  assert.match(p.d.querySelector('.turn:last-child .answer-markdown').textContent, /Synthetic received text/);
+  await waitFor(() => p.calls.some(call => /tasks\/synthetic-task-1\?presentation/.test(call.url)));
   recovery.release(); await waitFor(() => p.streams.size === 1);
-  assert.equal(p.d.querySelector('#statusPill').textContent, '生成中');
+  assert.equal(state().textContent, '正在写');
   p.complete(); await waitFor(() => p.d.querySelector('.answer-copy'));
+  assert.equal(state().hidden, true);
 });
 
 test('switching conversation discards an unpainted frame without cancelling the old task', async t => {
@@ -325,7 +332,7 @@ test('BFCache return discards old paint and restores the same task with GET befo
   assert.equal(p.d.querySelector('#sendButton').disabled, true, 'restoration gates new submissions synchronously');
   await waitFor(() => p.streams.size === 1);
   p.paintFrame();
-  assert.match(p.d.querySelector('.message:last-child .answer-markdown').textContent, /Synthetic resumed answer/);
+  assert.match(p.d.querySelector('.turn:last-child .answer-markdown').textContent, /Synthetic resumed answer/);
   assert.equal(p.calls.filter(call => call.url === '/api/tasks' && call.method === 'POST').length, 1);
   assert.equal(p.calls.some(call => call.method === 'DELETE'), false);
   p.histories['synthetic-conversation-1'] = [{ role: 'user', content: 'synthetic question' },
@@ -393,16 +400,16 @@ test('EOF resumes GET same task, snapshot and SSE duplicates never duplicate del
   p.emit('synthetic-task-1', 'delta', { text: 'second' });
   p.complete();
   await waitFor(() => p.d.querySelector('#sendButton').getAttribute('aria-label') === '发送');
-  assert.equal(p.d.querySelector('.message:last-child .answer-markdown').textContent.trim(), 'first second');
+  assert.equal(p.d.querySelector('.turn:last-child .answer-markdown').textContent.trim(), 'first second');
   assert.equal(p.calls.filter(call => call.method === 'POST' && call.url === '/api/tasks').length, 1);
   assert.equal(p.calls.some(call => call.method === 'DELETE'), false);
-  assert.ok(p.delays.length);
+  assert.deepEqual(p.delays, [], 'the first EOF must consult the snapshot immediately');
 });
 
 test('network failure retries only GET with bounded backoff and keeps unknown task blocked until reconnect', async t => {
   let fail = true;
   const p = await page(t, { intercept: (url) => {
-    if (url === '/api/tasks/synthetic-task-1' && fail) throw new TypeError('synthetic offline');
+    if (url.startsWith('/api/tasks/synthetic-task-1') && fail) throw new TypeError('synthetic offline');
   } });
   p.submit();
   await waitFor(() => !p.d.querySelector('#readingActions .source-toggle').hidden);
@@ -468,8 +475,8 @@ test('refresh discovers active task from ordinary owner list and reconstructs it
   await waitFor(() => p.streams.size === 1);
   assert.ok(p.calls.some(call => call.url.endsWith('/events?after=1&presentation=chat_v1')));
   // Transport subscription can precede requestAnimationFrame painting on a busy runner.
-  await waitFor(() => p.d.querySelector('.message:last-child .answer-markdown')?.textContent.includes('partial'));
-  assert.match(p.d.querySelector('.message:last-child .answer-markdown').textContent, /partial/);
+  await waitFor(() => p.d.querySelector('.turn:last-child .answer-markdown')?.textContent.includes('partial'));
+  assert.match(p.d.querySelector('.turn:last-child .answer-markdown').textContent, /partial/);
   p.histories[cid] = [{ role: 'assistant', content: 'partial complete' }];
   p.emit('synthetic-task-1', 'delta', { text: 'complete' }); p.complete();
   await waitFor(() => p.d.querySelector('#sendButton').getAttribute('aria-label') === '发送');
@@ -537,7 +544,7 @@ test('sequence gap reconnects through full snapshot and does not commit an out-o
   await waitFor(() => p.calls.some(call => call.url.endsWith('/events?after=2&presentation=chat_v1')));
   await waitFor(() => p.streams.size === 1);
   p.complete(); await waitFor(() => p.d.querySelector('.answer-copy'));
-  assert.equal(p.d.querySelector('.message:last-child .answer-markdown').textContent.trim(), 'valid first valid second');
+  assert.equal(p.d.querySelector('.turn:last-child .answer-markdown').textContent.trim(), 'valid first valid second');
   assert.equal(p.calls.filter(call => call.url === '/api/tasks').length, 1);
 });
 
@@ -561,11 +568,11 @@ test('process text is escaped, remains outside answer copy and is removed at com
   p.submit(); await waitFor(() => p.streams.size === 1);
   p.emit('synthetic-task-1', 'process', { text: '<img src=x onerror=alert(1)> synthetic process' });
   p.emit('synthetic-task-1', 'delta', { text: 'only answer' });
-  await waitFor(() => p.d.querySelector('.task-process'));
-  assert.equal(p.d.querySelector('.task-process img'), null);
-  assert.match(p.d.querySelector('.task-process').textContent, /<img/);
+  await waitFor(() => p.d.querySelector('.state:not(.mstate)').textContent === '正在写');
+  assert.equal(p.d.querySelector('#chatLog img'), null);
+  assert.doesNotMatch(p.d.querySelector('#chatLog').textContent, /<img/);
   p.complete(); await waitFor(() => p.d.querySelector('.answer-copy'));
-  assert.equal(p.d.querySelector('.task-process'), null);
+  assert.equal(p.d.querySelector('.state:not(.mstate)').hidden, true);
   p.d.querySelector('.answer-copy').click(); await tick();
   assert.deepEqual(p.copied, ['only answer']);
 });
@@ -593,9 +600,9 @@ for (const mode of ['index', 'embed']) test(`${mode}: chat_v1 metadata reaches t
   p.complete(id);
   await waitFor(() => p.d.querySelector('.chat-suggestions button') && !p.d.querySelector('#sendButton').classList.contains('is-busy'));
   assert.equal(p.d.querySelector('[data-citation-key="index:42"]').textContent, '7');
-  assert.equal(p.d.querySelectorAll('.chat-citation-static').length, 1);
+  assert.equal(p.d.querySelectorAll('.answer-markdown [data-citation-key="index:5"]').length, 1);
   assert.doesNotMatch(p.d.querySelector('#chatLog').textContent, /PRIVATE/);
-  assert.ok(p.calls.some(call => /tasks\/[^/]+\?presentation=chat_v1$/u.test(call.url)));
+  assert.ok(p.calls.some(call => /tasks\/[^/]+\/events\?after=0&presentation=chat_v1$/u.test(call.url)));
   p.d.querySelector('.chat-suggestions button').click();
   assert.equal(p.d.querySelector('#questionInput').value, 'one');
   assert.ok([...p.d.querySelectorAll('.chat-suggestions button')].every(control => control.disabled));

@@ -39,9 +39,13 @@ function pickRelease(releases, current) {
   let best;
   for (const release of releases) {
     if (release?.draft !== false || !Array.isArray(release.assets)) continue;
-    const assets = release.assets.filter(asset => /^imapy-service-(.+)\.tgz$/u.test(asset?.name) && parseVersion(asset.name.slice(14, -4)));
+    const assets = release.assets.flatMap(asset => {
+      const version = /^imapy(?:-service)?-(.+)\.tgz$/u.exec(asset?.name)?.[1];
+      const parsed = parseVersion(version);
+      return parsed ? [{ asset, version, parsed }] : [];
+    });
     if (assets.length !== 1) continue;
-    const asset = assets[0], version = asset.name.slice(14, -4), parsed = parseVersion(version);
+    const { asset, version, parsed } = assets[0];
     if ((!installed.pre.length && (parsed.pre.length || release.prerelease === true))
         || compareVersions(parsed, installed) <= 0 || (best && compareVersions(parsed, best.parsed) <= 0)) continue;
     const published = typeof release.published_at === 'string' ? Date.parse(release.published_at) : NaN;

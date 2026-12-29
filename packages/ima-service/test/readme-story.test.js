@@ -6,13 +6,13 @@ const { marked } = require('marked');
 const root = path.resolve(__dirname, '..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 
-test('README explains the stable service before operational detail', () => {
+test('README explains the web service and shared installation before operational detail', () => {
   const text = read('README.md');
-  assert.match(text, /^# IMApy 服务版$/m);
+  assert.match(text, /^# IMApy 网页、后台和 HTTP API$/m);
   assert.ok(text.length < 8000);
   const { version } = JSON.parse(read('package.json'));
-  for (const value of [version, 'service-v' + version, '480d7d3', 'v0.8.2', 'durable_qa_tasks_v1', '合成演示', '最多向 IMA 发送两次',
-    'Windows', 'Linux', 'bin/imapy-service.js init', 'docs/CORE_UPDATES.md']) {
+  for (const value of [version, `imapy-service-${version}.tgz`, 'v0.8.2', 'durable_qa_tasks_v1', '合成演示', '最多向 IMA 发送两次',
+    'Windows', 'Linux', 'imapy start', 'docs/CORE_UPDATES.md']) {
     assert.ok(text.includes(value), value);
   }
   assert.ok(text.indexOf('screenshots/console.png') < text.indexOf('## 安装'));

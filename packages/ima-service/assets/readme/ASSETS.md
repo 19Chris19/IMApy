@@ -10,8 +10,10 @@ Updated 2026-10-15 for Provider v0.6.1, source revision
   frontend rendered with **Synthetic HTTP** responses, not real IMA outputs.
 - `source/synthetic-http.json`: fictional answer, sources, accounts and dates.
   Names, capacity, timing, expiry dates and readiness are examples, not live state.
-- `screenshots/console.png`: the one-page admin of `0.9.0-alpha.4`, captured at 1200 x 860 from
+- `screenshots/console.png`: the one-page admin of `0.10.0-beta.1`, captured at 1200 x 860 from
   `node test-support/admin-board-preview.mjs`, scene `ok`. Every account, number and time is fictional.
+- `screenshots/ask.png`: the ask page of `0.10.0-beta.1`, captured at 1200 x 600 from
+  `node test-support/ask-preview.mjs all 4700`, scene `stream`. Question, answer and source are fictional.
 - Legacy assets remain for historical links; the current README uses the v2 set.
 
 No credentials, real answers, browser profile or private website brand assets

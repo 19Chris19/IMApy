@@ -16,6 +16,7 @@ const { createAssistantSettings, registerAssistantRoutes, assistantFor, assistan
 const { IMAUpstreamProtocolError } = require('./ima-upstream-protocol');
 const { DurableQATasks } = require('./durable-qa-tasks');
 const { registerDurableQARoutes } = require('./durable-qa-routes');
+const { registerAskSkin } = require('./ask-skin');
 const { registerSourcePreviewRoutes } = require('./source-preview-routes');
 const { releaseMetadata } = require('./release-metadata');
 const { ServiceLifecycle } = require('./ops/lifecycle');
@@ -48,6 +49,7 @@ const WEB_REQUESTED_SUFFIX = '\n\n本轮请同时检索可验证的网页资料�
 
 function createApp({
   config,
+  adminConfigFile,
   imaClient,
   mimoClient,
   imaWebAgentClient,
@@ -144,6 +146,8 @@ function createApp({
   }
   app.use(createSecurityHeadersMiddleware(config.security?.allowedOrigins));
   app.use(createCorsMiddleware(config.security?.allowedOrigins));
+  require('./ops/password-folder').registerPasswordFolder(app, { configFile: adminConfigFile,
+    port: config.port, listenAddress: config.listenAddress, trustProxy: config.security?.trustProxy });
   app.use(express.json({ limit: '32kb' }));
   registerAssistantRoutes(app, assistantSettings, createAdminAuthMiddleware(config.security?.adminToken));
   for (const [base, auth] of [['/api/chat-capabilities', ordinaryAuth], ['/internal/provider-a/chat-capabilities', internalAuth]]) {
@@ -173,6 +177,7 @@ function createApp({
       res.json({ policy: imapyKernel.setPolicy(req.body) });
     } catch (error) { res.status(error.statusCode || 503).json({ error: error.code || 'model_policy_unavailable' }); }
   });
+  registerAskSkin(app);
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
   let durableTasks = null;
@@ -315,9 +320,10 @@ function createApp({
   // Maintenance that would send a question or start a login. Cancelling and finishing stay possible.
   // Without a configured knowledge base an added account could belong to any other one.
   app.use('/api/admin', (req, res, next) => {
+    if (app.locals.localSetup && (req.path === '/open' || /^\/setup(?:\/|$)/u.test(req.path))) return next();
     if (req.method === 'POST' && ['/core/check', '/core/update', '/core/rollback'].includes(req.path)) return next();
     if (!(lifecycle.draining || lifecycle.setupRequired) || !['POST', 'PUT'].includes(req.method)
-        || /\/(?:cancel|continue|identity|focus-window|reconcile)$/u.test(req.path)) return next();
+        || /\/(?:cancel|continue|identity|resume|focus-window|reconcile)$/u.test(req.path)) return next();
     if (!lifecycle.draining) return res.status(503).json({ success: false, code: 'setup_required', error: SETUP_REQUIRED });
     res.status(503).json({ success: false, code: 'service_draining', error: '服务正在停止接单，请稍后再试' });
   });
@@ -1139,6 +1145,7 @@ async function handleStreamingWebAgentAsk(context) {
     let sessionAnswerProfile = upstream.sessionAnswerProfile || '';
     const sourceKinds = [];
     let terminals = 0;
+    let refreshLibrary;
     let modelSelection; let kernelEvidence;
     const answerTextStream = createAnswerTextStream({ preserveCitations: !context.botContract, assistant: context.assistant });
     let rawAnswer = '';
@@ -1158,6 +1165,7 @@ async function handleStreamingWebAgentAsk(context) {
       ...(context.botContract ? { originalQuestion: question } : {}),
       question: upstreamQuestion,
       ...(context.modelSelection ? { modelSelection: context.modelSelection, sourceIntent, requestId, wireClientId: context.wireClientId, dispatchedTask: context.dispatchedTask, kernelScopeRef: context.kernelScopeRef,
+        onLibraryRefreshReady: start => { refreshLibrary = start; },
         onStructureDiagnostic: context.onStructureDiagnostic,
         onKernelCheckpoint: binding => context.onUpstreamBinding?.({ accountId, ...binding }) } : {}),
       signal,
@@ -1290,7 +1298,9 @@ async function handleStreamingWebAgentAsk(context) {
     writeSse(res, 'done', { searchSummary, conversationId, requestId, ...evidence, ...(!context.botContract ? { citationMap, suggestions, process, ...(modelSelection ? { modelSelection, ...kernelEvidence } : {}) } : {}) });
     observeExecution(context, 'complete', 'success');
 
-    return res.end();
+    const result = res.end();
+    refreshLibrary?.();
+    return result;
   } catch (error) {
     observeExecution(context, 'upstream_stream', 'failure', error);
     if (context.onAttemptError) return context.onAttemptError(error);

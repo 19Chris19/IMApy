@@ -16,7 +16,6 @@ export const PACKAGE_RULES = Object.freeze({
   // The service brings its own package.json; its external dependencies are listed there.
   'ima-service': { packages: ['ima-core', 'ima-login', 'ima-dispatch'], external: 'own-manifest' },
 });
-export const PERSONAL_PACKAGES = Object.freeze(['ima-core', 'ima-login', 'ima-runtime', 'ima-agent', 'ima-provider-adapter']);
 const SOURCE = /\.(?:[cm]?js)$/u;
 const packageName = specifier => specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/');
 
@@ -87,25 +86,34 @@ export async function checkPackageBoundaries(directory) {
       }
     }
   }
+  const bin = path.join(root, 'bin');
+  const binFiles = await sourceFiles(bin).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+  for (const { from, specifier } of await references(binFiles)) {
+    if (!specifier.startsWith('.')) continue;
+    const target = path.relative(root, path.resolve(path.dirname(from), specifier)).split(path.sep).join('/');
+    if (target.startsWith('packages/') && !(path.relative(root, from) === path.join('bin', 'imapy.mjs')
+      && /^packages\/ima-service\/bin\/imapy-(?:service|manager)\.js$/u.test(target))) {
+      problems.add(`${path.relative(root, from)}: imports ${target}`);
+    }
+  }
   return { checked, problems: [...problems].sort() };
 }
 
-// Every package directory must be exported by name or withheld by name. Nothing is included by default.
+// List each package explicitly so new directories require review.
 export async function checkExportList(root, policy) {
   const present = (await fs.readdir(path.join(root, 'packages'), { withFileTypes: true })).filter(e => e.isDirectory()).map(e => 'packages/' + e.name);
-  const exported = policy.directories.filter(d => d === 'packages' || d.startsWith('packages/')), withheld = policy.withheldPackages || [];
+  const exported = policy.directories.filter(d => d === 'packages' || d.startsWith('packages/'));
   const problems = [];
   if (exported.includes('packages')) problems.push('packages must be exported one by one');
-  for (const name of [...exported, ...withheld]) if (!Object.hasOwn(PACKAGE_RULES, name.replace(/^packages\//u, ''))) problems.push(`${name}: unknown package`);
-  for (const name of exported) if (withheld.includes(name) || !PERSONAL_PACKAGES.includes(name.slice('packages/'.length))) problems.push(`${name}: must not be exported`);
-  for (const name of present) if (!exported.includes(name) && !withheld.includes(name)) problems.push(`${name}: neither exported nor withheld`);
+  for (const name of exported) if (!Object.hasOwn(PACKAGE_RULES, name.replace(/^packages\//u, ''))) problems.push(`${name}: unknown package`);
+  for (const name of present) if (!exported.includes(name)) problems.push(`${name}: missing from export`);
   return problems;
 }
 
-export function checkPersonalContents({ packageMembers, buildInputs, manifest }) {
+export function checkInstallContents({ packageMembers, buildInputs, manifest }) {
   const problems = [];
-  for (const file of packageMembers) if (file.startsWith('packages/') && !file.startsWith('packages/ima-core/')) problems.push(`package contains ${file}`);
-  for (const file of [...packageMembers, ...buildInputs]) if (/(?:^|\/)ima-(?:service|dispatch)(?:\/|$)/u.test(file)) problems.push(`service edition file ${file}`);
+  for (const file of packageMembers) if (file.startsWith('packages/') && !/^packages\/ima-(?:core|dispatch|login|service)\//u.test(file)) problems.push(`package contains ${file}`);
+  for (const file of buildInputs) if (/^packages\/ima-(?:service|dispatch)\//u.test(file)) problems.push(`direct build includes ${file}`);
   for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies', 'bundleDependencies', 'bundledDependencies']) {
     if (Object.keys(manifest[field] || {}).length) problems.push(`manifest declares ${field}`);
   }

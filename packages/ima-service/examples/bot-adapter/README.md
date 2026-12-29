@@ -4,7 +4,7 @@
 
 ## 无凭据体验
 
-在仓库根目录运行 `node examples/bot-adapter/run.mjs`。默认使用合成回答，没有网络调用。
+在 `packages/ima-service` 目录运行 `node examples/bot-adapter/run.mjs`。默认使用合成回答，没有网络调用。
 
 ## 真实问答
 

@@ -26,4 +26,23 @@ function safeTaskFailureReason(code, fallback = 'upstream_failed') {
   return SAFE_FAILURES.has(code) ? code : fallback;
 }
 
-module.exports = { safeTaskFailureReason };
+const DISPATCH_REASONS = new Set([
+  'auth_expired', 'auth_rejected', 'ima_web_library_not_in_catalog', 'ima_web_device_context_missing',
+  'ima_web_principal_unproved', 'ima_web_session_invalid', 'ima_web_http_failed', 'ima_web_transport_failed',
+  'ima_web_request_interrupted', 'model_temporarily_unavailable', 'rate_limited', 'execution_failed',
+]);
+
+function safeDispatchReason(code) {
+  if (code === 'upstream_quota') return 'model_temporarily_unavailable';
+  return DISPATCH_REASONS.has(code) ? code : safeTaskFailureReason(code, null);
+}
+
+function dispatchReason(error, trouble) {
+  if (trouble === 'limited' || error?.httpStatus === 429 || error?.completionCode === 429) return 'rate_limited';
+  if ([1301, 200005].includes(error?.completionCode) || [1301, 200005].includes(error?.upstreamCode)) {
+    return 'model_temporarily_unavailable';
+  }
+  return safeDispatchReason(error?.cause?.code) || safeDispatchReason(error?.code);
+}
+
+module.exports = { safeTaskFailureReason, safeDispatchReason, dispatchReason };

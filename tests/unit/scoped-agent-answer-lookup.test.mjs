@@ -32,6 +32,35 @@ async function ask(client, session, options = {}) {
   return events;
 }
 
+test('retained library proof rejects forgery, expiry, foreign principals, credentials and library IDs', async () => {
+  let now = 1000;
+  const upstream = makeUpstream();
+  const { client, library } = await connect(upstream.fetch, principalFingerprint, () => now);
+  const receipt = client.retainKnowledgeBaseSelection({ library });
+  const headers = { 'x-ima-cookie': 'synthetic-cookie', 'x-ima-bkn': 'synthetic-bkn', extension_version: '' };
+  const requestClient = (principal = principalFingerprint, changes = {}) => new IMAWebProtocolClient({
+    principalFingerprint: principal, headers: { ...headers, ...changes }, fetchImpl: upstream.fetch, now: () => now,
+  });
+  const callCount = upstream.calls.length;
+  const reuse = (receiver, proof = receipt, knowledgeBaseId = kb) =>
+    receiver.reuseKnowledgeBaseSelection({ receipt: proof, knowledgeBaseId });
+  const receiver = requestClient();
+  assert.equal(receiver.validateKnowledgeBaseSelection({ library: reuse(receiver), knowledgeBaseId: kb }).knowledgeBaseId, kb);
+  for (const [target, proof] of [
+    [receiver, { ...receipt }],
+    [requestClient('b'.repeat(64)), receipt],
+    [requestClient(principalFingerprint, { 'x-ima-cookie': 'replacement-cookie' }), receipt],
+    [requestClient(principalFingerprint, { 'x-ima-bkn': 'replacement-bkn' }), receipt],
+  ]) assert.throws(() => reuse(target, proof), { code: 'ima_web_library_selection_unproved' });
+  assert.throws(() => reuse(receiver, receipt, otherKb), { code: 'ima_web_scope_mismatch' });
+  now += 299999;
+  const reread = receiver.retainKnowledgeBaseSelection({ library: reuse(receiver) });
+  assert.equal(reread.expiresAt, receipt.expiresAt);
+  now += 2;
+  assert.throws(() => reuse(requestClient(), reread), { code: 'ima_web_libraries_stale' });
+  assert.equal(upstream.calls.length, callCount);
+});
+
 async function pendingTurn({ edit = () => {}, answer = 'Synthetic answer', code = 0, blocks = [] } = {}) {
   const upstream = makeUpstream({
     reply({ record, session }) {

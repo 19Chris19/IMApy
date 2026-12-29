@@ -45,11 +45,12 @@ test('packed artifact installs offline outside both checkouts and runs local CLI
   const install = await child([npm, 'install', '--offline', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--update-notifier=false',
     '--prefix', prefix, '--cache', path.join(directory, 'empty-cache'), '--userconfig', userConfig, '--globalconfig', globalConfig, artifact],
     childEnv(state, installTrace, forbidden), runner);
-  assert.equal(install.code, 0, install.stderr); await noEffects(installTrace);
-  const installed = path.join(prefix, 'node_modules', '@ima-local', 'standalone'), bin = path.join(installed, 'bin/ima.mjs');
+  await noEffects(installTrace);
+  assert.equal(install.code, 0, install.stderr || install.stdout);
+  const installed = path.join(prefix, 'node_modules', 'imapy-service'), bin = path.join(installed, 'bin/imapy.mjs');
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(installed, 'package.json'), 'utf8')).dependencies, {});
-  await assert.rejects(fs.lstat(path.join(installed, 'node_modules')), { code: 'ENOENT' });
-  assert.deepEqual((await fs.readdir(path.join(prefix, 'node_modules'))).filter(n => !['.bin', '.package-lock.json', '@ima-local'].includes(n)), []);
+  await fs.access(path.join(installed, 'packages/ima-service/node_modules/express/package.json'));
+  assert.deepEqual((await fs.readdir(path.join(prefix, 'node_modules'))).filter(n => !['.bin', '.package-lock.json', 'imapy-service'].includes(n)), []);
   for (const [label, args] of [
     ['help', ['--help']], ['version', ['--version']], ['doctor', ['doctor', '--local', '--json']],
     ['status', ['status', '--json']], ['capabilities', ['capabilities', '--json']],
@@ -99,11 +100,26 @@ test('packed artifact installs offline outside both checkouts and runs local CLI
   assert.equal(sdk.code, 0, sdk.stderr); assert.deepEqual(JSON.parse(sdk.stdout), { injectedCalls: 1, models: 4, authenticated: false, qaReady: false,
     historicalScope: 'historical_bounded_runs_only', historicalAuthorization: false }); await noEffects(sdkTrace);
 
+  // The installed service modules must stay unloaded on the direct path.
+  const directOnly = path.join(directory, 'direct-only.cjs');
+  await fs.writeFile(directOnly, `const Module = require('node:module');
+    Module.registerHooks({ resolve(specifier, context, next) {
+      const result = next(specifier, context);
+      if (/\\/packages\\/ima-service\\/|\\/node_modules\\/(?:express|playwright(?:-core)?)\\//u.test(result.url)) {
+        throw Error('direct_command_loaded_service');
+      }
+      return result;
+    }});`);
+  const direct = await child(['--require', directOnly, bin, 'doctor', '--local', '--json'],
+    childEnv(state, path.join(directory, 'direct-trace.json'), forbidden), runner);
+  assert.equal(direct.code, 0, direct.stderr);
+  assert.equal(JSON.parse(direct.stdout).ok, true);
+
   // Two fresh server processes share no active Provider and no authenticated
   // configuration. Actual official Client/STDIO validates protocol stdout.
   for (let round = 0; round < 2; round++) {
     const trace = path.join(directory, 'stdio-' + round + '-trace.json');
-    const transport = new StdioClientTransport({ command: process.execPath, args: ['--require', guard, bin, 'mcp'], env: childEnv(state, trace, forbidden), cwd: runner, stderr: 'pipe' });
+    const transport = new StdioClientTransport({ command: process.execPath, args: ['--require', guard, '--require', directOnly, bin, 'mcp'], env: childEnv(state, trace, forbidden), cwd: runner, stderr: 'pipe' });
     let stderr = ''; transport.stderr?.on('data', data => { stderr += data; });
     const client = new Client({ name: 's1-isolated-install-client', version: '1' });
     try {
@@ -129,7 +145,7 @@ test('packed artifact installs offline outside both checkouts and runs local CLI
     import { createRequire } from 'node:module';
     import { pathToFileURL } from 'node:url';
     const require=createRequire(process.argv[1]);
-    const module=await import(pathToFileURL(require.resolve('@ima-local/standalone/provider-adapter')).href);
+    const module=await import(pathToFileURL(require.resolve('imapy-service/provider-adapter')).href);
     const adapter=module.createProviderProfileAdapter({accountKey:'synthetic_slot',profile:'synthetic',stateDir:process.env.IMA_STANDALONE_HOME});
     const status=await adapter.status();await adapter.close();
     console.log(JSON.stringify({state:status.authentication.state,maintenance:status.maintenance.state,
@@ -217,7 +233,7 @@ test('packed artifact installs offline outside both checkouts and runs local CLI
   const hostPortScript = `
     import { createRequire } from 'node:module';import { pathToFileURL } from 'node:url';
     const require=createRequire(process.argv[1]);
-    const module=await import(pathToFileURL(require.resolve('@ima-local/standalone/provider-adapter')).href);
+    const module=await import(pathToFileURL(require.resolve('imapy-service/provider-adapter')).href);
     const data=JSON.parse(process.argv[2]);let calls=0,commits=0,writes=0;
     const port=module.createProviderProtocolPort({accountKey:'synthetic_host',principalFingerprint:'a'.repeat(64),credentialGeneration:3,
       knowledgeBaseId:'SCRUBBED_LIBRARY_0',headers:{'x-ima-cookie':'SYNTHETIC_HOST_COOKIE','x-ima-bkn':'SYNTHETIC_HOST_BKN',extension_version:''},

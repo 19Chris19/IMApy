@@ -25,7 +25,7 @@ export async function startMobileUiFixture(port = 0) {
       }
       let data = await readFile(file);
       if (extname(file) === '.html') {
-        data = data.toString().replace(/<script\b[^>]*src="\/(?:client\.js|app\.js)"[^>]*><\/script>/gu, '')
+        data = data.toString().replace(/<script\b[^>]*src="\/(?:ask\.mjs|app\.js)"[^>]*><\/script>/gu, '')
           .replace('</body>', '<script src="/__test/mobile-ui.js" defer></script></body>');
       }
       res.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream');

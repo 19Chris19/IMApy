@@ -4,7 +4,7 @@
 
 ## 第一次安装
 
-在构建机运行 `npm run pack:standalone -- --with-dependencies`。将得到的 `imapy-service-<版本>.tgz` 放到目标机器。把它解开到一个固定的启动目录，保留这个启动目录供系统调用更新器。用原有 `imapy-service init` 生成配置，或者使用已经检查过的绝对路径配置。接着运行：
+在构建机从仓库根目录运行 `npm run build` 和 `npm run pack:local`。将得到的 `imapy-service-<版本>.tgz` 放到目标机器。把它解开到一个固定的启动目录，保留这个启动目录供系统调用更新器。用 `imapy service init` 生成新配置，或者继续使用旧安装已检查过的绝对路径配置。接着运行：
 
 ```sh
 node /opt/imapy-bootstrap/package/packages/ima-service/bin/imapy-manager.js setup \

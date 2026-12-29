@@ -16,7 +16,7 @@ const REFUSALS = new Set(['queue_full', 'no_ready_account', 'service_draining', 
   'knowledge_agent_unavailable', 'model_selection_required', 'model_selection_invalid', 'bot_mode_unavailable', 'bot_policy_unavailable']);
 const STATES = new Set(['available', 'resting', 'needs_login', 'disabled', 'unknown']);
 const EVENTS = new Set(['added', 'deleted', 'login_restored', 'renewed', 'check_failed', 'backup_on', 'backup_off',
-  'qualified', 'qualify_failed', 'answered_not_saved', 'device_saved', 'website_on', 'website_off']);
+  'qualified', 'qualify_failed', 'answered_not_saved', 'device_missing', 'device_saved', 'website_on', 'website_off']);
 const GLOBAL = new Set(['service_started', 'store_paused', 'store_resumed']);
 const OUTCOMES = new Set(['qualified', 'qualify_failed', 'answered_not_saved']);
 const REASONS = new Set(['auth_expired', 'auth_rejected', 'refresh_unconfirmed', 'login_expired', 'account_disabled',
@@ -26,8 +26,14 @@ const REASONS = new Set(['auth_expired', 'auth_rejected', 'refresh_unconfirmed',
   'catalog_unavailable', 'account_store_unavailable', 'account_store_generation_conflict', 'account_store_locked',
   'storage_unavailable', 'answered_not_saved', 'qualification_binding_changed', 'qualification_failed',
   'probe_timeout', 'probe_cancelled', 'probe_evidence_insufficient', 'probe_duplicate_request', 'pool_sync_failed',
-  'protocol_failure', 'web_context_missing']);
+  'protocol_failure', 'web_context_missing', 'login_device_context_failed', 'login_device_context_timeout',
+  'login_device_setup_failed', 'device_context_save_failed', 'device_context_missing']);
 const CAUSES = new Set(['startup', 'account_sync', 'question', 'check', 'refresh', 'cooldown_elapsed']);
+const ENROLLMENT_STEPS = new Set(['preparing', 'scan', 'confirm', 'identify', 'library', 'test']);
+const ENROLLMENT_REASONS = new Set(['completed', 'cancelled', 'service_stopping', 'enrollment_expired',
+  'auth_rejected', 'knowledge_base_unavailable', 'session_failed', 'qualification_failed',
+  'qualification_outcome_unknown', 'answered_not_saved', 'pool_sync_failed', 'post_commit_update_failed',
+  'account_store_commit_unknown', 'enrollment_failed']);
 const CATALOG_FAILURES = new Set(['timeout', 'network', 'upstream_error', 'protocol_failure', 'auth_rejected']);
 const iso = value => {
   const time = typeof value === 'number' ? value : Date.parse(value);
@@ -41,6 +47,11 @@ const application = value => typeof value === 'string' && /^(ordinary|internal|a
 function project(row) {
   const at = iso(row?.at);
   if (!at) return null;
+  if (row.kind === 'enrollment_ended') {
+    const name = text(row.name);
+    if (!name || !ENROLLMENT_STEPS.has(row.step) || !ENROLLMENT_REASONS.has(row.reason) || typeof row.loginSaved !== 'boolean') return null;
+    return { kind: row.kind, at, name, step: row.step, reason: row.reason, loginSaved: row.loginSaved };
+  }
   if (row.kind === 'gap') return { at, kind: 'gap' };
   if (row.kind === 'refused') return { at, kind: row.kind, code: REFUSALS.has(row.code) ? row.code : safeTaskFailureReason(row.code, 'task_request_failed'),
     application: application(row.application), conversationId: identifier(row.conversationId), requestKey: requestKey(row.requestKey) };
@@ -135,6 +146,7 @@ class AccountHistory {
     if (row.kind === 'refused') this.refused.push(row);
     else if (row.kind === 'ask_failed') this.failed.set(row.taskId, row);
     else if (row.kind === 'gap') orderedPush(this.gaps, row);
+    else if (row.kind === 'enrollment_ended') return;
     else if (GLOBAL.has(row.to)) {
       orderedPush(this.changes, row);
       orderedPush(this.shared, row);
@@ -188,7 +200,7 @@ class AccountHistory {
   append(fields) {
     const row = project({ at: iso(this.now()), ...fields });
     if (!row) return;
-    if (row.kind) {
+    if (row.kind && row.kind !== 'enrollment_ended') {
       const minute = Math.floor(this.now() / 60000);
       if (minute !== this.minute) { this.minute = minute; this.count = 0; }
       if (this.count++ >= 60) { this.suppressed++; return; }
@@ -200,6 +212,11 @@ class AccountHistory {
       this.add(row);
       return row;
     } catch { this.repair = true; this.report(); }
+  }
+
+  lastEnrollment() {
+    const row = this.rows.findLast(item => item.kind === 'enrollment_ended');
+    return row ? { name: row.name, endedAt: row.at, step: row.step, reason: row.reason, loginSaved: row.loginSaved } : null;
   }
 
   qualification(account, result, taskId = null) {

@@ -1,14 +1,16 @@
 name: IMApy offline release checks
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   offline:
-    runs-on: macos-latest
-    timeout-minutes: 15
+    name: Root offline tests and release checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       # Official actions v6 tags resolved read-only when preparing this candidate.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -18,7 +20,9 @@ jobs:
         with:
           node-version: '22'
       - name: Install locked development dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix packages/ima-service --ignore-scripts --no-audit --no-fund
       - name: Check historical evidence projections
         run: npm run check:acceptance
       - name: Build and pack
@@ -31,6 +35,102 @@ jobs:
         run: |
           npm run check:release
           npm run export:source
+  service-tests:
+    name: Service tests (${{ matrix.half }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [first, second]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Install locked dependencies and build the test package
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix packages/ima-service --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm run pack:local
+      - name: Service test suite (real upstream blocked)
+        shell: bash
+        working-directory: packages/ima-service
+        env:
+          PROVIDER_ADMIN_CONTRACT_ROOT: ${{ github.workspace }}/packages/ima-service
+          TEST_HALF: ${{ matrix.half }}
+        run: |
+          CHROME_PATH="$(command -v google-chrome)"
+          test -x "$CHROME_PATH"
+          export CHROME_PATH
+          files="$(find test -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) | LC_ALL=C sort)"
+          if [[ -z "$files" ]]; then
+            echo 'No service test files found' >&2
+            exit 1
+          fi
+          tests=()
+          while IFS= read -r file; do tests+=("$file"); done <<< "$files"
+          half=$(( (${#tests[@]} + 1) / 2 ))
+          if [[ "$TEST_HALF" == first ]]; then
+            selected=("${tests[@]:0:half}")
+          else
+            selected=("${tests[@]:half}")
+          fi
+          if (( ${#selected[@]} == 0 )); then
+            echo "Service test half is empty: $TEST_HALF" >&2
+            exit 1
+          fi
+          printf 'Running %s of %s service test files (%s half)\n' "${#selected[@]}" "${#tests[@]}" "$TEST_HALF"
+          node --require ./test-support/block-real-ima.cjs --test --test-concurrency=2 "${selected[@]}"
+  service-audit-and-mobile:
+    name: Production dependency audit and mobile UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Install service dependencies
+        id: service-install
+        run: npm ci --prefix packages/ima-service --ignore-scripts --no-audit --no-fund
+      - name: Audit service production dependencies
+        run: npm audit --prefix packages/ima-service --omit=dev
+      - name: Native touch targets and mobile composer (Chromium)
+        if: ${{ !cancelled() && steps.service-install.outcome == 'success' }}
+        working-directory: packages/ima-service
+        run: npm run test:mobile-ui
+  macos-native:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Build the install package
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix packages/ima-service --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm run pack:local
+      - name: Offline installation and startup
+        run: node --require ./packages/ima-service/test-support/block-real-ima.cjs --require ./tests/helpers/no-upstream.cjs --test tests/integration/unified-package.test.mjs
+      - name: Native process ownership and browser control
+        working-directory: packages/ima-service
+        env:
+          CHROME_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+        run: |
+          node --require ./test-support/block-real-ima.cjs --test --test-concurrency=2 test/starting.test.mjs test/takeover.test.mjs
+          test -x "$CHROME_PATH"
+          node --require ./test-support/block-real-ima.cjs --test --test-name-pattern='real browser: the picture is shown' test/setup-api.test.mjs
   windows-local:
     runs-on: windows-latest
     timeout-minutes: 15
@@ -42,7 +142,9 @@ jobs:
         with:
           node-version: '22'
       - name: Install locked dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix packages/ima-service --ignore-scripts --no-audit --no-fund
       - name: Build
         run: npm run build
       - name: Pack

@@ -29,6 +29,9 @@
     const previewable = targets.length > 0;
     const content = escape(token.text);
     const label = `<span class="chat-citation-label">${content}</span>`;
+    if (options.inlineSources && key && entry && ['web', 'knowledge'].includes(entry.type)) {
+      return `<sup class="chat-citation"><button type="button" class="chat-citation-mark" data-citation-key="${escape(key)}" aria-label="来源 ${content}" aria-haspopup="dialog" aria-expanded="false">${label}</button></sup>`;
+    }
     const kind = ['web', 'knowledge'].includes(entry?.type) ? entry.type : 'unknown';
     const classes = `chat-citation chat-citation-${kind}`;
     if (!previewable) return `<sup class="${classes} chat-citation-static" aria-label="${kind === 'knowledge' ? '知识库引用' : '引用'} ${content}"><span class="chat-citation-mark">${content}</span></sup>`;
@@ -40,6 +43,7 @@
     for (const token of tokens || []) {
       if (token.type === 'link' && state.math) token.chatInMath = true;
       if (token.type === 'text' && !token.tokens) {
+        if (state.math || /\$/u.test(token.raw || token.text)) token.chatInMath = true;
         for (const match of String(token.raw || token.text).matchAll(/(?<!\\)(\$\$|\$)/gu)) {
           if (!state.math) state.math = match[1]; else if (state.math === match[1]) state.math = '';
         }
@@ -279,7 +283,7 @@
     finally { root.clearTimeout(deadlineTimer); if (previewController === controller) previewController = null; }
   }
   function showCard(trigger, options, sheet = false, state = { deadline: 0, expired: false, attempted: new Set() }) {
-    if (restoringFocus) return;
+    if (restoringFocus || options.inlineSources) return;
     const entry = options.citationMap?.[trigger.dataset.citationKey];
     const sources = entry?.type === 'web' ? (entry.sources || []).filter(source => webUrl(source.url)) : [];
     if (!sources.length) return;
@@ -386,6 +390,7 @@
     });
     element.addEventListener('click', async event => {
       const trigger = event.target.closest?.('[data-citation-key]');
+      if (trigger && element.chatPresentation.inlineSources) return;
       if (trigger) {
         const entry = element.chatPresentation.citationMap?.[trigger.dataset.citationKey];
         const targets = entry?.type === 'web' ? [...new Set((entry.sources || []).map(source => webUrl(source?.url)).filter(Boolean))] : [];

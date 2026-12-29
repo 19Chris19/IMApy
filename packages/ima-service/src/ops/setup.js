@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { fail, stat, read, presentFiles, inspectAccounts } = require('./state-files');
 const { readConfigFile, editConfig, writeDurably } = require('./service-config');
-const { LIBRARY_ID } = require('./install');
+const { knowledgeTarget, resolveKnowledgeTarget } = require('./knowledge-target');
 const { accountLogins, readiness, UNKNOWN } = require('./readiness');
 const { writePrivateJson } = require('../durable-qa-store');
 const { classifyAccountHealthError } = require('../account-health');
@@ -23,13 +23,14 @@ const refuse = (code, statusCode) => fail(code, code, { statusCode });
 const scopeOf = id => crypto.createHash('sha256').update(id).digest('hex');
 
 const STATES = { launching_browser: 'starting', loading_ima: 'starting', opening_login: 'starting', waiting_for_qr: 'starting', browser_fallback: 'starting',
-  waiting_for_scan: 'waiting_scan', verifying: 'checking', completed: 'done', failed: 'failed', cancelled: 'cancelled' };
+  waiting_for_scan: 'waiting_scan', identifying: 'checking', verifying: 'checking', completed: 'done', failed: 'failed', cancelled: 'cancelled' };
 // These need somebody at the official page or in the admin pages, which a guide cannot offer.
 const STUCK = { waiting_for_membership: 'knowledge_access_denied', access_unverified: 'knowledge_check_failed', identity_conflict: 'account_conflict' };
 const REASONS = { enrollment_expired: 'qr_expired', browser_launch_timeout: 'browser_start_failed', browser_process_exit: 'browser_start_failed',
   browser_connection_timeout: 'browser_start_failed', browser_closed: 'browser_closed', login_browser_closed: 'browser_closed',
   ima_navigation_timeout: 'ima_unreachable', ima_navigation_network_error: 'ima_unreachable', login_control_timeout: 'qr_unavailable', qr_frame_timeout: 'qr_unavailable',
   quick_login_blocked: 'quick_login_blocked', pool_sync_failed: 'restart_required', duplicate_ima_identity: 'account_conflict', account_name_conflict: 'account_conflict',
+  session_failed: 'knowledge_check_failed', knowledge_base_unavailable: 'knowledge_access_denied',
   knowledge_base_verification_failed: 'knowledge_check_failed', device_context_save_failed: 'device_info_not_saved' };
 const LOGIN_REASONS = [...new Set([...Object.values(REASONS), ...Object.values(STUCK), 'device_info_failed', 'storage_unavailable', 'login_failed',
   'browser_not_found', 'service_restarted', 'service_stopping', 'cancelled', 'login_already_saved'])].sort();
@@ -73,6 +74,7 @@ class SetupKnowledge {
   // `accounts` throws when they cannot be counted; `inUse` says whether other data may belong to the library.
   constructor({ configFile, running, accounts, signingIn = () => false, inUse = () => false, changed = () => {} }) {
     Object.assign(this, { configFile, running: running || '', accounts, signingIn, inUse, changed });
+    this.revision = 0;
     // A write that was cut off by a kill left a copy of the whole configuration behind.
     const directory = path.dirname(configFile), own = path.basename(configFile);
     for (const name of fs.readdirSync(directory)) if (name.startsWith(own) && /^\.[a-f0-9-]{36}\.tmp$/u.test(name.slice(own.length))) fs.rmSync(path.join(directory, name), { force: true });
@@ -97,19 +99,42 @@ class SetupKnowledge {
     if (this.signingIn()) return ['login_busy', 409];
     try { return known && this.inUse() ? ['knowledge_in_use', 409] : null; } catch { return ['storage_unavailable', 503]; }
   }
-  set(id) {
-    if (typeof id !== 'string') throw refuse('invalid_request', 400);
-    if (!LIBRARY_ID.test(id)) throw refuse('knowledge_id_invalid', 400);
-    let current;
-    try { current = this.id(); } catch { throw refuse('config_unreadable', 503); }
+  set(value, startAfterFirstKnowledge, check = () => {}) {
+    if (typeof value !== 'string') throw refuse('invalid_request', 400);
+    const id = knowledgeTarget(value);
+    if (!id) throw refuse('knowledge_id_invalid', 400);
+    if (typeof id === 'string') return this.write(id, startAfterFirstKnowledge, check);
+    // Capture the configuration before yielding. Every actual write still checks the live state.
+    const expected = { initial: this.current(), revision: this.revision };
+    return resolveKnowledgeTarget(id).then(resolved => this.write(resolved, startAfterFirstKnowledge, check, expected));
+  }
+
+  current() {
+    try { return this.id(); } catch { throw refuse('config_unreadable', 503); }
+  }
+
+  write(id, startAfterFirstKnowledge, check, expected) {
+    const current = this.current();
     if (current === id) return;
+    check();
     const refused = this.refusal(current, id);
     if (refused) throw refuse(...refused);
+    if (expected && (current !== expected.initial || this.revision !== expected.revision)) throw refuse('knowledge_already_set', 409);
+    const first = startAfterFirstKnowledge && !current && !this.running;
+    if (first) {
+      try {
+        if (this.accounts().length || this.inUse()) throw refuse('knowledge_in_use', 409);
+      } catch (error) {
+        throw error.code === 'knowledge_in_use' ? error : refuse('storage_unavailable', 503);
+      }
+    }
     try {
       const text = fs.readFileSync(this.configFile, 'utf8');
       writeDurably(this.configFile, editConfig(text, [{ name: LIBRARY, to: id }]), stat(this.configFile).mode & 0o777);
     } catch (error) { throw refuse(['ENOSPC', 'EDQUOT'].includes(error.code) ? 'disk_full' : 'config_not_writable', 503); }
+    this.revision += 1;
     this.changed(id !== this.running);
+    return first;
   }
 }
 
@@ -178,8 +203,9 @@ class SetupLogin {
   follow(attempt, job) {
     if (ENDED.has(attempt.state)) return;
     Object.assign(attempt, { job: job.taskId, expiresAt: Date.parse(job.expiresAt) });
-    if (STUCK[job.state]) {
-      this.end(attempt, 'failed', STUCK[job.state]);
+    const stuck = STUCK[job.state] || (job.pending?.reason === 'session_failed' ? 'knowledge_check_failed' : null);
+    if (stuck) {
+      this.end(attempt, 'failed', stuck);
       void this.close(attempt);
       return;
     }
@@ -217,7 +243,7 @@ class SetupLogin {
     const attempt = this.find(id);
     if (!ENDED.has(attempt.state)) {
       attempt.cancelReason = reason;
-      try { this.follow(attempt, await this.manager.cancel(attempt.job)); } catch { this.end(attempt, 'cancelled', reason || 'cancelled'); }
+      try { this.follow(attempt, await this.manager.cancel(attempt.job, reason)); } catch { this.end(attempt, 'cancelled', reason || 'cancelled'); }
     }
     await attempt.closed;
     return this.view(attempt);
@@ -226,8 +252,9 @@ class SetupLogin {
   async stop() { const attempt = this.active(); if (attempt) await this.cancel(attempt.attemptId, 'service_stopping'); await this.closing; await this.cleaned; }
 }
 
-function setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool, now = Date.now() }) {
-  const base = knowledge.state(), result = (login, reason) => ({ knowledge: base.knowledge, login, scopeRef: base.scopeRef, restartRequired: base.restartRequired, knowledgeChangeable: base.knowledgeChangeable, reason });
+function setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool, deviceBackfill, now = Date.now() }) {
+  let devicePreparation = null;
+  const base = knowledge.state(), result = (login, reason) => ({ knowledge: base.knowledge, login, scopeRef: base.scopeRef, restartRequired: base.restartRequired, knowledgeChangeable: base.knowledgeChangeable, reason, devicePreparation });
   let login = UNKNOWN, rows = [];
   try {
     if (accountDirectory.persistenceReady === false) throw Error();
@@ -239,34 +266,57 @@ function setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool
   if (base.knowledge === 'missing') return result(login, 'setup_required');
   if (base.restartRequired) return result(login, 'restart_required');
   if (login !== 'ready') return result(login, { none: 'login_required', expired: 'login_expired', [UNKNOWN]: 'login_unknown' }[login]);
+  if (deviceBackfill) {
+    const states = pool.accounts.map(account => deviceBackfill.preparation(account)).filter(Boolean);
+    devicePreparation = states.find(row => row.state === 'ready') ?? states.find(row => row.state === 'preparing') ?? states[0] ?? null;
+  }
   const current = readiness({ lifecycle, webReadiness, accountDirectory, pool, now });
   if (current.ready) return result(login, null);
   // Signed in, but no account has passed the one test question that lets it answer.
   return result(login, current.reason === 'no_ready_account' && rows.some(row => row.enrollmentQualificationRequired) ? 'qualification_required' : current.reason);
 }
 
-function registerSetupRoutes(app, { token, configFile, config, lifecycle, webReadiness, accountDirectory, pool, manager, onAccountsSynced, conversationStore }) {
+function registerSetupRoutes(app, { token, adminToken, restartAfterFirstKnowledge, configFile, config, lifecycle, webReadiness, accountDirectory, pool, manager, onAccountsSynced, conversationStore, deviceBackfill }) {
   const accounts = () => accountDirectory.listAccounts();
   const knowledge = new SetupKnowledge({ configFile, running: config.webAgent.sharedKnowledgeBaseId, accounts: () => countedAccounts({ config, accountDirectory }),
     signingIn: () => Boolean(login.active() || manager.getActive()), inUse: () => knowledgeInUse({ config, lifecycle, accountDirectory, conversationStore }),
     // This process still works with the former ID. Until the restart it takes no question and no account for it.
     changed(pending) { lifecycle.setupRequired = pending; accountDirectory.refuseNewAccounts = pending; } });
   const login = new SetupLogin({ file: `${path.resolve(config.webAgent.accountStorePath)}${SUFFIX}`, manager, accounts });
-  const digest = value => crypto.createHash('sha256').update(value).digest(), expected = digest(token);
+  const digest = value => crypto.createHash('sha256').update(value).digest();
+  const internal = '/internal/setup', admin = '/api/admin/setup';
+  const expected = new Map();
+  if (token) expected.set(internal, digest(token));
+  if (adminToken) expected.set(admin, digest(adminToken));
   const router = require('express').Router();
   router.use((req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     const given = /^Bearer (.+)$/u.exec(String(req.headers.authorization || ''))?.[1].trim() || '';
-    if (!crypto.timingSafeEqual(digest(given), expected)) return res.status(401).json({ error: 'unauthorized' });
+    const credential = expected.get(req.baseUrl);
+    if (!credential || !crypto.timingSafeEqual(digest(given), credential)) return res.status(401).json({ error: 'unauthorized' });
     next();
   });
   const route = (method, where, run) => router[method](where, async (req, res, next) => {
     try { const value = await run(req, res); if (!res.headersSent) res.json(value); } catch (error) { next(error); }
   });
-  const state = () => setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool });
-  const question = new SetupQuestion({ file: `${path.resolve(config.webAgent.accountStorePath)}${QUESTIONS}`, state, lifecycle, webReadiness, accounts, pool, onAccountsSynced });
+  const state = () => setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool, deviceBackfill });
+  const question = new SetupQuestion({ file: `${path.resolve(config.webAgent.accountStorePath)}${QUESTIONS}`, state, lifecycle, webReadiness, accounts, pool, onAccountsSynced, deviceBackfill });
   route('get', '/state', state);
-  route('put', '/knowledge', req => { knowledge.set(req.body?.knowledgeBaseId); return state(); });
+  route('put', '/knowledge', async (req, res) => {
+    const restart = req.baseUrl === admin && restartAfterFirstKnowledge;
+    const check = () => { if (restart && lifecycle.draining) throw refuse('service_draining', 503); };
+    check();
+    if (await knowledge.set(req.body?.knowledgeBaseId, restart, check)) {
+      const resume = () => {
+        res.off('finish', resume);
+        res.off('close', resume);
+        restart();
+      };
+      res.once('finish', resume);
+      res.once('close', resume);
+    }
+    return state();
+  });
   route('post', '/login', req => login.start(req.body?.requestId, { allowed() {
     if (lifecycle.draining) throw refuse('service_draining', 503);
     const current = knowledge.state();
@@ -281,12 +331,11 @@ function registerSetupRoutes(app, { token, configFile, config, lifecycle, webRea
   route('post', '/test-question', req => question.start(req.body?.requestId));
   route('get', '/test-question/:requestId', req => question.get(req.params.requestId));
   router.use((_req, _res, next) => next(refuse('route_not_found', 404)));
-  app.use('/internal/setup', router);
-  // Also reached by a body that could not be parsed. Only our own codes are shown.
-  app.use('/internal/setup', (error, _req, res, _next) => {
+  const handleError = (error, _req, res, _next) => {
     const known = error.statusCode && /^[a-z][a-z_]+$/u.test(error.code || ''), parsing = /^(?:entity|encoding|charset|request)\./u.test(error.type || '');
     res.status(known ? error.statusCode : parsing ? 400 : 500).json({ error: known ? error.code : parsing ? 'invalid_request' : 'setup_failed' });
-  });
+  };
+  for (const base of expected.keys()) app.use(base, router, handleError);
   return login;
 }
 

@@ -170,7 +170,8 @@
     copy.addEventListener('click', async () => {
       copy.disabled = true;
       try {
-        await copyText(answerText(view.answer, view.sources), tools, copy);
+        const text = root.ImaAnswerRenderer?.stripInternalCitations(view.answer) ?? view.answer;
+        await copyText(answerText(text, view.sources), tools, copy);
       } finally { copy.disabled = false; }
     });
   }

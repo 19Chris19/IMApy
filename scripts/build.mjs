@@ -71,7 +71,7 @@ async function include(file) {
 for (const file of pkg.files.filter(file => file !== 'dist' && file !== 'THIRD_PARTY_NOTICES.md')) await include(file);
 for (const file of [...files].sort()) sourceFiles.push({ file, sha256: hash(await fs.readFile(path.join(root, file))) });
 const manifest = {
-  schemaVersion: 1, name: pkg.name, version: pkg.version, stage: 'alpha', node: process.version,
+  schemaVersion: 1, name: pkg.name, version: pkg.version, stage: 'beta', node: process.version,
   esbuild: esbuildVersion, runtimeDependenciesBundled: true, providerRequired: false,
   browserIncluded: false, containsUserState: false, outputs, sourceFiles,
   notices: { file: 'THIRD_PARTY_NOTICES.md', sha256: hash(noticeText) },

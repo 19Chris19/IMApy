@@ -1,10 +1,10 @@
 # 能力与验收范围
 
-当前已发布：个人版 `0.1.0-alpha.3`（扫码会失败，修好的 `0.1.0-beta.1` 待真实验收），服务版 `0.9.0-beta.1`。区分实现、合成、历史限定实测和当前候选验收。
+IMApy `0.10.0-beta.1` 是单一安装包候选。合并包在 macOS 上用一个真实账号扫码一次，经服务从六个入口各问一题，全部通过；测的是提交 [`9d858e6`](https://github.com/19Chris19/IMApy/commit/9d858e674f9bf1d94fbe60c8a421ab2aa9e9fe31)，之后的改动只用合成数据测过。不启动服务的直连方式没有用合并包真实测过。历史实测只适用于当时的版本、账号和环境。
 以下历史记录不会验证当前用户的账号，也不授予新请求权限。
 每项能力是真实测过还是只模拟过，见[合一产品验收单](#合一产品验收单)。
 
-## 个人版支持范围
+## 直连能力与已有证据
 
 仅将以下 8 类已打通并有验收依据的能力作为首版提供范围。这里的成熟度限开发
 预览版和已测试路径；完整离线回归不替代当前候选的真实账号、跨平台或长期验收。
@@ -21,12 +21,11 @@
 | 8. 任务恢复与结果导出 | 已完成结果的离线读回、重启及导出一致 | 未知结果保留；异常路径另有合成测试 |
 
 独立安装、本地检查和 SDK/CLI/MCP 是上述能力的使用入口。Skill 是取材和证据
-核验指引。安装、发现和模拟流程通过，不等于当前候选真实 Agent 取材已经通过。
+核验指引。安装、发现和模拟流程通过，不等于真实 Agent 取材已经通过；当前候选只有 Codex 经服务问一题的真实记录。
 
 ## 合一产品验收单
 
-IMApy 已合并原 `ima-qa-web-agent`，一个产品分个人版和服务版，版本号各自独立。
-合并后只有写明服务版 `0.9.0-alpha.7` 的行做过真实验收；其余是两个旧项目的历史记录，**不能算作合并版已通过**。
+IMApy 的直连命令、SDK、MCP、Skill 和网页服务从同一个包安装。旧个人版和服务版的实测逐项保留在对应历史版本下。单包的本地安装、默认启动、后台打开码和首次保存知识库后的重启以合成数据验证，见 `tests/integration/unified-package.test.mjs`。
 
 三档的意思：
 
@@ -41,6 +40,7 @@ IMApy 已合并原 `ima-qa-web-agent`，一个产品分个人版和服务版，�
 
 | 项目 | 测过的范围 | 依据 |
 | --- | --- | --- |
+| 合并包 | 2026-12-28 至 29 日，macOS arm64，提交 [`9d858e6`](https://github.com/19Chris19/IMApy/commit/9d858e674f9bf1d94fbe60c8a421ab2aa9e9fe31)，一个账号、一个知识库、扫码一次。扫码时没拿到设备信息，后台无界面浏览器随后补上，之后的提问都正常 | [六个入口的结果](#合并包真实测试) |
 | 扫码 | 个人版，macOS，旧版 `s4.8` | [login.json](../reports/public/login.json) |
 | 选对库 | 单个指定库，两版都测过 | [web.json](../reports/public/web.json)、[换模型实测](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/reports/IMAPY_KERNEL_REAL_MODEL_SWITCH_20261109.md) |
 | 问答 | 个人版，旧版 | [quick.json](../reports/public/quick.json)、[deep.json](../reports/public/deep.json)、[otherModels.json](../reports/public/otherModels.json) |
@@ -60,7 +60,7 @@ IMApy 已合并原 `ima-qa-web-agent`，一个产品分个人版和服务版，�
 | 项目 | 模拟的范围 | 依据 |
 | --- | --- | --- |
 | 扫码 | 服务版接入新账号；没有找到明确的真实扫码记录 | [接入测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/web-agent-enrollment.test.js) |
-| 扫码 | 服务版新登录（默认关闭）：扫码、取消、超时、身份冲突、重新登录，设备信息只存给本人账号；含本机 Chromium 打开合成页面 | `packages/ima-service/test/enrollment-device-login.test.mjs`、`enrollment-device-login-browser.test.js` |
+| 扫码 | 网页服务的设备登录：扫码、取消、超时、身份冲突、重新登录，设备信息只存给本人账号；含本机 Chromium 打开合成页面 | `packages/ima-service/test/enrollment-device-login.test.mjs`、`enrollment-device-login-browser.test.js` |
 | 选对库 | 两个库，确认不会串 | 原项目 `480d7d3` 的 `docs/IMAPY_BOT_TWO_LIBRARY_ACCEPTANCE.md` |
 | 问答 | 机器人走新内核 | 原项目 `480d7d3` 的 `test/bot-knowledge-imapy.test.js` |
 | 问答 | 服务版 `deep-ask` 转持久任务（默认关闭）：响应和事件与旧路逐项对照；断开、排队、停止、三处崩溃、开关前后切换和换回旧程序，同一请求键都只问一次 | `packages/ima-service/test/deep-ask-task.test.mjs`、`deep-ask-task-contract.test.js` |
@@ -75,6 +75,9 @@ IMApy 已合并原 `ima-qa-web-agent`，一个产品分个人版和服务版，�
 | 停止 | 服务版：停止接单、等任务做完、超时报剩余数量；进程被杀和磁盘写满后不重复提问 | `packages/ima-service/test/service-process.test.mjs`、`service-disk-full.test.mjs` |
 | 安装 | 服务版：中途被杀或写满后重跑能装完；装好后重跑不改数据；端口不一致拒绝启动；启动方给的令牌不留在配置、日志和备份里；单独安装包根目录的 `module.json` 可用 | `packages/ima-service/test/local-module.test.mjs` |
 | 第一次启动 | 服务版：新装只有本机能连；没填知识库 ID 时能启动，提问和添加账号都被拒绝，没有请求发出；补上后重启可用；旧安装丢了 ID 拒绝启动 | `packages/ima-service/test/first-run.test.mjs` |
+| 提问页 | 提交、断线续接、丢回执、停止、追问、来源、复制、三步引导，以及从启动链接到试答、首问、追问的完整服务；含本机 Chromium 桌面和手机宽度。未试实体手机软键盘和读屏软件 | [逐项记录](https://github.com/19Chris19/IMApy/blob/v0.10.0-beta.1/packages/ima-service/docs/ASK_PAGE_VERIFICATION.md) |
+| 找管理密码 | 只有本机直连能打开文件夹，远程和转发访问被拒；三个系统的打开命令用替身验证，没有真的打开过窗口 | [验收记录](https://github.com/19Chris19/IMApy/blob/v0.10.0-beta.1/packages/ima-service/docs/PASSWORD_HELP_VERIFICATION.md) |
+| 扫码后续办 | 服务版：重名、停用、扫错号、未加入、权限未知、会话检查失败、保存失败、取消与到期相撞、重启后回读；旧账号不被未核验的登录替换，试答最多一次 | `packages/ima-service/test/enrollment-resume.test.js` |
 | 装机引导接口 | 服务版：填知识库 ID（没有账号和旧数据时可改正）、扫码登录、取消、超时、重启后都有明确结果，登录不发起提问，浏览器收干净；由人点一次才发一次测试提问，通过后可答题，结果不明写 `unknown` 且不重问；含本机 Chromium 打开合成页面 | `packages/ima-service/test/setup-api.test.mjs` |
 | 强杀后恢复 | 服务版：真进程和 `SIGKILL`。原进程确实不在才立即接管；进程号被复用、多个同时启动、原进程还活着、等待中停止、与原项目轮换都测过。只在 macOS 上跑过；换机器、换容器和重启电脑是改记录模拟的 | `packages/ima-service/test/takeover.test.mjs`、`takeover-elsewhere.test.mjs`、`starting.test.mjs` |
 | 接管旧安装 | 服务版：只读核对，算出绝对路径，明确要求才改配置并留原件 | `packages/ima-service/test/service-commands.test.mjs` |
@@ -82,18 +85,34 @@ IMApy 已合并原 `ima-qa-web-agent`，一个产品分个人版和服务版，�
 | 备份与恢复 | 服务版恢复成新实例：先写临时目录再改名启动；备份时没做完的问题一个都不重问，同一请求键也不重问；被杀或写满后换目录重来；恢复出的数据原项目 `480d7d3` 能读 | `packages/ima-service/test/restore-instance.test.mjs` |
 | 能不能答 | 服务版 `/readyz`：没核对过的账号写“未知”，不当成 0 | `packages/ima-service/test/service-readiness.test.mjs` |
 | 升级与退回的数据 | 原项目 `480d7d3` 与服务版轮流接手同一份合成数据，六种没做完的情形，两个方向；两个新开关都关、都开各一遍；不含真实切换 | `packages/ima-service/test/data-round-trip.test.mjs` |
-| 升级与退回的数据 | 服务版上一个测试版与当前版轮流接手同一份合成数据：更新、退回、再更新，同一 IMA Session 续问，被强杀的问题找回，切换不重复提问 | `packages/ima-service/test/previous-release-round-trip.test.mjs` |
+| 升级与退回的数据 | 旧服务版 `0.9.0-alpha.7`、`0.9.0-beta.1` 分别与 `0.10.0-beta.1` 轮流接手同一份合成数据：更新、退回、再更新，同一 IMA Session 续问，被强杀的问题找回，切换不重复提问 | `packages/ima-service/test/previous-release-round-trip.test.mjs` |
 | 自我介绍 | 服务版可设置名字和介绍：中英文身份问法、诱导问法、回答里的自称替换，任意切分的流式结果一致；固定介绍不发给 IMA。`0.9.0-beta.1` 改过的提示词和产品名删除还没有真实验证 | `packages/ima-service/test/assistant-identity.test.js`、`site-dispatch.test.mjs` |
 | 服务状态记录 | 服务版按时间记录网站提问、机器人和数据保存三项，单个账号休息不算故障，没有记录的时间单独标出 | `packages/ima-service/test/health-history.test.mjs` |
 | Linux Docker 部署 | 服务版核心、网站和网关三个容器，原生 amd64 和 arm64：流式首答、追问、换容器后历史还在、升级、退回 alpha.3、停机时在答问题不重发。真实扫码、问答、域名证书和长期运行未验证 | [演练记录](https://github.com/19Chris19/IMApy/actions/runs/52135868482) |
 | 退回 | 服务版早期版本，合成账号库演练 | [v0.3.0 准备记录](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/docs/releases/v0.3.0-preparation.md) |
 
+### 合并包真实测试
+
+每个入口只问了一题，时间只说明这一次，不能当作平均速度。
+
+| 入口 | 提交到首字 | 提交到完成 | 段数 | 引用数 |
+| --- | ---: | ---: | ---: | ---: |
+| 引导页接口试答 | 6.6 秒 | 13.1 秒 | 未记录 | 未记录 |
+| CLI 首问 | 16.0 秒 | 21.3 秒 | 7 | 8 |
+| SDK 在同一会话追问 | 8.4 秒 | 14.6 秒 | 3 | 3 |
+| MCP | 4.4 秒 | 41.8 秒 | 9 | 5 |
+| 网页 | 13.6 秒 | 19.3 秒 | 2 | 10 |
+| Codex 按 Skill 提问 | 14.8 秒 | 28.6 秒 | 12 | 7 |
+
+六题各只发送一次。引用数是回答里带出的来源数，没有逐条核对原文。测试分几次接着跑完：第一次因设备信息还没补好而停下，Skill 有两次在提问前停下（Codex 额度用完、自动运行时提问工具没有获准）。这几次都没有向 IMA 发题。
+
 ### 没测过
 
 | 项目 | 缺什么 | 依据 |
 | --- | --- | --- |
-| 扫码 | 服务版新登录对真实 IMA 扫码；后台无界面浏览器取得的设备信息能不能用来提问 | 没有 |
-| 装机引导接口 | 主程序的引导页；对真实 IMA 扫码和测试提问；真实 IMA 对不属于该库的账号、额度用完时怎么回答 | 没有 |
+| 直连方式 | 合并包不启动服务时的真实扫码、提问和追问 | 没有 |
+| 扫码 | 合并包在 Linux 和 Windows 上对真实 IMA 扫码；扫码当场取得的设备信息能不能用来提问 | 没有 |
+| 装机引导接口 | 用真实分享链接设置知识库；扫码后等设备信息补好再试答；真实 IMA 对不属于该库的账号、额度用完时怎么回答 | 没有 |
 | 问答 | 服务版 `deep-ask` 转持久任务接真实机器人和真实 IMA | 没有 |
 | 兜底账号 | 真实自定义模型条目结构、真实共享知识库问答、真实端点调用和费用 | 没有 |
 | 续期 | 服务版续期先记录再发出，对真实 IMA 续期 | 没有 |
@@ -112,7 +131,7 @@ IMApy 已合并原 `ima-qa-web-agent`，一个产品分个人版和服务版，�
 | --- | --- | --- |
 | 已有部分实现，继续开发 | 材料目录、知识库引用到材料、按需材料原文 | 身份不等于全文权限；先完成网页路径与真实读取验收 |
 | 调研中，尚未打通 | 报告、PPT、播客、长期记忆、资料增删改 | 仅研究普通网页能力，不承诺客户端专属路径或交期 |
-| 已有实现，待真实验收 | 当前候选 Agent/Skill 完整取材、跨天自动维护、其他平台 | 按各自范围单独验收后再提升支持等级 |
+| 已有实现，待真实验收 | Agent/Skill 完整取材和原文核对、跨天自动维护、其他平台 | 按各自范围单独验收后再提升支持等级 |
 | 服务版，另行验收 | 账号池、后台、机器人接口、生产切换 | 按[迁移方案](https://github.com/19Chris19/IMApy/blob/main/docs/plans/one-product.md)并入；不属于个人版安装包 |
 
 服务版调度目前有合成证据。普通持久任务通过本机假上游验证断线查答、

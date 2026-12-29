@@ -81,7 +81,7 @@ for (const action of ['cancel', 'shutdown']) {
     else await f.manager.shutdown();
     assert.equal(f.job.state, 'completed');
     assert.equal(f.job.commitApplied, true);
-    assert.equal(f.job.warning, action === 'cancel' ? 'post_commit_update_failed' : null);
+    assert.equal(f.job.warning, 'post_commit_update_failed');
     release.resolve(); await f.job.monitorPromise;
   });
 }
@@ -200,7 +200,7 @@ async function fixture(t, overrides = {}) {
     ...overrides,
   });
   t.after(async () => { await manager.shutdown(); fs.rmSync(root, { recursive: true, force: true }); });
-  const { taskId } = await manager.start({ name: 'synthetic-account', timeoutMs: 30000 });
+  const { taskId } = await manager.start({ name: 'synthetic-account', autoMatchExistingAccount: true, timeoutMs: 30000 });
   await waitFor(() => manager.get(taskId).state === 'waiting_for_scan');
   const job = manager.jobs.get(taskId);
   function scan() {
@@ -227,7 +227,9 @@ for (const action of ['cancel', 'shutdown', 'expiry']) {
     release.resolve(); await f.job.monitorPromise;
     assert.equal(requests[0].signal?.aborted, true);
     assert.equal(requests.length, 1);
-    assert.equal(f.directory.listAccounts().length, 0);
+    assert.equal(f.directory.listAccounts().length, 1);
+    assert.equal(f.directory.getAccount('synthetic-account').runtime.disabledReason, 'pending_enrollment_qualification');
+    assert.match(f.directory.getPoolAccounts()[0].headers['x-ima-cookie'], /synthetic-old/);
     assert.equal(f.job.pendingAuth, null);
   });
 }
@@ -247,12 +249,19 @@ test('cancellation during credential refresh rejects late credentials without mu
     });
     return client;
   } });
+  // Keep the old account intact so this path may enter the pre-save session refresh.
+  f.directory.upsertCapturedAccount({ id: 'synthetic-account', name: 'synthetic-account',
+    knowledgeBaseId: 'synthetic-kb', headers: {
+      'x-ima-cookie': 'IMA-UID=synthetic; IMA-TOKEN=synthetic-prior; IMA-REFRESH-TOKEN=synthetic-prior-refresh',
+      'x-ima-bkn': '123',
+    } });
   f.scan(); await entered.promise;
   const before = { ...client.headers };
   await f.manager.cancel(f.taskId); release.resolve(); await f.job.monitorPromise;
   assert.deepEqual(client.headers, before);
   assert.equal(calls, 2);
-  assert.equal(f.directory.listAccounts().length, 0);
+  assert.equal(f.directory.listAccounts().length, 1);
+  assert.match(f.directory.getPoolAccounts()[0].headers['x-ima-cookie'], /synthetic-prior/);
 });
 
 for (const action of ['cancel', 'shutdown']) {

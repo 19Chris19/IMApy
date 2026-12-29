@@ -28,7 +28,7 @@ const { taskContext } = require('./src/trail');
 const { registerSetupRoutes } = require('./src/ops/setup');
 
 // `requireTasks` refuses to run without the durable task store instead of serving direct questions only.
-async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = console.log, requireTasks = false, signal, setup = null } = {}) {
+async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = console.log, requireTasks = false, signal, setup = null, adminConfigFile } = {}) {
   const envLoad = suppliedEnvLoad || loadRuntimeEnv();
   const config = suppliedConfig || getConfig(process.env);
   assertProviderA(config);
@@ -143,12 +143,14 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   const app = createApp({
     ...airRuntime?.appOptions,
     config,
+    adminConfigFile: suppliedConfig ? adminConfigFile : envLoad.adminConfigFile,
     imaWebAgentClient,
     accountDirectory,
     conversationStore,
     webReadiness,
     lifecycle,
   });
+  const managed = Boolean(process.env[require('./src/ops/manager/state').CONTROL_ENV]);
   require('./src/core-routes').registerCoreRoutes(app, config);
   app.locals.accountHistory = accountHistory;
   if (app.locals.durableQATasks) app.locals.durableQATasks.accountHistory = accountHistory;
@@ -210,6 +212,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   }
   const enrollmentManager = new WebAgentEnrollmentManager({
     config,
+    accountHistory,
     deviceContexts: config.webAgent.enrollmentDeviceCapture ? deviceContexts : null,
     deviceBackfillEnabled: Boolean(deviceBackfill),
     accountDirectory,
@@ -245,8 +248,11 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     webReadiness,
   });
   // For the program that runs this as a local module on the same machine; otherwise these routes do not exist.
+  const openLink = setup?.adminToken && config.listenAddress === '127.0.0.1'
+    ? require('./src/ops/open-link').registerOpenLink(app, { port: config.port, adminToken: setup.adminToken }) : null;
+  app.locals.localSetup = Boolean(openLink);
   const setupLogin = setup && ['127.0.0.1', '::1'].includes(config.listenAddress) ? registerSetupRoutes(app, { ...setup, config, lifecycle, webReadiness,
-    accountDirectory, pool: imaWebAgentClient, manager: enrollmentManager, conversationStore, onAccountsSynced: () => synchronizeQueueCapacity() }) : null;
+    accountDirectory, pool: imaWebAgentClient, manager: enrollmentManager, conversationStore, deviceBackfill, onAccountsSynced: () => synchronizeQueueCapacity() }) : null;
   airRuntime?.start();
 
   if (setupRequired) log('No knowledge base ID yet: pages are available, questions are refused');
@@ -297,6 +303,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     await imaWebAgentClient.stopIdleChecks();
     // Nobody is left to finish this sign-in, and waiting for it could take minutes.
     await setupLogin?.stop().catch(() => {});
+    await enrollmentManager.shutdown();
     const saved = await lifecycle.shutdown([
       () => deviceStopped,
       () => imaWebAgentClient.closeScheduling(),
@@ -314,7 +321,11 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     return saved;
   })();
   // Repeated signals must not fall back to the default action, which would kill running questions.
-  const stop = () => shutdown().finally(() => control?.close());
+  const stop = () => shutdown().finally(async () => {
+    await control?.close();
+    process.off('SIGTERM', onSignal);
+    process.off('SIGINT', onSignal);
+  });
   const onSignal = () => { void stop(); };
   process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal);
   const status = () => {
@@ -323,17 +334,29 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
       storageReady: lifecycle.storageReady(), ...lifecycle.remaining() };
   };
   const { version, revision } = config.release;
+  function beginDrain() {
+    lifecycle.begin();
+    app.locals.imapyKernel?.pauseCatalogWarmup();
+    void deviceBackfill?.pause();
+    healthChanged();
+  }
+  async function drainForStop() {
+    beginDrain();
+    await setupLogin?.stop().catch(() => {});
+    await enrollmentManager.shutdown();
+    return status();
+  }
   try {
     control = await startControlChannel({ accountStorePath: config.webAgent.accountStorePath,
-      describe: { servicePort: config.port, version, revision, startedAt: new Date().toISOString() },
+      describe: { servicePort: config.port, version, revision, managed, startedAt: new Date().toISOString() },
       actions: {
         'GET /status': status,
+        ...(!managed ? { 'POST /drain-for-stop': drainForStop } : {}),
+        ...(openLink ? { 'POST /open': openLink } : {}),
         'POST /drain': () => {
-          lifecycle.begin();
-          app.locals.imapyKernel?.pauseCatalogWarmup();
-          void deviceBackfill?.pause();
-          healthChanged();
-          void setupLogin?.stop().catch(() => {});
+          const enrollment = enrollmentManager.getActive();
+          if (enrollment) return { ok: false, error: 'login_busy', accountName: enrollment.matchedAccount || enrollment.name };
+          beginDrain();
           return status();
         },
         'POST /resume': () => {

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
-const { main } = require('../bin/imapy-manager');
+const { main } = require(process.env.TEST_MANAGER_ENTRY || '../bin/imapy-manager');
 
 const [, , home, port, control] = process.argv;
 const timings = { firstCheckMs: 60_000, checkCooldownMs: 30_000, startMs: 10_000, confirmMs: 850,

@@ -64,9 +64,9 @@ export async function createState(t, { accounts = [{ id: 'synthetic-account' }],
 }
 
 // Runs one command to its end and returns its single line of output.
-export function command(args, { env = {}, require: preloads = [] } = {}) {
+export function command(args, { env = {}, require: preloads = [], timeout } = {}) {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [...preloads.flatMap(file => ['--require', file]), cli, ...args], { env: environment(env), encoding: 'utf8' }, (error, stdout, stderr) => {
+    execFile(process.execPath, [...preloads.flatMap(file => ['--require', file]), cli, ...args], { env: environment(env), encoding: 'utf8', timeout }, (error, stdout, stderr) => {
       const lines = stdout.split('\n').filter(Boolean);
       if (error?.signal) return resolve({ signal: error.signal, stdout, stderr });
       if (lines.length !== 1) return reject(Error(`expected one line, got: ${stdout}${stderr}`));

@@ -47,8 +47,8 @@ function outcome({ result, sent, error }) {
 
 class SetupQuestion {
   // `state` is what GET /state answers.
-  constructor({ file, state, lifecycle, webReadiness, accounts, pool, onAccountsSynced = () => {}, now = Date.now }) {
-    Object.assign(this, { file, state, lifecycle, webReadiness, accounts, pool, onAccountsSynced, now, questions: [], asked: new Map(), readable: true });
+  constructor({ file, state, lifecycle, webReadiness, accounts, pool, deviceBackfill, onAccountsSynced = () => {}, now = Date.now }) {
+    Object.assign(this, { file, state, lifecycle, webReadiness, accounts, pool, deviceBackfill, onAccountsSynced, now, questions: [], asked: new Map(), readable: true });
     try {
       const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (saved.schemaVersion !== 1 || !Array.isArray(saved.questions)) throw Error();
@@ -88,7 +88,9 @@ class SetupQuestion {
     if (!idle.length) throw refuse('account_busy', 409);
     const free = idle.filter(({ id }) => !(inPool(id).cooldownUntil > this.pool.now()));
     if (!free.length) throw refuse('account_cooling', 409);
-    return free.reverse().sort((a, b) => (this.asked.get(a.id) || 0) - (this.asked.get(b.id) || 0) || login(a.id).unchecked - login(b.id).unchecked)[0].id;
+    const prepared = free.filter(({ id }) => this.deviceBackfill?.preparation(inPool(id))?.state !== 'preparing');
+    if (!prepared.length) throw refuse('device_preparing', 409);
+    return prepared.reverse().sort((a, b) => (this.asked.get(a.id) || 0) - (this.asked.get(b.id) || 0) || login(a.id).unchecked - login(b.id).unchecked)[0].id;
   }
 
   // Nothing is awaited in here: two clicks at the same moment cannot both get through.
@@ -97,6 +99,8 @@ class SetupQuestion {
     if (same) return this.view(requestId, same);
     // Without the earlier clicks nobody can say that this one is new.
     if (!this.readable) throw refuse('storage_unavailable', 503);
+    const { reason, devicePreparation } = this.state();
+    if (devicePreparation?.state === 'preparing') throw refuse('device_preparing', 409);
     const running = this.active();
     if (running) {
       running.requestIds.push(requestId);
@@ -104,7 +108,6 @@ class SetupQuestion {
       return this.view(requestId, running);
     }
     if (this.lifecycle.draining) throw refuse('service_draining', 503);
-    const { reason } = this.state();
     if (reason && !['qualification_required', 'no_ready_account'].includes(reason)) throw refuse(reason, ['storage_unavailable', 'config_unreadable'].includes(reason) ? 503 : 409);
     const accountId = reason ? this.choose() : null;
     const question = { requestIds: [requestId], ...(accountId ? { state: 'running', reason: null } : { state: 'passed', reason: 'already_ready' }) };

@@ -167,14 +167,15 @@ test('Air enrollment follows runId, preserves commit receipt and cancels the exa
     async startForAccount(id, input) { assert.equal(input.authorizedRequestCount, 1); input.onStarted({ id: 'synthetic-run' }); return { runId: 'synthetic-run' }; },
     waitFor(id) { assert.equal(id, 'synthetic-run'); return new Promise(resolve => { finish = resolve; }); },
     cancel: id => cancelled.push(id),
+    getReport: id => { assert.equal(id, 'synthetic-run'); return { commitApplied: true, warnings: ['pool_sync_failed'] }; },
   });
   const pending = hooks.onEnrolled('synthetic-account');
   await Promise.resolve();
-  hooks.onCancelVerification('different');
-  hooks.onCancelVerification('synthetic-account');
+  assert.equal(hooks.onCancelVerification('different'), null);
+  assert.deepEqual(hooks.onCancelVerification('synthetic-account'), { completed: true, commitApplied: true, warning: 'pool_sync_failed' });
   assert.deepEqual(cancelled, ['synthetic-run']);
   finish({ status: 'succeeded', commitApplied: true, warnings: ['pool_sync_failed'] });
-  assert.deepEqual(await pending, { success: true, commitApplied: true, warning: 'pool_sync_failed', code: 'ok' });
+  assert.deepEqual(await pending, { success: true, commitApplied: true, warning: 'pool_sync_failed', code: 'ok', outcomeUnknown: false });
 });
 
 test('Air admin routes retain auth, exact run budget, eligibility and sanitized errors', async t => {

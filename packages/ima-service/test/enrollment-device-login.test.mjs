@@ -258,8 +258,9 @@ test('new sign-in: joining the library later keeps the same device and reads the
       assert.equal(result.state, 'completed'); assert.match(each.sessions[0], /TOKEN-A2/u);
       assert.equal(each.stored()[0].deviceInfo.uskey, 'USKEY-A'); assert.deepEqual(each.browsers[0].signings, ['UID-A']);
     } else {
-      assert.equal(result.state, next === 'other' ? 'failed' : 'waiting_for_membership');
+      assert.equal(result.state, next === 'other' ? 'identity_conflict' : 'waiting_for_membership');
       if (next === 'signed-out') assert.equal(result.authorizationStatus, 'login_expired');
+      else assert.equal(result.pending.reason, 'identity_unclear');
       assert.equal(each.accountDirectory.listAccounts().length, 0); assert.equal(fs.existsSync(each.file), false);
     }
   }
@@ -403,16 +404,21 @@ for (const [name, Directory] of [['classic', WebAgentAccountDirectory], ['AIR', 
       }
       each.accountDirectory._writeStore();
 
-      const preserved = ['available', 'auth_failed', 'disabled_by_admin'].includes(status);
+      const blocked = { disabled_by_admin: 'account_disabled', changed_library: 'other_library', check_failed: 'session_failed' }[status];
+      const preserved = status === 'available';
       const result = await each.login(person('A', { token: 'TOKEN-A2' }), { reauthAccountId: id },
-        { state: preserved ? 'completed' : 'failed' });
-      assert.equal(each.sessions.length, 1);
-      assert.equal(probes, preserved || status === 'check_failed' ? 0 : 1);
-      if (status === 'check_failed') {
+        { state: blocked === 'session_failed' ? 'verifying' : blocked ? 'identity_conflict' : preserved ? 'completed' : 'failed' });
+      if (blocked) {
+        if (blocked === 'session_failed') await until(() => each.manager.get(result.taskId).pending?.reason === blocked, blocked);
+        assert.equal(each.manager.get(result.taskId).pending?.reason, blocked);
+        assert.equal(each.sessions.length, status === 'check_failed' ? 1 : 0);
+        assert.equal(probes, 0);
         assert.match(each.accountDirectory.getPoolAccounts()[0].headers['x-ima-cookie'], /TOKEN-A;/u);
         assert.equal(each.stored().length, 0);
         return;
       }
+      assert.equal(each.sessions.length, 1);
+      assert.equal(probes, preserved ? 0 : 1);
       assert.equal(each.stored().length, 1);
       assert.match(each.accountDirectory.getPoolAccounts()[0].headers['x-ima-cookie'], /TOKEN-A2/u);
       if (preserved) {

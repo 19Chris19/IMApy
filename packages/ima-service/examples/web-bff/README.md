@@ -4,7 +4,7 @@
 
 ## 无凭据运行
 
-从仓库根目录执行 `node examples/web-bff/server.mjs`，打开 `http://127.0.0.1:4320/`。默认合成模式可以提问、追问、刷新恢复与停止，不会调用 IMA。
+在 `packages/ima-service` 目录执行 `node examples/web-bff/server.mjs`，打开 `http://127.0.0.1:4320/`。默认合成模式可以提问、追问、刷新恢复与停止，不会调用 IMA。
 
 ## 真实 Provider A
 

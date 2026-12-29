@@ -1,5 +1,7 @@
 # Generic QA Experience Candidate
 
+Current ask-page behavior and verification are recorded in [Ask page verification](ASK_PAGE_VERIFICATION.md).
+
 Change-ID: FEAT-20261009-PROVIDER-TASK-UI (extends UI-20261006-PROVIDER-QA)
 
 Current update: 2026-10-13 frontend work based on a1f82e9. The earlier candidate
@@ -41,7 +43,7 @@ No production service, credential, backend, admin, vendor or renderer-core chang
 
 ## Behavior
 
-- Main and embed load the same `qa-experience.js` and `qa-tasks.js` helpers before `client.js`.
+- The candidate main and embed pages used `qa-experience.js` and `qa-tasks.js` before their page controller.
 - Single-line composer: 56px capsule, 28px radius. A measurement-only hidden
   textarea detects wrapping; the interactive textarea is never replaced.
   Multiline text spans the full width above tools, with a 144px height ceiling.

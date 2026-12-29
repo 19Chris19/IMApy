@@ -2,7 +2,7 @@
 
 Windows 10/11、Node 22、已安装的 Chrome 或 Edge 是本次适配目标。本机回归在 macOS 执行；Windows CI 只核对本地文件、合成凭据和自有进程，不代表真实扫码、问答或长期维护已经验收。用户反馈的临时补丁成功不等于本 PR 已获真实验收。
 
-## 本次修复
+## 适配行为
 
 | 问题 | 修复 |
 | --- | --- |
@@ -43,7 +43,6 @@ node bin/ima.mjs status --profile personal --json
 
 ## 依据与验收范围
 
-- 原始 Windows 反馈只保留本机；本说明不包含用户登录态、真实材料、问题或历史。
 - [Node 22 文件系统说明](https://nodejs.org/docs/latest-v22.x/api/fs.html)：Windows 权限语义与 `fs.rm` 的有限重试。
 - [Windows ACL](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-acl?view=powershell-5.1)：按安全标识符校验访问授权。
 - [Windows 目录句柄](https://learn.microsoft.com/en-us/windows/win32/fileio/obtaining-a-handle-to-a-directory)：目录句柄不等同于普通文件句柄。

@@ -200,12 +200,21 @@ test('automatic enrollment never resolves identity ambiguity by account name, li
     if (scenario === 'unverified-existing') accountDirectory.getAccount('original').principalFingerprint = '';
     const before = fs.readFileSync(accountDirectory.storePath);
     try {
+      if (scenario === 'unverified-existing') {
+        await assert.rejects(manager.start({ name: 'new-synthetic', autoMatchExistingAccount: true }),
+          { code: 'enrollment_identity_blocked', accountName: 'original', action: 'delete_and_add' });
+        assert.deepEqual(fs.readFileSync(accountDirectory.storePath), before);
+        assert.equal(state.initCalls, 0);
+        continue;
+      }
       const { taskId } = await manager.start({ name: scenario === 'name-collision' ? 'original' : 'new-synthetic',
         autoMatchExistingAccount: true });
       await waitFor(() => Boolean(state.wake));
       state.auth = syntheticAuth(scenario === 'name-collision' ? 'synthetic-new' : 'synthetic-original'); state.wake();
       await waitFor(() => manager.get(taskId).state === 'identity_conflict');
       assert.deepEqual(manager.get(taskId).identityConflict.actions, ['cancel']);
+      assert.equal(manager.get(taskId).pending.reason, { 'name-collision': 'name_taken',
+        'library-mismatch': 'other_library', disabled: 'account_disabled' }[scenario]);
       await assert.rejects(manager.resolveIdentityConflict(taskId, { action: 'add', name: 'override' }), { statusCode: 409 });
       assert.deepEqual(fs.readFileSync(accountDirectory.storePath), before); assert.equal(state.initCalls, 0);
     } finally { await manager.shutdown(); }
@@ -221,12 +230,12 @@ test('local account-save failures do not tell the user to rescan or blame IMA ac
     const job = await manager.start({ name: 'synthetic-local-failure' });
     await waitFor(() => Boolean(state.wake));
     state.auth = syntheticAuth(); state.wake();
-    await waitFor(() => manager.get(job.taskId).state === 'failed');
-    const failure = manager.get(job.taskId).diagnostics.lastFailure;
-    assert.equal(failure.code, 'account_store_operation_failed');
-    assert.equal(failure.retryable, false);
-    assert.match(failure.message, /本机账号保存操作失败/);
-    assert.doesNotMatch(failure.message, /synthetic-private-detail|加入当前共享知识库后重新接入/);
+    await waitFor(() => manager.get(job.taskId).pending?.reason === 'session_failed');
+    const pending = manager.get(job.taskId);
+    assert.deepEqual(pending.pending.actions, ['retry', 'cancel']);
+    assert.equal(pending.result.login, 'not_saved');
+    assert.match(pending.detail, /本机账号保存操作失败/);
+    assert.doesNotMatch(pending.detail, /synthetic-private-detail|加入当前共享知识库后重新接入/);
     assert.deepEqual(accountDirectory.listAccounts(), before);
   } finally { await manager.shutdown(); }
 });
@@ -270,6 +279,13 @@ test('restore any account fails closed when identity is absent, ambiguous, or bo
     if (scenario === 'previously-disabled') accountDirectory.setDisabled('second', true, 'disabled_by_admin');
     const before = fs.readFileSync(accountDirectory.storePath);
     try {
+      if (scenario === 'unverified-existing') {
+        await assert.rejects(manager.start({ matchExistingAccount: true }),
+          { code: 'enrollment_identity_blocked', accountName: 'first', action: 'delete_and_add' });
+        assert.deepEqual(fs.readFileSync(accountDirectory.storePath), before);
+        assert.equal(state.initCalls, 0);
+        continue;
+      }
       const { taskId } = await manager.start({ matchExistingAccount: true });
       await waitFor(() => Boolean(state.wake));
       state.auth = syntheticAuth(scenario === 'unknown' ? 'unknown' : 'second'); state.wake();
@@ -452,31 +468,30 @@ test('conflict add waits for membership and concurrent continue uses captured au
   } finally { await manager.shutdown(); }
 });
 
-test('conflict duplicate identity fails without replacing credentials or duplicating capacity', async () => {
+test('conflict addition detects an existing identity and reuses its slot', async () => {
   const { manager, id, accountDirectory, original } = await conflictSetup();
   try {
     accountDirectory.upsertCapturedAccount({ id: 'existing', name: 'existing', knowledgeBaseId: 'web-kb-id',
       headers: syntheticAuth().headers });
-    const before = fs.readFileSync(accountDirectory.storePath);
+    const before = accountDirectory.getAccount('existing').secret;
     await manager.resolveIdentityConflict(id, { action: 'add', name: 'duplicate' });
-    assert.equal(manager.get(id).state, 'failed');
-    assert.equal(manager.get(id).diagnostics.lastFailure.code, 'duplicate_ima_identity');
-    assert.deepEqual(fs.readFileSync(accountDirectory.storePath), before);
+    assert.equal(manager.get(id).state, 'completed');
+    assert.equal(manager.get(id).matchedAccount, 'existing');
+    assert.notDeepEqual(accountDirectory.getAccount('existing').secret, before);
     assert.deepEqual(accountDirectory.getAccount('original'), JSON.parse(original));
     assert.equal(accountDirectory.listAccounts().length, 2);
     assert.equal(manager.jobs.get(id).pendingAuth, null);
   } finally { await manager.shutdown(); }
 });
 
-for (const action of ['cancel', 'expiry', 'failure']) {
+for (const action of ['cancel', 'expiry']) {
   test(`pending conflict ${action} clears private auth and browser without changing store`, async () => {
     let now = Date.now();
     const { manager, id, accountDirectory, storeBytes, fakeBrowser } = await conflictSetup({ now: () => now });
     try {
       if (action === 'cancel') await manager.cancel(id);
       else {
-        if (action === 'expiry') now += 60000;
-        else manager.clientFactory = () => ({ initSession: async () => { throw new Error('synthetic failure'); } });
+        now = manager.jobs.get(id).expiresAt;
         await manager.resolveIdentityConflict(id, { action: 'add', name: 'new' });
       }
       assert.equal(manager.get(id).state, action === 'cancel' ? 'cancelled' : 'failed');
@@ -488,19 +503,22 @@ for (const action of ['cancel', 'expiry', 'failure']) {
 }
 
 for (const interruption of ['cancel', 'expiry']) {
-  test(`conflict ${interruption} during session verification prevents late persistence`, async () => {
+  test(`conflict ${interruption} after save retains quarantined login without a late probe`, async () => {
     let now = Date.now(); let release; let entered;
     const ready = new Promise(resolve => { entered = resolve; });
     const setup = await conflictSetup({ now: () => now });
-    const { manager, id, accountDirectory, storeBytes } = setup;
+    const { manager, id, accountDirectory, original } = setup;
     manager.clientFactory = () => ({ initSession: () => { entered(); return new Promise(resolve => { release = resolve; }); } });
+    manager.onEnrolled = () => assert.fail('must not dispatch after interruption');
     try {
       const adding = manager.resolveIdentityConflict(id, { action: 'add', name: 'late' });
       await ready;
       if (interruption === 'cancel') await manager.cancel(id);
-      else now += 60000;
+      else now = manager.jobs.get(id).expiresAt;
       release(); await adding;
-      assert.deepEqual(fs.readFileSync(accountDirectory.storePath), storeBytes);
+      assert.deepEqual(accountDirectory.getAccount('original'), JSON.parse(original));
+      assert.equal(accountDirectory.getAccount('late').runtime.disabledReason, 'pending_enrollment_qualification');
+      assert.equal(manager.get(id).result.login, 'saved');
       assert.equal(manager.jobs.get(id).pendingAuth, null);
       assert.equal(manager.get(id).state, interruption === 'cancel' ? 'cancelled' : 'failed');
     } finally { await manager.shutdown(); }
@@ -516,8 +534,9 @@ test('unknown scanned identity fails closed and preserves original credentials',
     const { taskId } = await manager.start({ reauthAccountId: 'original' });
     await waitFor(() => Boolean(state.wake));
     state.auth = { headers: { 'x-ima-cookie': 'IMA-TOKEN=synthetic-no-uid', 'x-ima-bkn': '123' } }; state.wake();
-    await waitFor(() => manager.get(taskId).state === 'failed');
-    assert.equal(manager.get(taskId).diagnostics.lastFailure.code, 'ima_identity_unverified');
+    await waitFor(() => manager.get(taskId).state === 'identity_conflict');
+    assert.equal(manager.get(taskId).pending.reason, 'identity_unclear');
+    assert.deepEqual(manager.get(taskId).pending.actions, ['cancel']);
     assert.deepEqual(fs.readFileSync(accountDirectory.storePath), before);
     assert.equal(state.initCalls, 0);
   } finally { await manager.shutdown(); }
@@ -560,7 +579,7 @@ test('permission network failures do not assert non-membership; cancelling never
   await manager.shutdown();
 });
 
-test('QR enrollment keeps screenshot in memory and stores credentials only after session verification', async () => {
+test('QR enrollment keeps screenshot in memory and saves login for qualification', async () => {
   const { accountDirectory, fakeBrowser, manager, poolCalls, state } = makeManager();
   const started = await manager.start({ name: 'account-c' });
   await waitFor(() => manager.get(started.taskId).state === 'waiting_for_scan');
@@ -675,6 +694,80 @@ test('QR re-login replaces the original slot only after the same IMA identity ve
   assert.equal(accountDirectory.listAccounts()[0].name, 'Account C');
   assert.equal(state.initCalls, 1);
   assert.equal(poolCalls.length, 1);
+});
+
+test('Air bootstrap budget reaches both enrollment routes and allows one basic probe per new proof', async t => {
+  const express = require('express');
+  const { AsyncAccountDirectory } = require('../src/async-account-directory');
+  const { registerAdminRoutes } = require('../src/admin-routes');
+  const { registerAirAdminRoutes } = require('../src/air/admin');
+  const { createAirEnrollmentHooks } = require('../src/air/enrollment-hooks');
+  const { KnowledgeAgentQualificationManager, KnowledgeAgentQualificationReportStore } =
+    require('../src/air/knowledge-agent-qualification-job');
+  const requests = [];
+  const dir = makeTempDirectory();
+  const accountDirectory = await new AsyncAccountDirectory({ air: true, storePath: path.join(dir, 'accounts.json'),
+    keyPath: path.join(dir, 'accounts.key') }).initialize();
+  const { manager, state, tempDir } = makeManager({ accountDirectory });
+  t.after(async () => {
+    await manager.shutdown();
+    await accountDirectory.close();
+    for (const folder of [dir, tempDir]) fs.rmSync(folder, { recursive: true, force: true });
+  });
+  await accountDirectory.upsertCapturedAccount({ id: 'old-slot', name: 'Old synthetic slot', knowledgeBaseId: 'web-kb-id',
+    headers: syntheticAuth('synthetic-old').headers });
+  const qualification = new KnowledgeAgentQualificationManager({ accountDirectory, pool: manager.pool,
+    basicRunner: async ({ account, onRequest, beforeRequest }) => {
+      beforeRequest();
+      onRequest();
+      requests.push(account.id);
+      return { passed: true, requests: 1, terminals: 1, passedModes: 1,
+        knowledgeSources: 1, webSources: 0, unknownSources: 0, totalMs: 1 };
+    },
+    questionBank: { knowledge: 'Synthetic probe' },
+    reportStore: new KnowledgeAgentQualificationReportStore({ persist: false }),
+  });
+  Object.assign(manager, createAirEnrollmentHooks(qualification));
+  const app = express();
+  app.use(express.json());
+  const config = { webAgent: { sharedKnowledgeBaseId: 'web-kb-id' }, security: { adminToken: 'synthetic-enrollment' } };
+  registerAirAdminRoutes(app, { config, accountDirectory, manager: qualification });
+  registerAdminRoutes(app, { config, accountDirectory, enrollmentManager: manager });
+  const server = await new Promise(resolve => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+  const api = async (route, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/${route}`, {
+      method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(2000),
+      headers: { authorization: 'Bearer synthetic-enrollment', 'content-type': 'application/json' },
+      ...(body && { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, value: await response.json() };
+  };
+  const { value: boot } = await api('bootstrap');
+  const budget = boot.enrollment.qualification.authorizedRequestCount;
+  assert.equal(budget, 1);
+  const invalid = await api('enrollments', { matchExistingAccount: true, reactivateMatchedAccount: true,
+    confirmQualification: true, authorizedRequestCount: budget + 1 });
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(requests, []);
+  async function enroll(fields, identity) {
+    state.auth = state.wake = null;
+    const response = await api('enrollments', { ...fields, confirmQualification: true, authorizedRequestCount: budget });
+    assert.equal(response.status, 201, JSON.stringify(response.value));
+    const id = response.value.enrollment.taskId;
+    await waitFor(() => Boolean(state.wake));
+    state.auth = syntheticAuth(identity);
+    state.wake();
+    await waitFor(() => ['completed', 'failed'].includes(manager.get(id).state));
+    assert.equal(manager.get(id).state, 'completed', JSON.stringify(manager.get(id)));
+    return manager.get(id).account.id;
+  }
+  const added = await enroll({ name: 'New synthetic slot' }, 'synthetic-new');
+  assert.deepEqual(requests, [added]);
+  assert.equal(await enroll({ reauthAccountId: 'old-slot' }, 'synthetic-old'), 'old-slot');
+  assert.deepEqual(requests, [added, 'old-slot']);
 });
 
 test('captureAuthFromContext recognizes a compatible IMA account record outside the legacy storage key', async () => {
@@ -1033,7 +1126,7 @@ test('a login state is rejected when a confirmed QR screen changes to quick logi
   assert.equal(context.closed, true);
 });
 
-test('QR enrollment cancel and validation failure never add an account', async () => {
+test('QR cancellation before capture adds nothing; transient session failure retains a disabled login', async () => {
   const cancelled = makeManager();
   const started = await cancelled.manager.start({ name: 'account-d' });
   const result = await cancelled.manager.cancel(started.taskId);
@@ -1052,9 +1145,11 @@ test('QR enrollment cancel and validation failure never add an account', async (
   };
   failed.state.wake();
   await waitFor(() => failed.manager.get(failedStart.taskId).state === 'failed');
-  assert.equal(failed.accountDirectory.listAccounts().length, 0);
+  assert.equal(failed.accountDirectory.listAccounts().length, 1);
+  assert.equal(failed.accountDirectory.getAccount('account-e').runtime.disabledReason, 'pending_enrollment_qualification');
   assert.equal(JSON.stringify(failed.manager.get(failedStart.taskId)).includes('access-e'), false);
-  assert.equal(failed.manager.get(failedStart.taskId).diagnostics.lastFailure.code, 'knowledge_base_verification_failed');
+  assert.equal(failed.manager.get(failedStart.taskId).diagnostics.lastFailure.code, 'session_failed');
+  assert.equal(failed.manager.get(failedStart.taskId).result.login, 'saved');
 });
 
 test('QR enrollment refuses a previously enrolled IMA identity instead of creating a third slot', async () => {
@@ -1077,11 +1172,14 @@ test('QR enrollment refuses a previously enrolled IMA identity instead of creati
     },
   };
   setup.state.wake();
-  await waitFor(() => setup.manager.get(started.taskId).state === 'failed');
-  const failed = setup.manager.get(started.taskId);
-  assert.equal(failed.diagnostics.lastFailure.code, 'duplicate_ima_identity');
-  assert.match(failed.error, /已作为“account-primary”/);
+  await waitFor(() => setup.manager.get(started.taskId).state === 'identity_conflict');
+  const held = setup.manager.get(started.taskId);
+  assert.equal(held.pending.reason, 'identity_unclear');
+  assert.equal(held.pending.accountName, 'account-primary');
+  assert.deepEqual(held.pending.actions, ['cancel']);
+  assert.equal(setup.state.initCalls, 0);
   assert.equal(setup.accountDirectory.listAccounts().length, 1);
+  await setup.manager.shutdown();
 });
 
 test('QR enrollment rejects duplicate account names before opening a browser', async () => {

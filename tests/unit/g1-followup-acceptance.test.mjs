@@ -125,7 +125,7 @@ async function installedFollowup(f, { followup, firstSaved, firstWire, mutateCon
     '--no-audit', '--no-fund', '--update-notifier=false', '--prefix', prefix, '--cache', path.join(work, 'empty-cache'),
     '--userconfig', userConfig, '--globalconfig', globalConfig, artifact],
     { env: childEnv(f.directory,path.join(work,'npm-install-trace.json'),[root,os.homedir()]) });
-  const installRoot = path.join(prefix, 'node_modules/@ima-local/standalone'), proofFile = path.join(work, 'bundle-proof.json');
+  const installRoot = path.join(prefix, 'node_modules/imapy-service'), proofFile = path.join(work, 'bundle-proof.json');
   await fs.copyFile(path.join(installRoot, 'dist/build.json'), proofFile); await fs.chmod(proofFile, 0o600);
   for (const file of ['g1-followup-cli-child.mjs', 'g1-followup-acceptance.mjs']) await fs.copyFile(path.join(root, 'scripts/lib', file), path.join(work, file));
   await fs.copyFile(fileURLToPath(new URL('../helpers/g1-followup-cli-mock.mjs', import.meta.url)), path.join(work, 'mock.mjs'));

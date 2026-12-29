@@ -54,6 +54,23 @@ function lastAdminToggle(account) {
   return event ? `${event.type}:${event.at}` : '';
 }
 
+function enrollmentBinding(account) {
+  return { id: account.id, scope: account.knowledgeBaseId, principal: account.principalFingerprint,
+    createdAt: account.createdAt, secretTag: account.secret?.tag,
+    disabled: account.runtime.disabled, disabledReason: account.runtime.disabledReason,
+    adminToggle: lastAdminToggle(account) };
+}
+
+function sameEnrollmentBinding(expected, current) {
+  return Boolean(expected && current && Object.keys(current).every(key => expected[key] === current[key]));
+}
+
+function confirmedInvalidLogin(account) {
+  const runtime = account.runtime;
+  return runtime.disabledReason === 'auth_failed'
+    || (runtime.sessionValid === false && ['auth_expired', 'auth_rejected'].includes(runtime.lastCheckCode));
+}
+
 function defaultAccountStorePath() {
   return path.resolve(__dirname, '..', '..', '..', 'runtime', 'ima-web-agent-accounts.json');
 }
@@ -299,15 +316,29 @@ class WebAgentAccountDirectory {
       {
         eventType: 'account_captured',
         message: `Captured ${name} from browser login`,
+        ...(options.enrollmentId ? { meta: { enrollmentId: options.enrollmentId } } : {}),
       },
       { replace: Boolean(options.replace), requireQualification: options.requireQualification === true,
         prepareExplicitReactivation: internalOptions.prepareExplicitReactivation === true,
-        preserveReauthQualification: internalOptions.preserveReauthQualification === true },
+        preserveReauthQualification: internalOptions.preserveReauthQualification === true,
+        enrollment: Boolean(options.enrollmentId) },
     );
     if (runtimeEnvPath) {
       this.writeRuntimeEnvFile(id);
     }
     return sanitizeAccount(this.getAccount(id), { includeEvents: true });
+  }
+
+  enrollmentIdentityBlocker(accountId) {
+    const account = this.load().accounts.find(row => !row.principalFingerprint
+      && (!accountId || row.id === accountId || row.name === accountId));
+    return account ? { name: account.name } : null;
+  }
+
+  enrollmentIdentityDuplicate(accountId) {
+    const account = this.getAccount(accountId);
+    return Boolean(account?.principalFingerprint && this.load().accounts.some(other => other.id !== account.id
+      && other.principalFingerprint === account.principalFingerprint));
   }
 
   classifyCapturedIdentity(accountId, headers) {
@@ -340,6 +371,12 @@ class WebAgentAccountDirectory {
   addCapturedAccount(options = {}) {
     // Refresh before the synchronous uniqueness check and generation-guarded write.
     this.reload();
+    if (options.enrollment) {
+      if (this.enrollmentIdentityBlocker()) throw qualificationBindingChanged();
+      if (findAccountWriteTarget(this.load().accounts, options)) {
+        throw Object.assign(new Error('账号名称或标识已被使用'), { code: 'account_name_conflict', statusCode: 409 });
+      }
+    }
     if (!this._identityFingerprint(normalizeHeaders(options.headers))) {
       throw Object.assign(new Error('无法确认 IMA 身份，未保存账号'), {
         statusCode: 409, code: 'ima_identity_unverified',
@@ -354,7 +391,15 @@ class WebAgentAccountDirectory {
   }
 
   replaceCapturedAccount(accountId, options = {}, target) {
+    if (options.enrollmentExpected) this.reload();
     const existing = this._requireAccount(accountId);
+    if (options.enrollmentExpected && (
+      !sameEnrollmentBinding(options.enrollmentExpected, enrollmentBinding(existing))
+      || findAccountWriteTarget(this.load().accounts, existing)?.id !== accountId
+      || existing.knowledgeBaseId !== options.knowledgeBaseId
+      || existing.runtime.disabledReason === 'duplicate_ima_identity'
+      || (options.requireInvalidLogin && !confirmedInvalidLogin(existing))
+    )) throw qualificationBindingChanged();
     const headers = normalizeHeaders(options.headers);
     const nextFingerprint = this._identityFingerprint(headers);
     if (!existing.principalFingerprint || !nextFingerprint) {
@@ -386,6 +431,7 @@ class WebAgentAccountDirectory {
       refreshSkewMs: options.refreshSkewMs,
       refreshIntervalMs: options.refreshIntervalMs,
       source: options.source || 'admin-qr-reauth',
+      enrollmentId: options.enrollmentId,
       requireQualification: options.requireQualification === true,
       replace: true,
     }, target, { prepareExplicitReactivation: options.prepareExplicitReactivation === true,
@@ -688,6 +734,9 @@ class WebAgentAccountDirectory {
         ? existing.runtime.disabledReason : PENDING_QUALIFICATION;
       nextAccount.runtime.enrollmentQualificationRequired = true;
       nextAccount.runtime.webQualification = null;
+      if (options.enrollment && existing?.runtime.knowledgeAgentQualification) {
+        nextAccount.runtime.knowledgeAgentQualification = null;
+      }
     }
     if (existing?.runtime.disabledReason === 'disabled_by_admin' && !options.prepareExplicitReactivation) {
       nextAccount.runtime.disabled = true;
@@ -1156,6 +1205,9 @@ module.exports = {
   WebAgentAccountDirectory,
   defaultAccountStoreKeyPath,
   lastAdminToggle,
+  enrollmentBinding,
+  sameEnrollmentBinding,
+  confirmedInvalidLogin,
   qualificationBinding,
   assertQualificationBinding,
   saveQualification,

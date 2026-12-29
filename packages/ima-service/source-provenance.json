@@ -26,8 +26,8 @@
    "path": ".github/workflows/images.yml",
    "sourceSha256": "0b68028e6db0b7c6cc862c5c2907458ed421b54d21f19bb6e5c5ef8ba2408cff",
    "changed": true,
-   "sha256": "0270e4d280cbdfb7db2ac1e1fb868a72851bb85009f50cc90af901b3c7dadcf9",
-   "reason": "构建目录改为仓库根目录（存档，不执行）"
+   "sha256": "9444aaeb8eaeed324cc641df9487909e598b3b7b42c5cc08ad219054151c2298",
+   "reason": "构建目录改为仓库根目录（存档，不执行）；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": ".gitignore",
@@ -55,14 +55,14 @@
    "path": "README.md",
    "sourceSha256": "f2523990a821d8054639d5d80682a956b554e2debdba907c41f89ae3f45137dd",
    "changed": true,
-   "sha256": "e4847c29eccbbb53ac34400b2749fbaedc9269698c20ff9ea692161611837d62",
-   "reason": "按服务版现状重写：安装、管理页、调度规则、更新退回和验收边界"
+   "sha256": "4e519bf1981286b80245d027bcbf3bacd0b77ac4c7bd01cad5a50fc54431aaa6",
+   "reason": "按服务版现状重写：安装、管理页、调度规则、更新退回和验收边界；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "assets/readme/ASSETS.md",
    "sourceSha256": "ded208634a86ba0c2eeaff359dce9da0318b78a9df9108024aea0da6e72d445f",
    "changed": true,
-   "sha256": "fc48a62f811d09a0ad9c6d8644ee2d86871734c63b3b1254af9036142f6df780",
+   "sha256": "04293e29d47dbddcbdb80918691ec8e4325f50d8b465281cc0443208146a3b86",
    "reason": "登记新管理页截图的来源"
   },
   {
@@ -128,12 +128,15 @@
    "path": "docs/ACCEPTANCE_TESTING.md",
    "sourceSha256": "083f43cd2f8b9faa175ec9187870a7c8c5348ae2ab1ca23b469df25738345eed",
    "changed": true,
-   "sha256": "3bf63a6d8f27139fe2dec128792e6d73956f24fef90d23f917036cf3911d6ffb",
-   "reason": "更新 Node 安装命令；打包命令更新；移除旧批量演练或七题验证，保留单题和回退兼容"
+   "sha256": "788890909ff90857bf5ef8f8891b37f305215b4f896ed7987875ba7bf849040a",
+   "reason": "更新 Node 安装命令；打包命令更新；移除旧批量演练或七题验证，保留单题和回退兼容；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "docs/ACCOUNT_ENROLLMENT.md",
-   "sourceSha256": "d0adcbf95587c48888245b5e756afc133a5bed4c61c050eea9eb757f401caa84"
+   "sourceSha256": "d0adcbf95587c48888245b5e756afc133a5bed4c61c050eea9eb757f401caa84",
+   "changed": true,
+   "sha256": "9fd5bc0aa4a5587c3739f090f554a542a282eb7a9755490f3928edc7a0ad1d1a",
+   "reason": "写明扫码后保留登录、续办接口和更新时的处理"
   },
   {
    "path": "docs/ACCOUNT_MAINTENANCE.md",
@@ -212,7 +215,7 @@
    "path": "docs/DEPLOYMENT.md",
    "sourceSha256": "b0252011d41cb2cfcc3129e6edb85ca363950cd48693cf4ff0d531394e31c1c1",
    "changed": true,
-   "sha256": "ad4b36c342deb91cb44da3ad4d8dedb745e1f21a3823ebc15470fc8ef3bd2717",
+   "sha256": "f4013b3c6b4c020aa7740d11d59c2a3965979cd828d3e44eb4bf87d6f0250cb3",
    "reason": "加数据路径与首次启动说明，更新 Node 安装命令，去掉内部项目名；补运维命令；说明登录时保存设备信息；说明 deep-ask 转任务的开关；说明启动环境给的内部令牌；说明监听地址；说明默认设备保存、独立接入结果和重新登录；指向 Linux 三容器部署说明；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -272,7 +275,10 @@
   },
   {
    "path": "docs/QA_EXPERIENCE.md",
-   "sourceSha256": "35e07c3090bb2f06aec15d34be4c5cdb6413022e00be466aabad35dfa5f67174"
+   "sourceSha256": "35e07c3090bb2f06aec15d34be4c5cdb6413022e00be466aabad35dfa5f67174",
+   "changed": true,
+   "sha256": "d583494f3e96d4f79da7d290db63fd5e18eaa7b48bed0b3c9011a6e5efc43564",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "docs/SESSION_POOL_OPERATING_MODEL.md",
@@ -294,8 +300,8 @@
    "path": "docs/VERSIONED_IMAGES.md",
    "sourceSha256": "819f1adc65250daf1a436ba684f44eed3c5be54e8aa7b138a9d02ead11b9cc6d",
    "changed": true,
-   "sha256": "41eb99434a2a8c89f2f812e0aa1adba0e7e4e6635c2a5310fdfab96e384c65d7",
-   "reason": "更新 Node 安装命令；增加单独打包说明；带上 ima-login；单独安装包根目录带 module.json；指向 Linux 三容器部署说明"
+   "sha256": "73b133fc8325bf3888cf2bed52ca13bed5d26ebaf27b36974a6e484deb9e6273",
+   "reason": "更新 Node 安装命令；增加单独打包说明；带上 ima-login；单独安装包根目录带 module.json；指向 Linux 三容器部署说明；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "docs/WEB_AGENT_POOL_STRATEGY.md",
@@ -330,7 +336,10 @@
   },
   {
    "path": "examples/bot-adapter/README.md",
-   "sourceSha256": "279aae55a48935e4335da1268235769c3ca2c875f17a3e716f534bfd00dc0415"
+   "sourceSha256": "279aae55a48935e4335da1268235769c3ca2c875f17a3e716f534bfd00dc0415",
+   "changed": true,
+   "sha256": "a3f1fa9191080e5a19ee0b51b7b3a5fedef7bcd0c9a06b2705483b42d9856037",
+   "reason": "改正示例的运行目录"
   },
   {
    "path": "examples/bot-adapter/adapter.mjs",
@@ -344,7 +353,7 @@
    "path": "examples/web-bff/README.md",
    "sourceSha256": "2a8e9556b4bfe4bd43163504e86b80d35189365948fcdc34ad8cf351a67af0fa",
    "changed": true,
-   "sha256": "4d935125eb61edf747332b7f68101d2a88d4e5f2d2acc459b1a1e328bb0b7bc5",
+   "sha256": "f5f3270c3be38976cf2c83e636dda538d018a3539a4418f09a698bc4086281b8",
    "reason": "只修正链接或去掉品牌、内部项目名"
   },
   {
@@ -379,22 +388,22 @@
    "path": "package-lock.json",
    "sourceSha256": "150176abc15e34dd831b3e15e5aff30386782b2c7c9644726e89e981e5c139cf",
    "changed": true,
-   "sha256": "75bd8c466f5398bb65f396060bed997b377ce1a00964a187274037c69d494916",
-   "reason": "随 pdf-parse 移除其专用依赖，其余版本不变；补运维命令；版本号改为 0.9.0-alpha.3"
+   "sha256": "a81b20cd657352c4d84128f8d541deb6482c000d35ba0e64f0d1438ea206a974",
+   "reason": "随 pdf-parse 移除其专用依赖，其余版本不变；补运维命令；版本号改为 0.9.0-alpha.3；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "package.json",
    "sourceSha256": "106841d1031acd73095b92b9abcb222dca634637ecc0fbbcca84f6acf563f2ca",
    "changed": true,
-   "sha256": "8fda9c53f66f28521194e7078be95675c754f466718be5712736d54f31040578",
-   "reason": "去掉旧检索的依赖和命令，禁止误发布到 npm，更新仓库地址；去掉内核副本，增加单独打包命令；补运维命令；版本号改为 0.9.0-alpha.3；登记核心更新器命令"
+   "sha256": "e8a8d94c2edb620d692a361be890d2117c2a80728d6929b1cc7dea9570017aea",
+   "reason": "去掉旧检索的依赖和命令，禁止误发布到 npm，更新仓库地址；去掉内核副本，增加单独打包命令；补运维命令；版本号改为 0.9.0-alpha.3；登记核心更新器命令；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "provider-a-server.js",
    "sourceSha256": "31825a5e68d89ef9a2e1052c7488d1dd563ac7c0c22aa14b2b484b10c4aa9793",
    "changed": true,
-   "sha256": "b317e7f0024b7e50e8106fbebd3c47cd2383aab927573399ee55a1b546810766",
-   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录；模型范围调度、登录拒绝停派及账号健康证据；接入核心更新管理接口；账号和任务双向查询及收据清理；服务启动读取容量实测旁文件；记录服务生命周期、账号事件和回执清理；移除旧批量演练或七题验证，保留单题和回退兼容；接入模型列表串行读取，并随服务停止及恢复暂停和继续"
+   "sha256": "f883176a4007001d86144f1b0ead69ca62c3b4e47ab515a1b68eaf64a8976c61",
+   "reason": "启动前检查绝对路径和账号库；首次建库后清除新安装登记；补运维命令；登录开关打开时建立设备信息存储；启动时读取续期标记；按设置监听；识别还没填知识库 ID 的新安装；启动途中可以取消；启动途中可以取消；作为本地模块时挂上装机引导接口，停止时取消其登录；模型范围调度、登录拒绝停派及账号健康证据；接入核心更新管理接口；账号和任务双向查询及收据清理；服务启动读取容量实测旁文件；记录服务生命周期、账号事件和回执清理；移除旧批量演练或七题验证，保留单题和回退兼容；接入模型列表串行读取，并随服务停止及恢复暂停和继续；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "public/admin-legacy.css",
@@ -438,7 +447,7 @@
   {
    "path": "public/admin.html",
    "sourceSha256": "e6ec0fb9c4c94df1e7e18d45c6be94817a619da9ca19b95f213bc414845a6d4b",
-   "sha256": "0c696aef83489522e8256380a837c907940f16273fef18c756544003a28c1f4c",
+   "sha256": "d6587efda526154803f8a9aa98f14948ca6c98a1c345128a6a9c4e4d9fa3557d",
    "changed": true,
    "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
@@ -455,7 +464,10 @@
   },
   {
    "path": "public/answer-renderer.js",
-   "sourceSha256": "518d39ad3842bfc0efc7ad4168be79ed99f66908d7491524412f57f81d7ddbfe"
+   "sourceSha256": "518d39ad3842bfc0efc7ad4168be79ed99f66908d7491524412f57f81d7ddbfe",
+   "changed": true,
+   "sha256": "b2ecafc1b398b8be6411c1d1da9dceea34b8ff21ce701a161d04b1340fb01030",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/chat-controls.css",
@@ -463,7 +475,10 @@
   },
   {
    "path": "public/chat-controls.js",
-   "sourceSha256": "ef5f25b953612a779e56700782c567b9928c2f86c62048bedc491cf61b09e105"
+   "sourceSha256": "ef5f25b953612a779e56700782c567b9928c2f86c62048bedc491cf61b09e105",
+   "changed": true,
+   "sha256": "742df014c6d1b5eb18bb56bebab69f1ca472624b3b55ae93a67bd9f74186ead6",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/chat-presentation.css",
@@ -471,19 +486,24 @@
   },
   {
    "path": "public/chat-presentation.js",
-   "sourceSha256": "bcb44ee0384e78ecdb8cd80dc042a2c26774a3d3ce10eb10532682f04e0a074e"
-  },
-  {
-   "path": "public/client.js",
-   "sourceSha256": "f93d7feee63699a6759072bcb4c22679dbfdaf6359e418d357f17295c619c4ca"
+   "sourceSha256": "bcb44ee0384e78ecdb8cd80dc042a2c26774a3d3ce10eb10532682f04e0a074e",
+   "changed": true,
+   "sha256": "efa00aa2d1105d9947c8b11a67d82c54da5320561189a9abf1b46915ce81ab35",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/embed.html",
-   "sourceSha256": "af9ef78ce35d9a406b1cda83fa1d7b31bbe2c8862da62c3f0631d6fe13244995"
+   "sourceSha256": "af9ef78ce35d9a406b1cda83fa1d7b31bbe2c8862da62c3f0631d6fe13244995",
+   "changed": true,
+   "sha256": "d6b6ed620d3dd582fdccfc64d8d54a76cd23928ee1edb7d054de2bf5fb61db0b",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/index.html",
-   "sourceSha256": "85ab76b0afc048732c649bca4604da9e0256e305ea44ac34cd9b2d96e89ea6c4"
+   "sourceSha256": "85ab76b0afc048732c649bca4604da9e0256e305ea44ac34cd9b2d96e89ea6c4",
+   "changed": true,
+   "sha256": "e1220c01c15326980afae65cc7cc56e02dc31dfe2d4947970e03bd226733ff35",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/model-picker.css",
@@ -491,7 +511,10 @@
   },
   {
    "path": "public/model-picker.js",
-   "sourceSha256": "ea255b0a79e5447a1eb095efbcc50b508ca897092b7157cc342629c3e29767db"
+   "sourceSha256": "ea255b0a79e5447a1eb095efbcc50b508ca897092b7157cc342629c3e29767db",
+   "changed": true,
+   "sha256": "00bc8dafab9f68b819f599bce565c665fd9b90d3a016610e200edd7f369c0fe1",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/model-policy-admin.js",
@@ -522,11 +545,17 @@
   },
   {
    "path": "public/qa-experience.js",
-   "sourceSha256": "016d83c143580f13c095ebcd73e34ec82af8170692ec75ce79e5c4225417497a"
+   "sourceSha256": "016d83c143580f13c095ebcd73e34ec82af8170692ec75ce79e5c4225417497a",
+   "changed": true,
+   "sha256": "e7e74cc3831f080cfacae2dde225759c17ba6c64b9a5f3ddf9c7eeb5a80cd6d1",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/qa-tasks.js",
-   "sourceSha256": "5ed34177506245e7d9e231d0ff1af6bce077f098594651552dda5f7eaec72294"
+   "sourceSha256": "5ed34177506245e7d9e231d0ff1af6bce077f098594651552dda5f7eaec72294",
+   "changed": true,
+   "sha256": "0d6e611bc9c429fe4eae02e3892f9e3649c4ef89b58cd86caf780ad0ffcd8c45",
+   "reason": "换成新提问页，保留原地址、接口和恢复规则"
   },
   {
    "path": "public/styles.css",
@@ -586,7 +615,10 @@
   },
   {
    "path": "scripts/check-mobile-ui.mjs",
-   "sourceSha256": "a6ac165e331de4227ac70630f4f21c53b2dae73a7b316b90f56a7624f8736890"
+   "sourceSha256": "a6ac165e331de4227ac70630f4f21c53b2dae73a7b316b90f56a7624f8736890",
+   "changed": true,
+   "sha256": "65e87477b20402d10f347e4ad81c3a3c59ffb347ab6997989e7c87f5196fda3d",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "scripts/check-onboarding-helper.mjs",
@@ -651,7 +683,10 @@
   },
   {
    "path": "scripts/release-version.cjs",
-   "sourceSha256": "ef00a18a8d7f005b8d29a2cacd1fbf7642f85a0fa53b627fb933f9db44ec4793"
+   "sourceSha256": "ef00a18a8d7f005b8d29a2cacd1fbf7642f85a0fa53b627fb933f9db44ec4793",
+   "changed": true,
+   "sha256": "1ba20c53ad2324cf2de46b6b9da0f5967100d373433aec91177fa8ec99bd5343",
+   "reason": "统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "scripts/seal-legacy-runtime-exports.mjs",
@@ -664,7 +699,7 @@
    "path": "scripts/setup-provider-a.mjs",
    "sourceSha256": "0936785ea35e274664860ffd120f02bc51d6a09dd583a0c54f2f68967692a22e",
    "changed": true,
-   "sha256": "8f1207e8285cb20a610747122b7fdaf18a14e304b212da8e33266729b2ca2894",
+   "sha256": "b84efecec7cadf050f2b254b66956f79e5b32fdf421fca42dd0f873ddeb6ea86",
    "reason": "区分 Docker 与 Node 安装，写绝对路径并登记新安装"
   },
   {
@@ -759,7 +794,7 @@
    "path": "src/admin-routes.js",
    "sourceSha256": "05bb1ab1d36a30957e12106c3a5e0bec3a013a0d662e2e79a96f865988a840f2",
    "changed": true,
-   "sha256": "80d691002a6dcfc4262b9cd325d17ccab53cfaafeff1eab7c55aa4d5dda58ba3",
+   "sha256": "30f5362d66bc7cffb51d797b20b2ada8fd06650faa16b908841eeb4f33e42e35",
    "reason": "开关打开时，删除账号一并删除它的设备信息；续期未确认只看标记，不写进账号库；接入只读管理看板及二维码禁缓存；接入时区参数；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；替换为有序兜底管理接口和指定账号试答；管理员容量实测 HTTP 接口；管理员服务历史接口；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -776,7 +811,7 @@
   {
    "path": "src/air/admin.js",
    "sourceSha256": "69c5e810c5538100f3d84374cac465b3f51da09b9bf54a3ee811b9a70910a8b5",
-   "sha256": "253804d49194204b2057538e6ebcda7e20089ea0015ad42730f7bf74f59a64a1",
+   "sha256": "cb985e8f1f8d05461b344a81b3486f4f096f2af9617626dc735ed5a88313faf8",
    "changed": true,
    "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
@@ -790,7 +825,10 @@
   },
   {
    "path": "src/air/enrollment-hooks.js",
-   "sourceSha256": "b315f7f53b482d69729f363885492a1d4ef782a8e91258982ac4fc823bc837aa"
+   "sourceSha256": "b315f7f53b482d69729f363885492a1d4ef782a8e91258982ac4fc823bc837aa",
+   "changed": true,
+   "sha256": "510a828404060efe9fa1148e9a98ae45508cc91db564f2af2dfaf9c0f4bcd8ec",
+   "reason": "扫码取消时按同一次试答的回执报告结果，不重发"
   },
   {
    "path": "src/air/ima-client-identity.js",
@@ -800,7 +838,7 @@
    "path": "src/air/ima-first-party-client-context.js",
    "sourceSha256": "165a74bb43ffeef57b3ee4c07986205595dffd3d17ab61a664660fb661112806",
    "changed": true,
-   "sha256": "b6cf50bb93bc9ee5cd045511c035dc3fdf04c0be3950b27dd54575a3cad8fec8",
+   "sha256": "0ce7292349d50ccd3d6ba49347b5c1b0ffae66397307ec07f54e83c6dce35476",
    "reason": "复用扫码设备提取，兼容官网新版模块与聊天资源地址"
   },
   {
@@ -869,8 +907,8 @@
    "path": "src/app.js",
    "sourceSha256": "944668fb82dd3f977cef5fd383cbade59229fe867749ad69ff68d42da6ca298a",
    "changed": true,
-   "sha256": "223642a7b64386d06e0658e3af4afe284e528d49061426f4e9f2ed2d2707eb3a",
-   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态；普通提问到达即暂停容量实测探针；支持网站任务调度和原 Session 续接的合成验收；存储恢复通知传给历史记录；服务端回答清理、助手身份和问答发送证据。；移除旧批量演练或七题验证，保留单题和回退兼容"
+   "sha256": "30cef5380d2b56c90466e906235175286434b603446c6aa2f53112bef31095d9",
+   "reason": "额度错误分类改从 openapi-quota-error.js 引用，逻辑不变；补运维命令；开关打开时 deep-ask 经持久任务执行，响应由原处理函数写出；还没填知识库 ID 时拒绝提问和添加账号；只放行三个核心更新 POST，由核心更新路由鉴权；兜底账号的网页问答、知识库资格或运维证据；普通持久任务复用流式完成流程交付找回的答案；普通任务调度按路线记录限流和授权状态；普通提问到达即暂停容量实测探针；支持网站任务调度和原 Session 续接的合成验收；存储恢复通知传给历史记录；服务端回答清理、助手身份和问答发送证据。；移除旧批量演练或七题验证，保留单题和回退兼容；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "src/application-identity.js",
@@ -928,8 +966,8 @@
    "path": "src/config.js",
    "sourceSha256": "8f821357be449629927cf98498dd31a7b053d690d675941b5710df1e00eebf5c",
    "changed": true,
-   "sha256": "671369f8f9f527037f895636fdff7e5bf70c0acf0e490227b5eeb47a0ebaaf03",
-   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关；内部令牌可由启动环境给出；新增监听地址设置；模型范围调度、登录拒绝停派及账号健康证据；默认启用弹性调度；配置设备文件时默认保存设备信息；移除旧批量演练或七题验证，保留单题和回退兼容"
+   "sha256": "69f057255f5beff4ae2e170f5b5aa4e9a565dcda0bb73e32d70a98b7c38dc243",
+   "reason": "新增默认关闭的登录开关，缺设备文件路径时拒绝启动；新增默认关闭的 deep-ask 转任务开关；新增默认关闭的续期先记录再发出开关；内部令牌可由启动环境给出；新增监听地址设置；模型范围调度、登录拒绝停派及账号健康证据；默认启用弹性调度；配置设备文件时默认保存设备信息；移除旧批量演练或七题验证，保留单题和回退兼容；无显示会话的 Linux 默认使用后台扫码浏览器，保留显式模式。"
   },
   {
    "path": "src/conversation-store.js",
@@ -940,7 +978,10 @@
   },
   {
    "path": "src/durable-qa-failure.js",
-   "sourceSha256": "df9d83630d18c33ee1aef1e197edff84147f7861ffc2a3c27aa3c1b8c5a184e7"
+   "sourceSha256": "df9d83630d18c33ee1aef1e197edff84147f7861ffc2a3c27aa3c1b8c5a184e7",
+   "changed": true,
+   "sha256": "381eb1ec26b2f36d9b69002cc5ea008ea870bfac8d4c070e4d685b95600ae709",
+   "reason": "分开记录派题失败的真实原因，只输出固定代码"
   },
   {
    "path": "src/durable-qa-jsonl.js",
@@ -1032,22 +1073,22 @@
    "path": "src/ima-web-agent-client.js",
    "sourceSha256": "989baeba9391d21a837cc70f6e04bcaf6f6dc4ba70c2a4cb8fd3758f84042630",
    "changed": true,
-   "sha256": "9bb54e7c90b8374e48e92d0248ecc96f94e51f6013192ad99c08f6ed489bd6df",
+   "sha256": "054551269de1afc944aa306e162ca825613124562de6fdad981defb6ce42da6d",
    "reason": "续期先记录再发出；区分明确拒绝和结果不明；模型范围调度、登录拒绝停派及账号健康证据；服务端回答清理、助手身份和问答发送证据。"
   },
   {
    "path": "src/ima-web-agent-pool.js",
    "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703",
    "changed": true,
-   "sha256": "d7f89fc673ac626ef9d5f38f97a320bb82c7799e9c919641567d77542432605a",
+   "sha256": "031aa17bae77382e3164a131fa5de70efa996b566c0f2fb8a0e0a1f4a066bcb7",
    "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；提供按现有优先顺序排列的调度路线及指定路线名额；普通任务切换账号、明确区分休息和忙碌；按兜底顺序派题并保留一个实测名额；实测结果立即生效并保留全局容量限制；支持网站任务调度和原 Session 续接的合成验收；集中判断知识库和网站用途的账号状态；服务端回答清理、助手身份和问答发送证据；复用现有登录检查状态来处理模型列表鉴权失败"
   },
   {
    "path": "src/imapy-kernel.js",
    "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
    "changed": true,
-   "sha256": "293f5e44707ded5afac73b32edea89632c303e0fb62a30adf07787dff32e454a",
-   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识；普通任务按官方默认模型选择及查询全部候选路线；保存和应用两个有顺序的兜底账号；实测账号在实际发出问答前保持启动间隔；支持网站任务调度和原 Session 续接的合成验收；网站默认模型状态和路由复用同一设备与模型条件；模型目录核对时间和状态变化通知；服务端回答清理、助手身份和问答发送证据；串行读取模型列表并记录失败原因、等待与恢复"
+   "sha256": "9100a9674541b6e86c9ea5535d4b71eb203239a73b59f9c4599d7244fceeb64f",
+   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识；普通任务按官方默认模型选择及查询全部候选路线；保存和应用两个有顺序的兜底账号；实测账号在实际发出问答前保持启动间隔；支持网站任务调度和原 Session 续接的合成验收；网站默认模型状态和路由复用同一设备与模型条件；模型目录核对时间和状态变化通知；服务端回答清理、助手身份和问答发送证据；串行读取模型列表并记录失败原因、等待与恢复；同账号同凭据世代短时复用 SDK 验证的知识库凭证，在使用后临期刷新"
   },
   {
    "path": "src/internal-ask-idempotency.js",
@@ -1124,12 +1165,15 @@
    "path": "src/release-metadata.js",
    "sourceSha256": "572bc8747822053f405821dc69f94146a5c65f045cf623c35bc967a45504360c",
    "changed": true,
-   "sha256": "a9352e365804064e818c086494eb7264062b022cfcf7ecf06cf985e143a86a51",
-   "reason": "单独包里也能给出提交号"
+   "sha256": "298ccf1789cf934c31d258da4e31925896f8025bd4af97e24748fafe078875a8",
+   "reason": "单独包里也能给出提交号；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "src/runtime-env.js",
-   "sourceSha256": "4a3d7980da35a80ea38f8952849c8ebff8c5a1e90b116a24b00e886f2a734084"
+   "sourceSha256": "4a3d7980da35a80ea38f8952849c8ebff8c5a1e90b116a24b00e886f2a734084",
+   "changed": true,
+   "sha256": "7daef7ebcc60e62eeec5da41ba7f2a1daaf7d946b5f4022f00932ded9ec5de00",
+   "reason": "记下管理密码来自哪个配置文件"
   },
   {
    "path": "src/shared-kb-target.js",
@@ -1161,27 +1205,30 @@
   },
   {
    "path": "src/task-transport.js",
-   "sourceSha256": "6c711ae982fb8b0085f613244839ca63988888775c8d443174338c381751e136"
+   "sourceSha256": "6c711ae982fb8b0085f613244839ca63988888775c8d443174338c381751e136",
+   "changed": true,
+   "sha256": "260f7b1883e2ff828c1c30a791b8f1cf763c80f47ff9bcd7db6724f862f49c69",
+   "reason": "复用刚用过的连接，缩短发问前准备"
   },
   {
    "path": "src/web-agent-account-directory.js",
    "sourceSha256": "295bd0b4041cc45fbe8788bd1bdbd0ba3d39de1ebf4c56b8962fdb9e028158c4",
    "changed": true,
-   "sha256": "8fe55867d6b491ba1ed549468fb0aae4fc6638ad2830e1e714576f92deafaf66",
+   "sha256": "8ed9d4fb40fdce399eee4fe9e74b03dea5e334fda803843dd9a304c59da6f55b",
    "reason": "模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；同一账号同一库重新登录时在同一事务保留有效资格"
   },
   {
    "path": "src/web-agent-enrollment.js",
    "sourceSha256": "278ec1d5e4587ff4398066a3b3c00982e4c7413158df57f883a38a98e0dca26b",
    "changed": true,
-   "sha256": "31bb1d94f5989c1b7875f45cb061cf359f6a8ee897f6a1b850a518b2f5b307c0",
+   "sha256": "e3fb3c880c21ce94d679baef618fab2583a30b160546841c9fdb3a6d72b07444",
    "reason": "开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；新登录可保存设备信息；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；开关打开时用 ima-login 抓取并保存设备信息，旧登录不变；开关打开时，尚未保存的登录不续期；引导接口可跟随进度、不发起测试提问，并等浏览器收干净；增加扫码步骤、二维码版本及安全失败代码；分别报告登录、知识库资格与网站结果，保留有效的原资格；以接入任务编号归属设备和资格事件；在 Linux 的后台接入启用 Chromium 沙箱；扫码结果保留设备读取与保存原因，网站列表在后台读取"
   },
   {
    "path": "src/web-readiness.js",
    "sourceSha256": "412607906da152143c38a5e56dadc297bfc3b9cf88bc0d746564b88e882852ff",
    "changed": true,
-   "sha256": "605842af2ad398694241b3838ea8ff302441225a4208e6e1c8a6d7f386afa651",
+   "sha256": "4c8a546d438a44bf310c375bb64242e453562ca7bca793f8fefb1a2532c1a42b",
    "reason": "续期未确认算需要重新登录；验证时可告知问题是否已发出、因何结束，供引导接口判断，返回不变；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；正常启动间隔报告忙碌，休息与未验收仍不可用；同源判断用于知识库、网站的可用账号和容量；记录资格验证结果"
   },
   {
@@ -1224,16 +1271,22 @@
    "path": "test-support/imapy-upstream.mjs",
    "sourceSha256": "367b4aea1b00245afb5c2285ea981e4c8bc9ff00c16cba4db5c6150983c1b752",
    "changed": true,
-   "sha256": "de3792572b4baaa1552cc4d6666a7c22d692d3c287e3b66d45b2af80c8e9a13a",
+   "sha256": "60aa1c5e1571c21bf99e6c685252151d49c2b8da21b7f60f76a935e6a3a856ca",
    "reason": "复用模型、会话、流式答复和历史模板搭建本机 HTTP 故障测试"
   },
   {
    "path": "test-support/mobile-ui-checks.mjs",
-   "sourceSha256": "a60d146a7aad8c378c0aeb5f2c1fb2da64d96cc37c3143346a975d9791143b39"
+   "sourceSha256": "a60d146a7aad8c378c0aeb5f2c1fb2da64d96cc37c3143346a975d9791143b39",
+   "changed": true,
+   "sha256": "975786da379ac12cd6211e24593e9a6b8452492d03080104c5e54f641b5719f1",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test-support/mobile-ui-fixture.mjs",
-   "sourceSha256": "0e2bc2b7365c24a0f21990a3d05d8aa292b3a525d5d9e753b4272626f71415fc"
+   "sourceSha256": "0e2bc2b7365c24a0f21990a3d05d8aa292b3a525d5d9e753b4272626f71415fc",
+   "changed": true,
+   "sha256": "eb9f484e967fce2e839668e136e27584c18d032e922315397d27409397da46fc",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test-support/mobile-ui-page.js",
@@ -1252,11 +1305,17 @@
   },
   {
    "path": "test-support/recovery-ui-checks.mjs",
-   "sourceSha256": "67bcb3f5e08bc04747b95bdc2a1a3b5c70b1c38502fc3c2c170018a2ab023886"
+   "sourceSha256": "67bcb3f5e08bc04747b95bdc2a1a3b5c70b1c38502fc3c2c170018a2ab023886",
+   "changed": true,
+   "sha256": "d057ad63e696f2fcf46e1f032fdac13a554675b648f6c1e2f464699900bb540e",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test-support/recovery-ui-fixture.mjs",
-   "sourceSha256": "c418856f6886ee139c39b4950048213abd20e0aff3068aad044adad0546ee333"
+   "sourceSha256": "c418856f6886ee139c39b4950048213abd20e0aff3068aad044adad0546ee333",
+   "changed": true,
+   "sha256": "8de5dc6b2de9ba83eb7bf2ab9ef63faa23f15d97004750e69b3b8fad313c0be1",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test-support/source-preview-ui-worker.cjs",
@@ -1304,7 +1363,7 @@
    "path": "test/air-admin-consent.test.js",
    "sourceSha256": "4797e448931261bd0ff7c8f71f5f280b61a42f4adfad5606d694c76733e25991",
    "changed": true,
-   "sha256": "eb82f5b0a4c4a89187592d4eb0963c9420e52552689b93c2af354f003611fa73",
+   "sha256": "fde3c74ac59f2194f04b54693ebce20ead2e77183220c68c7937c8d918132ad0",
    "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope.；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -1349,15 +1408,15 @@
    "path": "test/air-runtime.test.js",
    "sourceSha256": "cefae1daa14fdcab1661d97d74a8c8458536f3ac206a898ee69e2a1e439e99f0",
    "changed": true,
-   "sha256": "d322a08bac6f64197699e417a6a57ba895c38d7e2c6b3aeabbd0e628e69790ee",
+   "sha256": "c8bb203977b6f81567bfef851f2ca55b628f1223a4d77d5a96417a107258eb8c",
    "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope.；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
    "path": "test/air-startup-acceptance.test.js",
    "sourceSha256": "fddf5e17779c43bf954a328c6e1b7a809531ca95b0ba1bc8f28e139f75c91e34",
    "changed": true,
-   "sha256": "2e42a8e06bec2d253eae4cbbaddbc25ecc971640379256302ae6e8868a79fc48",
-   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口；镜像与单独安装的布局带上 ima-login；带上 ima-dispatch；按默认启动间隔检查五个账号重新可用；移除旧批量演练或七题验证，保留单题和回退兼容"
+   "sha256": "a9950ee0ff2327a37338e04eab688955b49bcc32fe24673e779778963593efe8",
+   "reason": "合成环境先登记新安装；文件清单包含尚未加入 git 的文件；增加镜像目录和单独包两种布局；镜像增加命令入口；镜像与单独安装的布局带上 ima-login；带上 ima-dispatch；按默认启动间隔检查五个账号重新可用；移除旧批量演练或七题验证，保留单题和回退兼容；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "test/answer-markdown.test.js",
@@ -1423,8 +1482,8 @@
    "path": "test/bot-knowledge-imapy.test.js",
    "sourceSha256": "e99b46829b4ce636a96ffea0da0c3103f813610670f76faa71445ba53d12a8cc",
    "changed": true,
-   "sha256": "6a7dc217baae3730d643c59b2a02d7d7b2ef963b5795f6ff6631079a8098049d",
-   "reason": "兜底账号的网页问答、知识库资格或运维证据"
+   "sha256": "54077e69bafc1f2a7b1cf229b3bc2a6bdecce88410056443c7bcc4b3b9801fdc",
+   "reason": "兜底账号的网页问答、知识库资格或运维证据；合成验证撤权后库凭证命中只会带来一次被拒的提问"
   },
   {
    "path": "test/bot-mount.test.js",
@@ -1462,11 +1521,17 @@
   },
   {
    "path": "test/client-answer-flow.test.js",
-   "sourceSha256": "fc27f13e34ce23bc8aedc46baf6706122b86a999c03fd7d3590fd3f013f23e97"
+   "sourceSha256": "fc27f13e34ce23bc8aedc46baf6706122b86a999c03fd7d3590fd3f013f23e97",
+   "changed": true,
+   "sha256": "e6b97851c6ee0ee57ef18230dfbd2db54989e0b65785a0d549437f354e2b9602",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test/client-durable-tasks.test.js",
-   "sourceSha256": "9b27cdf77fa64afde532531e2ab89783f21a3d2fdb8c39e643ffe887e10c31c7"
+   "sourceSha256": "9b27cdf77fa64afde532531e2ab89783f21a3d2fdb8c39e643ffe887e10c31c7",
+   "changed": true,
+   "sha256": "a695e9c350f99df9b702300c2a94a7022482eb23083963fced3d74832af16a7a",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test/concurrency-probe.test.js",
@@ -1478,9 +1543,9 @@
   {
    "path": "test/config.test.js",
    "sourceSha256": "398b4981503803d6b566f41479b879cfb5dbda5345306992426dcd127d99565b",
-   "sha256": "faba0747131ae96ce46250c6de368df601ae6e64b2856a85c0688bc334120eac",
+   "sha256": "da92ccad045692ca69e315de2a24a101de8225240571806f4097542fb077e689",
    "changed": true,
-   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
+   "reason": "移除旧批量演练或七题验证，保留单题和回退兼容；覆盖 Linux 无显示会话、桌面显示和显式扫码模式。"
   },
   {
    "path": "test/context-reference-sources.test.js",
@@ -1495,7 +1560,10 @@
   },
   {
    "path": "test/credential-generation.test.js",
-   "sourceSha256": "bd0cba5c66af87349f751c6cdb30ca26fdf5f9c7428f6738a1f6afafd3f154a4"
+   "sourceSha256": "bd0cba5c66af87349f751c6cdb30ca26fdf5f9c7428f6738a1f6afafd3f154a4",
+   "changed": true,
+   "sha256": "ecf85fba8e83853bbcc6b311b4cdac112fc78379812814d9c48f38582ff700d1",
+   "reason": "保存失败改为保留登录并可重试，断言随之更新"
   },
   {
    "path": "test/durable-pair-retention.test.js",
@@ -1543,7 +1611,7 @@
    "path": "test/enrollment-cancellation.test.js",
    "sourceSha256": "13f106b36dfec4ce29a7c7b65e1e4dd69a48eedf2efdd668b16eaa37e84fa6de",
    "changed": true,
-   "sha256": "0a8b54661a594fc426b01ba853938fc91004cd26f1cb3a9e1b2694f29ea6b063",
+   "sha256": "a7ba3cc90784890878dc0082109d30b298fbc8cb726d214a2a36a2667cb93c6c",
    "reason": "验证资格检查结束时取消仍保留取消状态"
   },
   {
@@ -1601,7 +1669,10 @@
   },
   {
    "path": "test/imapy-kernel.test.js",
-   "sourceSha256": "05b10a8d4db6686d55eeb3fabde2c9d08e0d886d4256c6f719b5758138e16d61"
+   "sourceSha256": "05b10a8d4db6686d55eeb3fabde2c9d08e0d886d4256c6f719b5758138e16d61",
+   "changed": true,
+   "sha256": "c4b654546e7a14342a0437023073438e17407dda194b89738ff18ef7b9ce069c",
+   "reason": "合成验证知识库凭证复用、账号与凭据世代隔离、刷新和失效"
   },
   {
    "path": "test/internal-ask-idempotency.test.js",
@@ -1716,14 +1787,17 @@
   },
   {
    "path": "test/qa-composer-layout.test.js",
-   "sourceSha256": "c0fb1bba004e9cb9b840d002c48d67f4af42d51838b1af2bfa08c2b6b3d058fb"
+   "sourceSha256": "c0fb1bba004e9cb9b840d002c48d67f4af42d51838b1af2bfa08c2b6b3d058fb",
+   "changed": true,
+   "sha256": "1452d71f7b119bf2f25ef8d21e2abf73c7d8e9212af6f70185e3df39645f28fd",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test/qa-experience.test.js",
    "sourceSha256": "d95de53d09fe46cade937bfa8650b1fc5401d6df30947a97ca600212e8928cd0",
    "changed": true,
    "reason": "等候流式内容渲染和滚动帧后检查手动阅读行为。",
-   "sha256": "41057f9df18103e781797e413e9ea6d47ac1c62d5224f2871e640f60f568eca3"
+   "sha256": "740d643e155dc988218e98b33f34953791998bb8dd7ead5bb3270e9fbcb90a45"
   },
   {
    "path": "test/qa-failure-reason.test.js",
@@ -1731,7 +1805,10 @@
   },
   {
    "path": "test/qa-task-observation.test.js",
-   "sourceSha256": "ef8f887a25e6a6d116a196a06aec9f2bf6a9f82e6318ee8e7bea6a8183cab94e"
+   "sourceSha256": "ef8f887a25e6a6d116a196a06aec9f2bf6a9f82e6318ee8e7bea6a8183cab94e",
+   "changed": true,
+   "sha256": "67814486e934c23c7c3938bb9bf7cdf696a63fb1ded052ddb5d58f5d59a04e02",
+   "reason": "用例迁到新提问页，断言随之更新"
   },
   {
    "path": "test/readme-preview.test.mjs",
@@ -1741,8 +1818,8 @@
    "path": "test/readme-story.test.js",
    "sourceSha256": "1050fcb48f6f5320541d6456d9b82f2028ea0ac72b11758493e451a6121dd77a",
    "changed": true,
-   "sha256": "e61f6630be3b0655b3a66b183ee02301acddb8ee09c6797cebb6dcf908e030f1",
-   "reason": "跟随重写后的 README"
+   "sha256": "19a090e0c885d2b14854d9fe4cc720649b28a4bfaf1eda8d10184e89ef5ae15f",
+   "reason": "跟随重写后的 README；统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "test/release-metadata.test.js",
@@ -1750,7 +1827,10 @@
   },
   {
    "path": "test/release-version.test.js",
-   "sourceSha256": "8e2bdfd14670029ff901ed9bfaca00233e4962e792afaaacd4d2c94cb1de7fed"
+   "sourceSha256": "8e2bdfd14670029ff901ed9bfaca00233e4962e792afaaacd4d2c94cb1de7fed",
+   "changed": true,
+   "sha256": "46507b2637f84321bf8c4bfc37dbc806d5596dfd413e90318565f6df99388f2b",
+   "reason": "统一 IMApy 版本、安装包和首次启动。"
   },
   {
    "path": "test/runnable-slots.test.js",
@@ -1767,7 +1847,7 @@
    "path": "test/setup-port.test.js",
    "sourceSha256": "edfc204ce94019a56f40a53247a6fe9910bae6cc07280e77496ef429d4c1da4f",
    "changed": true,
-   "sha256": "6ed6c7f9860f0a9d179706fee2f99e8b1a7df1fa5773c723124a4303d40026a8",
+   "sha256": "ed7cf022a06cd27f211e7ed99282cea8d3f0a86a921c4fabd8c8bda53e60bca9",
    "reason": "使用临时数据目录，不写源码目录"
   },
   {
@@ -1811,7 +1891,10 @@
   },
   {
    "path": "test/web-agent-enrollment.test.js",
-   "sourceSha256": "722e7f377e73aea18a7c3c6804ac0af0f95c2f632847ed535644c597dd3053ff"
+   "sourceSha256": "722e7f377e73aea18a7c3c6804ac0af0f95c2f632847ed535644c597dd3053ff",
+   "changed": true,
+   "sha256": "3907a3c383a6b824924ec5661571268b7cd1cacd603ca99e223b907bf27a44ae",
+   "reason": "扫码后保留登录并可继续，断言随之更新"
   },
   {
    "path": "test/web-bff-example.test.js",
@@ -1883,10 +1966,6 @@
    "reason": "镜像构建输入白名单，替代 .dockerignore"
   },
   {
-   "path": "scripts/pack-standalone.mjs",
-   "reason": "带 ima-core 的单独打包；支持锁定生产依赖的单独安装包"
-  },
-  {
    "path": "test/core-replacement.test.js",
    "reason": "换用 ima-core 的逐字段对照"
   },
@@ -1901,7 +1980,7 @@
   {
    "path": "bin/imapy-service.js",
    "reason": "运维命令入口；启动结果附回执清理统计",
-   "sha256": "01d5c60237267d19a1d88dfec7a853499d94eb3d818274340b0187ad41a33d91"
+   "sha256": "fe8e169d68cfe6b001ed8757a8427a7082d1b4261be133cde9f162360066aa95"
   },
   {
    "path": "module.json",
@@ -1971,7 +2050,7 @@
   {
    "path": "test/data-round-trip.test.mjs",
    "reason": "与原服务的数据往返演练及当前版调度恢复；先确认崩溃前已发送的任务，再构造排队与取消；保留旧存档和不重发断言；使用原版验证新账号事件的回退兼容",
-   "sha256": "ada3656cfa2bd45a10005541359f9979843c5dc3c23c8fca2bf11e29fdaef454"
+   "sha256": "1900687322ee42dfd3065c9ab8a094aee2ec4088503a25f757eff3806fef6cdb"
   },
   {
    "path": "test-support/crash-point.cjs",
@@ -1993,7 +2072,7 @@
   {
    "path": "test/enrollment-device-login.test.mjs",
    "reason": "新旧两条登录路径的合成测试，含新版设备模块扫码保存；验证设备失败提示和扫码保存后的后台模型读取",
-   "sha256": "aab07506baf83e461350c31fca95105838adb2ca31275aee97c96feaea9e6029"
+   "sha256": "2fbb3c7dff5e390ac1bc02cd63ff72e8b10c7ae0b1dfe3598c9c0d33475da187"
   },
   {
    "path": "test/enrollment-device-login-browser.test.js",
@@ -2084,7 +2163,7 @@
    "path": "src/admin-board.js",
    "reason": "只读管理看板与持久任务索引；加入双兜底状态、实测限额及调度结局统计；使用持久任务和实测证据计算容量看板；账号能力和近 24 小时区间；管理页网站检查加入模型列表结果和重试时间",
    "changed": true,
-   "sha256": "a03bf1e7741133c0eb8431334f9a00c3ba0670c8c8c2acf1d39396b2dbbb045d"
+   "sha256": "73decef19dbf9ef739cc7ce1715fe3e555d7d27d06869c68016f9ee2df947c98"
   },
   {
    "path": "test/admin-board.test.js",
@@ -2145,7 +2224,7 @@
   {
    "path": "src/ops/manager/index.js",
    "reason": "核心更新和退回流程；核心操作报告启动的回执清理",
-   "sha256": "13c808c402664817dd159d5181ce03efc4a77b1bf7208ad8d70ca3141b052032"
+   "sha256": "8883e86c38e3427763be274b9ebd36a5d8453d6c63c830ab3b00476ed51c61c3"
   },
   {
    "path": "src/ops/manager/releases.js",
@@ -2154,7 +2233,7 @@
   {
    "path": "src/ops/manager/service.js",
    "reason": "服务命令和健康检查；读取子进程的回执清理统计",
-   "sha256": "7793fbb1f11c315b48ff5d15492f92130c1f6a03405247a125f89ce2d0823892"
+   "sha256": "23603964415080ae2ce411a2295b08d5b40719dbef7ebdb1d13fa05eba0b2404"
   },
   {
    "path": "src/ops/manager/state.js",
@@ -2167,7 +2246,7 @@
   {
    "path": "test/core-manager-update.test.mjs",
    "reason": "合成数据核心更新流程测试；直接提问等待既有启动间隔，更新与回滚断言不变；合成更新前后的服务历史和回执清理",
-   "sha256": "d2c96e7f14952d52fb142f1801b70d9e4c44dfa472b63020dfcc75710b139bfb"
+   "sha256": "a092e3dd9f9a2196c4408df38be8abb7944b00edce7926e84f0dc7e8302464ef"
   },
   {
    "path": "test/core-manager-recovery.test.mjs",
@@ -2192,13 +2271,13 @@
   {
    "path": "src/account-history.js",
    "reason": "账号和任务双向查询及收据清理；账号事件、固定原因、共享事件和近 24 小时区间；使用已有网站事件记录模型列表失败与网站恢复",
-   "sha256": "916bb97155427db2a5056826dde3f3a6fa594450c1a91fb9470050d263111d88"
+   "sha256": "d1013bf8547d2b3b35d64fb80124fa78f1c4366a20e34eac80028c35ee498010"
   },
   {
    "path": "src/trail.js",
    "reason": "账号和任务双向查询及收据清理；按所有尝试账号查询并显示补救路径；按时间合并账号和全局变更",
    "changed": true,
-   "sha256": "ed375f8d1fbdfe2fc598af271fb025533fefb49e2fdc43c76ba104f1f62d35b0"
+   "sha256": "245fc6d34efaec77b9fcae90a1a3ff6e8b69dc8d9e8299da1f063909167b6047"
   },
   {
    "path": "test/durable-qa-capacity.test.js",
@@ -2207,7 +2286,7 @@
   {
    "path": "test/trail.test.js",
    "reason": "账号和任务双向查询、收据清理及保留时的登录拒绝归因；验证新事件、原因和账号隔离",
-   "sha256": "101754b8535893055a7317423093f450bd7cb0a291b0f796de78df548809c873"
+   "sha256": "ee5e4766d8eead52aa4e99d8773ba174d0cff0363f90827d5783424a13e93a6b"
   },
   {
    "path": "docs/TRAIL.md",
@@ -2269,12 +2348,12 @@
   {
    "path": "src/service-health-history.js",
    "reason": "核心记录的服务状态和运行区间",
-   "sha256": "64c467a0138a30a7c7a76655cf8912891bf0d6543532a89474dab1219f187bc6"
+   "sha256": "7af09c289a45f1886a0249e9dcc38b9816b476258b1eaa410452722832ba102b"
   },
   {
    "path": "test/health-history.test.mjs",
    "reason": "合成服务历史、回执及容量验收；验证模型列表事件归档与网站实际恢复",
-   "sha256": "83f889a6751f760dbd27dfc605572a91f586e92fb7150a25fda94277c90e7e32"
+   "sha256": "ef6b6515d73b5603ead579ed233eacad46a66eb8e5ee9a34b6b182fce7d77dea"
   },
   {
    "path": "test/website-catalog-warmup.test.mjs",
@@ -2291,6 +2370,70 @@
   {
    "path": "test/fixtures/identity-cases.json",
    "reason": "经审核的中英文合成身份用例。"
+  },
+  {
+   "path": "src/ops/open-link.js",
+   "reason": "默认本机启动的一次性后台链接"
+  },
+  {
+   "path": "test/open-link.test.js",
+   "reason": "打开码到期和失败限次的合成验证"
+  },
+  {
+   "path": "scripts/refuse-pack.cjs",
+   "reason": "阻止生成缺依赖的普通 npm 包，统一使用根目录打包"
+  },
+  {
+   "path": "public/ask.css",
+   "reason": "新提问页样式"
+  },
+  {
+   "path": "public/ask.mjs",
+   "reason": "新提问页入口和外观读取"
+  },
+  {
+   "path": "public/ask-chat.js",
+   "reason": "新提问页的提交、恢复、追问和历史"
+  },
+  {
+   "path": "public/ask-view.js",
+   "reason": "新提问页的回答、来源和弹出层"
+  },
+  {
+   "path": "public/ask-reveal.mjs",
+   "reason": "按可读速度显示已收到的文字，改自项目所有者授权的网站前端"
+  },
+  {
+   "path": "public/ask-setup.mjs",
+   "reason": "第一次打开的三步引导"
+  },
+  {
+   "path": "public/admin-session.js",
+   "reason": "提问页和后台在同一浏览器内共用登录"
+  },
+  {
+   "path": "src/ask-skin.js",
+   "reason": "可选的名字、标志、主色和示例问题"
+  },
+  {
+   "path": "src/ops/password-folder.js",
+   "reason": "登录页在本机打开管理密码所在的文件夹"
+  },
+  {
+   "path": "src/ops/knowledge-target.js",
+   "reason": "统一解析知识库编号、网页链接和分享链接，只有分享链接才联网"
+  },
+  {
+   "path": "test-support/synthetic-share.cjs",
+   "reason": "分享链接的离线替身"
+  },
+  {
+   "path": "test-support/takeover-trace.cjs",
+   "reason": "记录旧锁何时移除，仅测试使用"
+  },
+  {
+   "path": "test/first-use-share.test.mjs",
+   "reason": "两个命令行入口接受分享链接，失败不留下半套安装"
   }
  ],
  "leftBehind": [
@@ -2506,6 +2649,12 @@
     "src/account-pool-exercise.js": "b7d3f234aafa47a99050ef7669ba2507dd9f5af1bdc8338774c00b8bb5294a7e",
     "test/account-pool-exercise.test.js": "fc66fd45fb6f86c830bed946f2a3865f0aabd9b0623f938840ca5698cfa1c049"
    }
+  },
+  {
+   "reason": "旧提问页入口，由新提问页替代",
+   "paths": [
+    "public/client.js"
+   ]
   }
  ]
 }

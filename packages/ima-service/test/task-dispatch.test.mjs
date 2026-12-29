@@ -495,6 +495,18 @@ test('ordinary rate limit switches accounts once and keeps the new conversation 
   assert.ok(primary.cooldownUntil > Date.now());
   assert.deepEqual(f.row(id).attempts.map(row => [row.step, row.accountId, row.trouble]),
     [['first_ask', account, 'limited'], ['other_account', other, null]]);
+  assert.equal(f.row(id).attempts[0].reasonCode, 'rate_limited');
+  assert.equal(primary.loginFailed, false);
+  const pool = f.service.pool, kernel = pool.imapyKernel;
+  const poolNow = pool.now, kernelNow = kernel.now;
+  const primaryRoute = () => pool.dispatchRoutes({ modelSelection: f.row(id).input.modelSelection })
+    .find(route => route.accountId === account).state;
+  try {
+    pool.now = kernel.now = () => primary.cooldownUntil - 1;
+    assert.equal(primaryRoute(), 'down');
+    pool.now = kernel.now = () => primary.cooldownUntil;
+    assert.equal(primaryRoute(), 'ready');
+  } finally { pool.now = poolNow; kernel.now = kernelNow; }
   assert.equal(f.row(id).events.filter(event => event.event === 'done').length, 1);
   assert.equal(f.row(id).events.filter(event => event.event === 'restart').length, 1);
   t.diagnostic(JSON.stringify({ attempts: f.row(id).attempts, asks: [f.first.questions.length, f.second.questions.length],
@@ -503,6 +515,20 @@ test('ordinary rate limit switches accounts once and keeps the new conversation 
   const follow = await f.submit({ key: 'after-switch', text: 'Followup' });
   await f.assertAnswer(follow, 1, { text: 'Followup', turns: 2, otherSends: 2 });
   assert.equal(f.second.sessionCreations, 1);
+});
+
+test('an ambiguous quota completion switches routes and keeps a neutral model reason', async t => {
+  const f = await scenario(t, ['quota_exhausted']);
+  const pool = f.service.pool;
+  const primary = pool.accounts.find(row => row.id === account);
+  pool.accounts.find(row => row.id === other).client.deviceInfo = wire.qa.quick.request.device_info;
+  const id = await f.submit({ restart: true });
+  await f.assertAnswer(id, 1, { otherSends: 1 });
+  assert.equal(f.row(id).attempts[0].trouble, 'model_gone');
+  assert.equal(f.row(id).attempts[0].reasonCode, 'model_temporarily_unavailable');
+  assert.equal(pool.imapyKernel.officialStatus(primary).reasonCode, 'model_temporarily_unavailable');
+  assert.equal(primary.loginFailed, false);
+  assert.equal(primary.disabled, false);
 });
 
 test('ordinary task without accounts holds and automatically answers with the official default', async t => {
@@ -542,6 +568,7 @@ test('expired login switches ordinary tasks and leaves the original account stop
   await f.assertAnswer(id, 1, { otherSends: 1 });
   assert.equal(primary.loginFailed, true);
   assert.equal(f.row(id).attempts[0].trouble, 'account_unfit');
+  assert.equal(f.row(id).attempts[0].reasonCode, 'ima_web_auth_denied');
   assert.equal(f.row(id).attempts[1].step, 'other_account');
   const publicResult = await f.request('/api/tasks/' + id);
   const sse = await fetch(f.service.url + '/api/tasks/' + id + '/events', {

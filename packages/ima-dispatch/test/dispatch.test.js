@@ -59,6 +59,13 @@ test('classify recognizes each documented code and prefix', () => {
   }
 });
 
+test('dispatch descriptions allow several causes for the same recovery steps', () => {
+  assert.equal(TROUBLES.account_unfit.label, '账号用不了');
+  assert.doesNotMatch(TROUBLES.account_unfit.say, /扫码/u);
+  assert.equal(TROUBLES.model_gone.label, '模型用不了');
+  assert.doesNotMatch(TROUBLES.model_gone.say, /额度/u);
+});
+
 test('classify honors HTTP, special completion codes, named codes and the fallback in order', () => {
   for (const [httpStatus, expected] of [[401, 'account_unfit'], [403, 'account_unfit'], [429, 'limited'], [500, 'ima_error'], [599, 'ima_error']]) {
     assert.equal(classify({ httpStatus, completionCode: 1402, code: 'upstream_quota' }), expected);

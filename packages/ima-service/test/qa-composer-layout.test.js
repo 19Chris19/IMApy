@@ -9,26 +9,19 @@ for (const mode of ['index', 'embed']) {
     const root = path.resolve(__dirname, '../public');
     const dom = new JSDOM(fs.readFileSync(path.join(root, `${mode}.html`), 'utf8'));
     try {
-      const { document, getComputedStyle } = dom.window;
-      const style = document.createElement('style');
-      style.textContent = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
-      document.head.append(style);
-      const notice = document.querySelector('#composerNotice');
-      notice.textContent = 'Synthetic busy draft status that may wrap to multiple lines.';
-      assert.notEqual(getComputedStyle(notice).position, 'absolute');
-      assert.equal(getComputedStyle(notice).whiteSpace, 'normal');
-      assert.equal(getComputedStyle(notice).gridArea, 'notice');
-      assert.equal(getComputedStyle(document.querySelector('#askForm')).gridArea, 'input');
-      const latest = document.createElement('button'); latest.className = 'qa-tool return-latest';
-      document.querySelector('#readingActions').append(latest);
-      for (const node of [document.querySelector('#sidebarToggle'), document.querySelector('#sendButton'), latest]) {
-        const css = getComputedStyle(node);
-        assert.ok(parseFloat(css.minWidth) >= 44, `${node.id || node.className} minimum width`);
-        assert.ok(parseFloat(css.minHeight) >= 44, `${node.id || node.className} minimum height`);
-      }
-      assert.equal(getComputedStyle(document.querySelector('#sendButton svg')).width, '22px');
+      const { document } = dom.window;
+      const css = fs.readFileSync(path.join(root, 'ask.css'), 'utf8');
+      const ask = document.querySelector('#askForm');
+      const notice = ask.querySelector('#composerNotice');
+      assert.equal(notice.getAttribute('role'), 'status');
+      assert.equal(notice.nextElementSibling.classList.contains('visually-hidden'), true);
+      assert.ok(notice.compareDocumentPosition(ask.querySelector('.box')) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+      assert.doesNotMatch(/\.ask-status\{([^}]+)\}/u.exec(css)[1], /position:\s*absolute|white-space:\s*nowrap/u);
+      assert.match(css, /\.app #sidebarToggle,\.app #sendButton,\.app \.return-latest\{min-height:44px;min-width:44px\}/u);
+      assert.match(css, /\.send svg\{width:16px\}/u);
       assert.equal(document.querySelectorAll('#questionInput').length, 1);
-      assert.equal(document.querySelectorAll('#askForm button').length, 1);
+      assert.equal(ask.querySelectorAll('button[type=submit]').length, 1);
+      assert.equal(document.querySelectorAll('.ask .composer-tools').length, 1);
     } finally { dom.window.close(); }
   });
 }

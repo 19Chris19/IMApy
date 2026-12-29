@@ -57,20 +57,29 @@ function versionOf() {
 function configure(options) {
   const { loadRuntimeEnv } = require('../src/runtime-env');
   const { assertAbsoluteStatePaths } = require('../src/startup-state-guard');
-  let envLoad = {}, text = null;
+  let envLoad = {}, text = null, adminConfigFile;
   if (options.config) {
     const file = path.resolve(options.config);
-    applyConfig(readConfigFile(file));
+    const values = readConfigFile(file);
+    applyConfig(values);
+    if (read(values, 'IMA_QA_ADMIN_TOKEN')) adminConfigFile = file;
     text = fs.readFileSync(file, 'utf8');
-  } else envLoad = loadRuntimeEnv();
+  } else {
+    envLoad = loadRuntimeEnv();
+    adminConfigFile = envLoad.adminConfigFile;
+  }
   assertAbsoluteStatePaths(process.env);
   const store = read(process.env, 'IMA_WEB_AGENT_ACCOUNT_STORE_PATH');
-  return { store, envLoad, configFile: options.config && path.resolve(options.config), configText: () => text ?? Object.entries(owned(process.env)).map(([name, value]) => `${name}=${quote(value)}\n`).join('') };
+  return { store, envLoad, adminConfigFile, configFile: options.config && path.resolve(options.config), configText: () => text ?? Object.entries(owned(process.env)).map(([name, value]) => `${name}=${quote(value)}\n`).join('') };
 }
 
-function init(options) {
+async function init(options, modern = false) {
   const directory = absolute(options['state-dir'], 'state-dir');
-  return require('../src/ops/install').install({ directory, port: options.port, library: options['knowledge-base-id'] });
+  const input = options['knowledge-base-id'];
+  const { knowledgeTarget, resolveKnowledgeTarget } = require('../src/ops/knowledge-target');
+  const target = input && knowledgeTarget(input);
+  const library = target instanceof URL ? await resolveKnowledgeTarget(target) : target ?? input;
+  return require('../src/ops/install').install({ directory, port: options.port, library, modern });
 }
 
 function adopt(options) {
@@ -112,16 +121,22 @@ function checkConfig(values, { mayLackLibrary = false } = {}) {
   catch { throw fail('config_invalid', '配置有一项或多项不正确'); }
 }
 
-async function start(options) {
+async function start(options, { local = false, localPort, formerModuleToken } = {}) {
   // Nothing but the one result line may reach stdout, whatever a library prints.
   console.log = (...values) => note(values.join(' '));
-  const givenPort = options.config ? read(process.env, 'PORT') : '';
-  const { store, envLoad, configFile } = configure(options);
+  const givenPort = options.config && !local ? read(process.env, 'PORT') : '';
+  const { store, envLoad, configFile, adminConfigFile: configuredAdminFile } = configure(options);
+  let adminConfigFile = configuredAdminFile;
+  if (localPort) process.env.PORT = localPort;
   // Given by whoever runs this as a local module, never by a file.
-  const moduleToken = configFile ? read(process.env, 'LOCAL_MODULE_TOKEN') : '';
+  const moduleToken = formerModuleToken ?? (configFile ? read(process.env, 'LOCAL_MODULE_TOKEN') : '');
   if (options.config && read(process.env, 'IMA_WEB_AGENT_RUNTIME_ENV_PATH')) {
     const runtime = read(process.env, 'IMA_WEB_AGENT_RUNTIME_ENV_PATH');
-    if (stat(runtime)) for (const [name, value] of Object.entries(readConfigFile(runtime))) if (!Object.hasOwn(process.env, name)) process.env[name] = value;
+    if (stat(runtime)) {
+      const values = readConfigFile(runtime);
+      if (!Object.hasOwn(process.env, 'IMA_QA_ADMIN_TOKEN') && read(values, 'IMA_QA_ADMIN_TOKEN')) adminConfigFile = path.resolve(runtime);
+      for (const [name, value] of Object.entries(values)) if (!Object.hasOwn(process.env, name)) process.env[name] = value;
+    }
   }
   const incomplete = setupRequired(process.env), config = checkConfig({ ...process.env }, { mayLackLibrary: incomplete });
   // Whoever starts the service looks for it on the port it gave.
@@ -145,7 +160,24 @@ async function start(options) {
       waiting = false;
     }
     if (signal.aborted) throw cancelled();
-    const service = await require('../provider-a-server').main({ config, envLoad, log: note, requireTasks: true, signal, setup: moduleToken ? { configFile, token: moduleToken } : null });
+    const setup = moduleToken || local ? { configFile, token: moduleToken } : null;
+    if (local) {
+      setup.adminToken = config.security.adminToken;
+      if (incomplete) setup.restartAfterFirstKnowledge = () => {
+        setImmediate(async () => {
+          try {
+            if (!await service.stop()) throw fail('storage_unavailable');
+            await start(options, { local, localPort, formerModuleToken: moduleToken });
+          } catch (error) {
+            note('知识库已保存，服务重启失败。请重新执行 imapy start。');
+            process.exitCode = 1;
+            if (error.code === 'port_in_use') note('原端口已被占用。');
+            process.stderr.write('', () => process.exit(1));
+          }
+        });
+      };
+    }
+    const service = await require('../provider-a-server').main({ config, envLoad, log: note, requireTasks: true, signal, setup, adminConfigFile });
     receiptCleanup = service.receiptCleanup;
     if (signal.aborted) { await service.stop(); throw cancelled(); }
     started = true;
@@ -197,9 +229,11 @@ async function status(options) {
 
 const unconfirmed = value => value.accounts?.unconfirmedRefresh ? { unconfirmedRefresh: value.accounts.unconfirmedRefresh } : {};
 const left = value => ({ active: value.active, queued: value.queued, ...(value.maintenance ? { maintenance: value.maintenance } : {}), ...unconfirmed(value) });
-async function drainService(control, timeout) {
+async function drainService(control, timeout, route = '/drain') {
   const deadline = Date.now() + timeout * 1000;
-  let current = await callControl(control, 'POST', '/drain');
+  let current = await callControl(control, 'POST', route);
+  if (current?.error === 'login_busy') throw fail('login_busy', '有进行中的账号接入，请完成或取消后重试',
+    { details: { accountName: current.accountName } });
   for (;;) {
     if (!current) throw fail('service_unreachable', '服务在停止接单期间失去回应');
     if (!current.active && !current.queued && !current.maintenance) return { active: 0, queued: 0, ...unconfirmed(current) };
@@ -249,7 +283,8 @@ async function stop(options) {
     return { state: 'stopped', cancelledStarts: count, ...(stat(lock) ? { unclean: true } : {}) };
   }
   if (!control) { const lock = assertReachable(store); return { state: 'stopped', alreadyStopped: true, ...lock }; }
-  const drained = await drainService(control, timeout);
+  // Previous managers call the same CLI stop. Only standalone stops can cancel a sign-in.
+  const drained = await drainService(control, timeout, control.managed === false ? '/drain-for-stop' : '/drain');
   const result = await callControl(control, 'POST', '/stop', { timeoutMs: 0 });
   if (!result?.ok) throw fail(result?.error || 'service_unreachable', '停止时有数据没有存好，请先检查磁盘');
   const { fenceFile } = require('../src/ops/fence');
@@ -299,13 +334,44 @@ function restore(options) {
 }
 
 const SYSTEM = { ENOSPC: 'disk_full', EDQUOT: 'disk_full', EROFS: 'storage_unavailable', EACCES: 'permission_denied', EPERM: 'permission_denied' };
-async function run(argv = process.argv.slice(2)) {
+async function runDefaultStart(directory) {
+  await run(['start', '--config', path.join(directory, 'service.env')], { directory });
+}
+
+async function startLocal(options, directory) {
+  const file = options.config;
+  const localPort = read(process.env, 'PORT');
+  if (!stat(file)) await init({ 'state-dir': directory, port: localPort || '3117' }, true);
+  const values = readConfigFile(file);
+  if (values.IMA_QA_LISTEN_ADDRESS !== '127.0.0.1') throw fail('config_invalid', '默认数据目录的服务必须仅监听 127.0.0.1');
+  const store = read(values, 'IMA_WEB_AGENT_ACCOUNT_STORE_PATH');
+  if (!path.isAbsolute(store)) throw fail('config_invalid', '账号库需要使用绝对路径');
+  let control = await running(store), result;
+  if (!control) {
+    try { result = await start(options, { local: true, localPort }); }
+    catch (error) {
+      if (error.code === 'port_in_use') throw fail('port_in_use', `端口 ${localPort || values.PORT} 已被占用。请结束占用程序，或换一个空闲端口，例如 PORT=3118 imapy start`);
+      if (error.code !== 'account_store_in_use' || !(control = await running(store))) throw error;
+    }
+    control ||= readControl(store);
+  }
+  const opened = control && await callControl(control, 'POST', '/open');
+  return { ...result, port: control?.servicePort ?? result.port, code: opened?.code };
+}
+
+async function run(argv = process.argv.slice(2), { directory, modern = false } = {}) {
   let name;
   try {
     const parsed = parse(argv);
     name = parsed.name;
-    const { keepRunning, ...result } = await parsed.command.run(parsed.options);
-    process.stdout.write(JSON.stringify({ ok: true, command: name, ...result }) + '\n');
+    const { keepRunning, ...result } = await (directory ? startLocal(parsed.options, directory)
+      : modern && name === 'init' ? init(parsed.options, true) : parsed.command.run(parsed.options));
+    if (directory) {
+      const base = `http://127.0.0.1:${result.port}/`;
+      const file = "'" + parsed.options.config.replaceAll("'", "'\\''") + "'";
+      const fragment = result.code ? `#open=${result.code}` : '';
+      process.stdout.write(`网页：${base}${fragment}\n后台：${base}console.html${fragment}\n管理密码：可在后台登录页查找，或使用下一行命令。\n读取后台令牌：sed -n 's/^IMA_QA_ADMIN_TOKEN=//p' ${file}\n`);
+    } else process.stdout.write(JSON.stringify({ ok: true, command: name, ...result }) + '\n');
     return keepRunning;
   } catch (error) {
     // Unclassified messages may contain a path or a configured value; only our own texts are shown.
@@ -320,4 +386,4 @@ async function run(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) void run();
-module.exports = { run, COMMANDS };
+module.exports = { run, runDefaultStart, COMMANDS };

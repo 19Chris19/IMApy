@@ -4,52 +4,66 @@ This is a local implementation candidate, not a release or live acceptance claim
 The public admin UI offers an explicitly authorized single-probe retry for saved
 pending accounts. No production or all-platform acceptance is claimed.
 
-## Reauthentication Contract
+## After A Scan
 
-Reauthentication with the same verified IMA identity keeps the existing replacement
-flow. A missing original or captured identity fails closed. A distinct scanned
-identity enters `identity_conflict` before session verification or persistence;
-the original account, encrypted credentials and pool session are not replaced.
+Once a login is captured it is held for 30 minutes from the capture. Reads and
+retries do not extend that. The task then identifies the account, checks library
+access, opens a session and runs at most one declared QA check.
 
-The task retains captured authentication only in private process memory until the
-original enrollment deadline. Task responses expose `state: "identity_conflict"`
-and `identityConflict: { actions: ["add", "cancel"] }`, never captured headers,
-cookies, tokens, raw UID or identity fingerprint. The deadline is not extended by
-reads, retries or an add decision. Restart does not recover a pending capture.
+- A new account, or an account whose old login is confirmed invalid, is saved
+  encrypted and disabled before the session check. A failed check keeps that record
+  with `result.login: "saved"`; it receives no questions until it qualifies.
+- An account whose old login may still work is replaced only after the new login
+  passes the session check. Until then the new login exists in process memory only,
+  and a restart means scanning again.
+- An account in another library, an unclear identity and a duplicated identity are
+  never written.
+
+When a decision is needed the task reports
+`pending: { reason, accountName, actions, until }`:
+
+| reason | actions besides `cancel` |
+|---|---|
+| `name_taken` | `rename` |
+| `account_disabled` | `enable` |
+| `different_account` | `add` |
+| `not_joined`, `access_unknown`, `session_failed` | `retry` |
+| `other_library`, `identity_unclear` | none |
+
+`matchedAccount` names the existing account that was recognised. Responses never
+contain captured headers, cookies, tokens, raw UID or identity fingerprint.
 
 ## Protected API
 
-`POST /api/admin/enrollments/:enrollmentId/identity` uses the existing admin auth
-middleware and accepts `{ "action": "add", "name": "new-account" }`.
-It delegates to `resolveIdentityConflict(id, {action, name})`; replacement flags
-and credential payloads are not accepted. Names use the existing enrollment name
-normalization. Invalid action/name returns 400; a non-conflict task returns 409.
+`POST /api/admin/enrollments/:enrollmentId/resume` uses the admin auth middleware
+and accepts `{ "action": "rename" | "enable" | "add" | "retry", "name"?: "..." }`.
+Every action checks the identity again before it writes. `enable` applies only to
+the account that was shown, and the account still has to pass the QA check. `add`
+reuses the existing record when the scanned identity already has one.
 
-Add verifies membership using the retained authentication and then initializes a
-session before an add-only directory write. With a configured share URL, only
-`joined` passes; otherwise the existing legacy session-check behavior applies.
-If membership is pending or unverified, use the existing protected `POST
-/api/admin/enrollments/:enrollmentId/continue`. It reuses the retained login, so a
-still-valid pending capture does not require another scan.
+| status | code |
+|---|---|
+| 400 | `enrollment_action_invalid` |
+| 404 | `enrollment_not_found` |
+| 409 | `enrollment_action_unavailable` |
 
-Concurrent add/continue calls are single-flight: an overlapping call receives the
-current task snapshot, not another write or QA check. Poll the task for the final
-result. A repeat after completion returns 409. Task-level verification/write
-errors return a successful API envelope containing `enrollment.state: "failed"`;
-inspect that state and `diagnostics.lastFailure.code`, not just HTTP status.
+Overlapping calls receive the current task, not another write or QA check. Poll
+the task for the result; a failed check is a successful response whose
+`enrollment.state` is `failed`. The older `/identity` (`add`) and `/continue`
+(`retry`) endpoints still work.
 
-The directory reloads before the synchronous uniqueness check and uses its
-existing generation-guarded store commit. A duplicate identity fails with
-`duplicate_ima_identity`; no existing credentials are replaced and no extra
-capacity is inserted. Store-generation conflicts fail rather than overwrite.
+Preflight and start return `enrollment_identity_blocked` with `accountName` and
+`action: "delete_and_add"` when an old record cannot prove its identity. Delete that
+record and add the account again.
 
-Cancel uses the existing DELETE enrollment endpoint. Cancellation, timeout,
-shutdown and terminal failure clear the pending auth reference and close the
-temporary browser/profile. Late verification completion cannot persist a cancelled
-or expired task. The existing `onEnrolled` callback performs the declared single
-QA check after insertion; no background QA probe or GET-triggered probe is added.
-A failed post-insertion QA check does not remove the enrolled account, but it
-now remains disabled in both classic and knowledge-agent modes.
+Cancellation, expiry, shutdown and terminal failure clear the held login and close
+the temporary browser. A write already in progress is allowed to finish and is then
+reported as saved. A QA check with an unknown outcome is not sent again.
+
+While a scan is active, `drain`, update and rollback answer `login_busy` with the
+account name and change nothing. A standalone `stop` ends the scan. The admin
+bootstrap reports the last finished scan as
+`lastEnrollment: { name, endedAt, step, reason, loginSaved }`.
 
 ## Durable Admission Gate
 

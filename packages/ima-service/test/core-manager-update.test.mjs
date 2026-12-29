@@ -1,12 +1,14 @@
 import '../test-support/manager-network.cjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { startService, until, TOKENS } from '../test-support/service-process.mjs';
 import { CORE, fakeGitHub, invalidMember, managed, newVersion, oldVersion, pack } from '../test-support/manager-fixture.mjs';
 
+const require = createRequire(import.meta.url);
 const check = service => service.api(CORE + '/check', { body: {} });
 const update = (service, version = newVersion) => service.api(CORE + '/update', { body: { version } });
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -32,6 +34,16 @@ const privateMarkers = (response, service) => {
 
 test('managed service updates offline', { timeout: 600_000 }, async t => {
   const fixtures = pack(t), archive = fixtures.version(oldVersion), replacement = fixtures.version(newVersion);
+
+  await t.test('the verifier accepts the future archive name without relaxing version or digest checks', async () => {
+    const { unpack, hashFile } = require('../src/ops/manager/archive');
+    const renamed = fixtures.version(newVersion, 'renamed');
+    const stage = fs.mkdtempSync(path.join(path.dirname(renamed), 'renamed-'));
+    const digest = hashFile(renamed);
+    await assert.rejects(unpack(renamed, stage, { digest: '0'.repeat(64), version: newVersion }), { code: 'archive_digest_mismatch' });
+    const accepted = await unpack(renamed, stage, { digest, version: newVersion });
+    assert.equal(accepted.version, newVersion);
+  });
 
   await t.test('updates and manually rolls back with the same conversation, task, receipt and accounts', { timeout: 180_000 }, async t => {
     const github = await fakeGitHub(t);

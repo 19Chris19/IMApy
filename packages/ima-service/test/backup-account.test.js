@@ -676,8 +676,9 @@ test('the shipped console renders actual board and rescued trail responses over 
     const rows = (await f.api('/api/admin/trail?account=' + attempt.accountId)).value.tasks;
     assert.deepEqual(rows.find(row => row.taskId === id), byTask);
     assert.deepEqual(Object.keys(attempt).sort(),
-      ['accountId', 'accountName', 'at', 'endedAt', 'kind', 'lookup', 'sentAt', 'step', 'trouble']);
+      ['accountId', 'accountName', 'at', 'endedAt', 'kind', 'lookup', 'reasonCode', 'sentAt', 'step', 'trouble']);
   }
+  assert.deepEqual(byTask.attempts.map(row => row.reasonCode), ['rate_limited', null]);
   const board = (await f.api('/api/admin/board')).value;
   assert.equal(board.dispatch.rescue.days.at(-1).direct, 1);
   assert.equal(board.dispatch.rescue.days.at(-1).other_account, 1);

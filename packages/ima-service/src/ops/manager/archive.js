@@ -56,7 +56,7 @@ function octal(bytes) {
   return parseInt(number, 8);
 }
 
-// Accept only the portable USTAR subset emitted by pack-standalone. Validate the entire
+// Accept only the portable USTAR subset emitted by the release packer. Validate the entire
 // member table before creating any output. The table also drives extraction.
 function listMembers(fd, size) {
   const members = new Map();
@@ -128,7 +128,7 @@ function verifyDirectory(root, expectedVersion, expectedManifestHash) {
     const raw = fs.readFileSync(listed.get(MANIFEST)), manifestHash = crypto.createHash('sha256').update(raw).digest('hex');
     if (expectedManifestHash && expectedManifestHash !== manifestHash) throw invalidFiles();
     const manifest = JSON.parse(raw);
-    if (manifest.schemaVersion !== 1 || manifest.name !== 'imapy-service' || !parseVersion(manifest.version)
+    if (manifest.schemaVersion !== 1 || !['imapy-service', 'imapy'].includes(manifest.name) || !parseVersion(manifest.version)
         || (expectedVersion && manifest.version !== expectedVersion)) throw fault('archive_version_mismatch');
     if (manifest.withDependencies !== true) throw fault('archive_dependencies_missing');
     listed.delete(MANIFEST);

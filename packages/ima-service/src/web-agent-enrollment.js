@@ -6,13 +6,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
 const { IMAWebAgentClient, getBkn, stringifyCookie } = require('./ima-web-agent-client');
-const { normalizeAccountId, resolveAccountWriteTarget } = require('./web-agent-account-directory');
+const { normalizeAccountId, resolveAccountWriteTarget, enrollmentBinding, sameEnrollmentBinding, confirmedInvalidLogin } = require('./web-agent-account-directory');
 const { connectEnrollmentBrowser, validateEndpoint, ENROLLMENT_BROWSER_ARGS, localEnrollmentBrowserPath,
   enrollmentChromiumSandbox } = require('./enrollment-browser-bridge');
 const { parseShareUrl, verifySharedMembership } = require('./shared-kb-target');
 const { createDeviceLogin } = require('./enrollment-device-login');
 
 const DEFAULT_ENROLLMENT_TIMEOUT_MS = 5 * 60 * 1000;
+const CAPTURED_LOGIN_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_SCREENSHOT_INTERVAL_MS = 900;
 const IMA_NAVIGATION_TIMEOUT_MS = 15 * 1000;
 const IMA_LOGIN_PROMPT_TIMEOUT_MS = 30 * 1000;
@@ -22,6 +23,18 @@ const DEFAULT_BROWSER_CLOSE_TIMEOUT_MS = 1500;
 const PROFILE_PREFIX = 'ima-qa-enrollment-';
 const JOB_RETENTION_MS = 60 * 1000;
 const IMA_WEB_BASE_URL = 'https://ima.qq.com';
+const PENDING_ACTIONS = {
+  name_taken: ['rename', 'cancel'],
+  account_disabled: ['enable', 'cancel'],
+  different_account: ['add', 'cancel'],
+  other_library: ['cancel'],
+  identity_unclear: ['cancel'],
+  not_joined: ['retry', 'cancel'],
+  access_unknown: ['retry', 'cancel'],
+  session_failed: ['retry', 'cancel'],
+};
+const MANAGED_DISABLE_REASONS = ['auth_failed', 'knowledge_base_unavailable', 'pending_enrollment_qualification',
+  'migration_verification_required'];
 const SAFE_ENROLLMENT_STAGES = new Set([
   'launching_browser',
   'loading_ima',
@@ -29,6 +42,7 @@ const SAFE_ENROLLMENT_STAGES = new Set([
   'waiting_for_qr',
   'waiting_for_scan',
   'browser_fallback',
+  'identifying',
   'verifying',
   'waiting_for_membership',
   'access_unverified',
@@ -46,6 +60,7 @@ class WebAgentEnrollmentManager {
     this.onAccountsSynced = options.onAccountsSynced || null;
     this.onEnrolled = options.onEnrolled || null;
     this.onDeviceSaved = options.onDeviceSaved || null;
+    this.accountHistory = options.accountHistory;
     this.beforeBrowserLaunch = options.beforeBrowserLaunch;
     this.onEnrollmentIdle = options.onEnrollmentIdle;
     this.onCancelVerification = options.onCancelVerification || null;
@@ -96,6 +111,8 @@ class WebAgentEnrollmentManager {
     }
     const reauthAccount = options.reauthAccountId ? this.accountDirectory.getAccount(options.reauthAccountId) : null;
     if (options.reauthAccountId && !reauthAccount) throw enrollmentError('需要重新登录的账号不存在', 404);
+    const blocked = this._identityBlocker(reauthAccount?.id);
+    if (blocked) throw enrollmentError(blocked.detail, 409, blocked);
     const name = matchExistingAccount ? '账号池扫码恢复' : reauthAccount ? reauthAccount.name : cleanAccountName(options.name);
     const id = matchExistingAccount ? '' : reauthAccount ? reauthAccount.id : newEnrollmentAccountId(name, options.id);
     const knowledgeBaseId = String(
@@ -126,6 +143,7 @@ class WebAgentEnrollmentManager {
       shareUrl,
       authorizationStatus: shareUrl ? 'pending' : 'legacy_session_check',
       replace: Boolean(options.replace),
+      selectedAccountId: reauthAccount?.id || (options.replace && existing?.id) || '',
       reauthAccountId: reauthAccount?.id || '',
       matchExistingAccount,
       autoMatchExistingAccount,
@@ -169,7 +187,7 @@ class WebAgentEnrollmentManager {
   get(jobId) {
     const job = this.jobs.get(String(jobId || ''));
     if (!job) {
-      throw enrollmentError('接入任务不存在或已过期', 404);
+      throw enrollmentError('接入任务不存在或已过期', 404, { code: 'enrollment_not_found' });
     }
     return this._publicJob(job);
   }
@@ -185,55 +203,86 @@ class WebAgentEnrollmentManager {
     if (!job || !['waiting_for_membership', 'access_unverified'].includes(job.state)) {
       throw enrollmentError('当前任务不在等待知识库授权验证', 409);
     }
-    if (this.now() >= job.expiresAt) {
-      await this._fail(job, enrollmentError('授权任务已超时，未保存账号', 408, { code: 'enrollment_expired' }));
-      return this._publicJob(job);
-    }
-    job.continuing = true;
-    try {
-      const auth = job.pendingAuth || await this._capture(job);
-      if (!isPending(job)) return this._publicJob(job);
-      if (!auth) {
-        job.authorizationStatus = 'login_expired';
-        job.detail = '登录态已失效，请取消后重新扫码；尚未保存账号';
-        return this._publicJob(job);
-      }
-      if (await this._verifyMembership(job, auth)) await this._acceptAuth(job, auth);
-      return this._publicJob(job);
-    } catch (error) {
-      await this._fail(job, error); return this._publicJob(job);
-    } finally { job.continuing = false; }
+    return this.resume(jobId, { action: 'retry' });
   }
 
   async resolveIdentityConflict(jobId, options = {}) {
     const job = this.jobs.get(String(jobId || ''));
     if (job?.continuing) return this._publicJob(job);
-    if (!job || job.state !== 'identity_conflict' || !job.pendingAuth) {
-      throw enrollmentError('当前任务没有待处理的身份冲突', 409);
+    if (job?.state !== 'identity_conflict' || job.pendingReason !== 'different_account') {
+      throw enrollmentError('当前任务没有可转为新增的身份冲突', 409);
     }
-    if (job.matchExistingAccount || job.autoMatchExistingAccount) throw enrollmentError('自动身份核对未通过，不能在此新增或替换账号', 409);
     if (options.action !== 'add') throw enrollmentError('仅支持明确新增账号', 400);
-    const name = cleanAccountName(options.name);
+    return this.resume(jobId, { ...options, name: cleanAccountName(options.name) });
+  }
+
+  async resume(jobId, { action, name } = {}) {
+    const job = this.jobs.get(String(jobId || ''));
+    if (!job) return this.get(jobId);
+    if (!['rename', 'enable', 'add', 'retry'].includes(action)) {
+      throw enrollmentError('接入操作无效', 400, { code: 'enrollment_action_invalid' });
+    }
+    if (job.continuing || job.stopping) return this._publicJob(job);
+    if (!job.pendingAuth || !PENDING_ACTIONS[job.pendingReason]?.includes(action)) {
+      if (job.lastAction === action) return this._publicJob(job);
+      throw enrollmentError('当前任务不能执行此接入操作', 409, { code: 'enrollment_action_unavailable' });
+    }
+    let nextName;
+    if (action === 'rename' || (action === 'add' && name !== undefined)) {
+      try { nextName = cleanAccountName(name); }
+      catch { throw enrollmentError('请输入账号名称', 400, { code: 'enrollment_action_invalid' }); }
+    }
     job.continuing = true;
+    job.lastAction = action;
     try {
       if (!await this._checkPending(job)) return this._publicJob(job);
-      job.addIdentity = true;
-      job.name = name;
-      job.accountId = newEnrollmentAccountId(name);
-      const auth = job.pendingAuth;
-      if (await this._verifyMembership(job, auth)) await this._acceptAuth(job, auth);
-      return this._publicJob(job);
+      if (action === 'add') {
+        job.selectedAccountId = '';
+        job.reauthAccountId = '';
+        job.matchExistingAccount = false;
+        job.autoMatchExistingAccount = true;
+        job.name = nextName || job.name;
+        job.accountId = newEnrollmentAccountId(job.name);
+      } else if (action === 'rename') {
+        job.name = nextName;
+        job.accountId = newEnrollmentAccountId(nextName);
+      } else if (action === 'enable') {
+        job.enabledTarget = job.disabledTarget;
+      }
+      if (action === 'retry' && job.deviceLogin && job.state === 'waiting_for_membership' && job.page && !job.page.isClosed?.()) {
+        const current = await job.deviceLogin();
+        if (!await this._checkPending(job)) return this._publicJob(job);
+        if (!current) {
+          job.authorizationStatus = 'login_expired';
+          job.detail = '官方窗口中已退出登录，请核对原账号登录状态。';
+          return this._publicJob(job);
+        }
+        job.pendingAuth = current;
+      }
+      await this._acceptAuth(job, job.pendingAuth);
     } catch (error) {
-      await this._fail(job, error);
-      return this._publicJob(job);
-    } finally { job.continuing = false; }
+      if (error.code === 'login_capture_conflict') {
+        await this._closeJobBrowser(job);
+        if (await this._checkPending(job)) this._waitForAction(job, 'identity_unclear', job.matchedAccount || null,
+          '官方窗口已切换到另一个账号，本次未保存，请取消后核对。');
+      } else await this._fail(job, error);
+    } finally {
+      job.continuing = false;
+    }
+    return this._publicJob(job);
   }
 
   async _checkPending(job) {
-    if (!isPending(job) || job.cleanupRequested) return false;
+    if (!isPending(job) || job.stopping || job.cleanupRequested) return false;
     if (this.now() < job.expiresAt) return true;
-    await this._fail(job, enrollmentError('授权任务已超时，未保存账号', 408, { code: 'enrollment_expired' }));
+    await this._expire(job);
     return false;
+  }
+
+  async _expire(job) {
+    await this._fail(job, enrollmentError(job.pendingAuth
+      ? '扫码后处理时间已用完，请检查最后一次接入结果'
+      : '二维码登录已超时，请重新发起接入', 408, { code: 'enrollment_expired' }));
   }
 
   _capture(job) {
@@ -243,149 +292,220 @@ class WebAgentEnrollmentManager {
   // The account is already saved. Failing here is reported, and the account honestly has no new device information.
   async _saveDeviceContext(job, auth) {
     job.deviceContextIssue = auth.deviceContextIssue;
-    if (!this.deviceContexts || !auth.deviceContext) return;
+    if (!this.deviceContexts) return;
+    if (!auth.deviceContext) {
+      this._recordDeviceIssue(job, job.deviceContextIssue || 'device_context_missing');
+      return;
+    }
     let changed;
     try { changed = await this.deviceContexts.save(this.accountDirectory.getAccount(job.account.id).principalFingerprint, auth.deviceContext); }
-    catch { job.deviceWarning = 'device_context_save_failed'; return; }
+    catch {
+      job.deviceWarning = 'device_context_save_failed';
+      this._recordDeviceIssue(job, job.deviceWarning);
+      return;
+    }
     if (changed) this.onDeviceSaved?.(job.account, job.id);
+  }
+
+  _recordDeviceIssue(job, reason) {
+    if (job.deviceIssueRecorded) return;
+    job.deviceIssueRecorded = true;
+    this.accountHistory?.append({ accountId: job.account.id, accountName: job.account.name, to: 'device_missing', cause: 'check', reason });
   }
 
   async _verifyMembership(job, auth) {
     if (!await this._checkPending(job)) return false;
-    if (!job.shareUrl) return true;
+    if (!job.shareUrl || job.authorizationStatus === 'joined') return true;
     this._setState(job, 'verifying', '正在核验目标知识库权限；尚未保存账号');
     let membership = 'unknown';
     try {
       membership = (await this.membershipVerifier(job.shareUrl, { headers: auth.headers,
         expectedId: job.knowledgeBaseId, fetchImpl: this.fetch, signal: job.loginController.signal })).membership;
-    } catch { /* Keep the window and allow retry without guessing membership. */ }
+    } catch { /* Retry with the captured login without guessing membership. */ }
     if (!await this._checkPending(job)) return false;
     job.authorizationStatus = membership;
     if (membership === 'joined') return true;
     const waiting = ['not_joined', 'awaiting_approval'].includes(membership);
-    this._setState(job, waiting ? 'waiting_for_membership' : 'access_unverified', waiting
-      ? '等待加入知识库或管理员批准。请在官方窗口完成后点击继续验证；不会自动加入。'
-      : '无法确认访问权限。请检查官方页面和网络后继续验证；尚未保存账号。');
-    job.qr = null;
-    try { await job.page.goto(job.shareUrl, { waitUntil: 'commit', timeout: IMA_NAVIGATION_TIMEOUT_MS }); }
-    catch { /* Navigation failure does not change permission classification. */ }
+    this._waitForAction(job, waiting ? 'not_joined' : 'access_unknown', null,
+      waiting ? '等待加入知识库或管理员批准；完成后请重查。' : '暂时无法核实知识库访问权限，请检查网络后重查。',
+      waiting ? 'waiting_for_membership' : 'access_unverified');
+    if (waiting && job.page) {
+      try { await job.page.goto(job.shareUrl, { waitUntil: 'commit', timeout: IMA_NAVIGATION_TIMEOUT_MS }); }
+      catch { /* Navigation failure does not change permission classification. */ }
+    }
     return false;
   }
 
+  _waitForAction(job, reason, accountName, detail, state = 'identity_conflict') {
+    job.pendingReason = reason;
+    job.pendingAccountName = accountName;
+    this._setState(job, state, detail);
+    return true;
+  }
+
   async _stageIdentityConflict(job, auth) {
-    if ((job.matchExistingAccount || job.autoMatchExistingAccount) && !job.reauthAccountId && !job.addIdentity) {
-      const match = await this.accountDirectory.matchCapturedIdentity(auth.headers);
+    const unclear = name => this._waitForAction(job, 'identity_unclear', name,
+      '无法唯一确认扫码的 IMA 身份，请核对既有账号；本次登录尚未保存。');
+    let existing;
+    try {
+      if (job.selectedAccountId) {
+        existing = this.accountDirectory.getAccount(job.selectedAccountId);
+        if (!existing || existing.id !== job.selectedAccountId) return unclear(null);
+        const identity = await this.accountDirectory.classifyCapturedIdentity(existing.id, auth.headers);
+        if (!await this._checkPending(job)) return true;
+        if (identity === 'same' && this.accountDirectory.enrollmentIdentityDuplicate?.(existing.id)) return unclear(existing.name);
+        if (identity === 'distinct') {
+          return this._waitForAction(job, 'different_account', existing.name,
+            '扫码身份与指定恢复的账号不同。可改为添加扫码的身份，或取消。');
+        }
+      } else {
+        const match = await this.accountDirectory.matchCapturedIdentity(auth.headers);
+        if (!await this._checkPending(job)) return true;
+        if (match.status === 'ambiguous') return unclear(this.accountDirectory.enrollmentIdentityBlocker?.()?.name || null);
+        if (match.status === 'matched') {
+          existing = this.accountDirectory.getAccount(match.accountId);
+          if (!existing || !(job.autoMatchExistingAccount || job.matchExistingAccount)) return unclear(existing?.name || null);
+        } else if (job.matchExistingAccount && !job.autoMatchExistingAccount) {
+          return this._waitForAction(job, 'identity_unclear', null, '扫码身份没有匹配到既有账号，请取消并核对。');
+        }
+      }
+    } catch (error) {
       if (!await this._checkPending(job)) return true;
-      if (job.autoMatchExistingAccount && match.status === 'not_found') {
-        // New identities may be added, but may never replace another identity
-        // merely because the operator typed an existing display name.
-        const target = resolveAccountWriteTarget(this.accountDirectory.listAccounts(), { id: job.accountId, name: job.name });
-        if (!target.previousId) return false;
-        job.pendingAuth = { ...auth, headers: { ...auth.headers } };
-        job.qr = null;
-        job.identityConflictActions = ['cancel'];
-        this._setState(job, 'identity_conflict', '扫码的是新账号，但该名称已被其他账号使用；未覆盖原账号，请取消后使用新名称。');
-        return true;
-      }
-      const existing = match.status === 'matched' ? this.accountDirectory.getAccount(match.accountId) : null;
-      if (!existing || existing.knowledgeBaseId !== job.knowledgeBaseId) {
-        job.pendingAuth = { ...auth, headers: { ...auth.headers } };
-        job.qr = null;
-        job.identityConflictActions = ['cancel'];
-        this._setState(job, 'identity_conflict', match.status === 'not_found'
-          ? '未匹配到已有账号，未修改账号池。请取消并核对。'
-          : '无法唯一确认已有账号及知识库范围，未修改账号池。请取消并核对。');
-        return true;
-      }
-      if (existing.runtime?.disabled && !['auth_failed', 'knowledge_base_unavailable', 'pending_enrollment_qualification',
-        'migration_verification_required'].includes(existing.runtime.disabledReason) && !job.reactivateMatchedAccount) {
-        job.pendingAuth = { ...auth, headers: { ...auth.headers } };
-        job.qr = null;
-        job.identityConflictActions = ['cancel'];
-        this._setState(job, 'identity_conflict', '匹配到的账号此前已停用，需明确授权恢复；尚未修改账号池。');
-        return true;
-      }
-      job.reauthAccountId = existing.id;
-      job.accountId = existing.id;
-      job.name = existing.name;
-      job.matchExistingAccount = true;
+      if (error.code === 'ima_identity_unverified') return unclear(existing?.name || null);
+      throw error;
     }
-    if (job.reauthAccountId && !job.addIdentity) {
-      const identity = await this.accountDirectory.classifyCapturedIdentity(job.reauthAccountId, auth.headers);
-      if (!await this._checkPending(job)) return true;
-      if (identity === 'distinct') {
-        job.pendingAuth = { ...auth, headers: { ...auth.headers } };
-        job.qr = null;
-        this._setState(job, 'identity_conflict', '扫码身份与原账号不同；原账号保持不变。可命名新增账号或取消。');
-        return true;
-      }
+    if (!existing) {
+      job.matchedAccount = null;
+      const accounts = this.accountDirectory.listAccounts();
+      const target = resolveAccountWriteTarget(accounts, { id: job.accountId, name: job.name });
+      if (!target.previousId) return false;
+      return this._waitForAction(job, 'name_taken', accounts.find(account => account.id === target.previousId)?.name || null,
+        '该名称或账号标识已被其他账号使用，请改名继续。');
     }
+    job.matchedAccount = existing.name;
+    if (existing.knowledgeBaseId !== job.knowledgeBaseId) {
+      return this._waitForAction(job, 'other_library', existing.name, '已认出既有账号，但它属于另一个知识库。请取消后核对配置。');
+    }
+    if (existing.runtime.disabledReason === 'duplicate_ima_identity') return unclear(existing.name);
+    const disabled = existing.runtime.disabled && !MANAGED_DISABLE_REASONS.includes(existing.runtime.disabledReason);
+    job.disabledTarget = disabled ? enrollmentBinding(existing) : null;
+    const confirmed = sameEnrollmentBinding(job.enabledTarget, job.disabledTarget)
+      || (job.matchExistingAccount && job.reactivateMatchedAccount);
+    if (disabled && !confirmed) {
+      return this._waitForAction(job, 'account_disabled', existing.name, '该账号已停用。如需恢复，请确认并通过试答验证。');
+    }
+    job.reactivateAccount = disabled && confirmed;
+    job.targetBinding = enrollmentBinding(existing);
+    job.reauthAccountId = existing.id;
+    job.accountId = existing.id;
+    job.name = existing.name;
+    // Maintain the matched target if session initialization or storage needs a retry.
+    job.selectedAccountId = existing.id;
     return false;
   }
 
   async _acceptAuth(job, auth) {
     if (!await this._checkPending(job)) return;
-    if (await this._stageIdentityConflict(job, auth)) return;
-    this._setState(job, 'verifying', '知识库授权通过，正在检查会话能力');
-    const reauth = job.reauthAccountId && this.accountDirectory.getAccount(job.reauthAccountId);
-    const modelId = (job.matchExistingAccount && reauth?.modelId) || this.config.webAgent?.modelId || 'official_3';
-    const modelType = (job.matchExistingAccount && reauth?.modelType) || this.config.webAgent?.modelType || 3;
-    const client = this.clientFactory({ id: job.accountId, name: job.name, knowledgeBaseId: job.knowledgeBaseId,
-      headers: auth.headers, modelId, modelType });
-    // A login that is not saved yet has nothing to record a renewal against.
-    await client.initSession({ signal: job.loginController.signal, ...(this.config.webAgent?.refreshRecordFirst ? { allowAuthRefresh: false } : {}) });
-    if (!await this._checkPending(job) || job.state !== 'verifying') return;
-    const capturedAccount = { id: job.accountId, name: job.name, knowledgeBaseId: job.knowledgeBaseId,
-      headers: auth.headers, modelId, modelType,
-      tokenExpiresAt: auth.tokenExpiresAt, refreshTokenExpiresAt: auth.refreshTokenExpiresAt,
-      requireQualification: true,
-      source: 'admin-qr-enrollment', replace: job.replace,
-      prepareExplicitReactivation: job.matchExistingAccount && job.reactivateMatchedAccount };
-    const target = !job.addIdentity && resolveAccountWriteTarget(this.accountDirectory.listAccounts(), {
-      ...capturedAccount, ...(reauth ? { id: reauth.id, name: reauth.name } : {}),
-    });
-    const writeAndSync = async () => {
-      job.deviceLogin?.assertSafe();
-      job.account = job.addIdentity ? await this.accountDirectory.addCapturedAccount(capturedAccount)
-        : job.reauthAccountId ? await this.accountDirectory.replaceCapturedAccount(job.reauthAccountId,
-          { ...capturedAccount, preserveReauthQualification: true }, target)
-          : await this.accountDirectory.upsertCapturedAccount(capturedAccount, target);
-      if (job.reauthAccountId && !job.addIdentity && job.account.enrollmentQualificationRequired === false) job.knowledge = 'passed';
-      await this._saveDeviceContext(job, auth);
-      const previousPoolAccount = this.pool.accounts?.find(account => account.id === job.account.id);
-      try {
-        this.pool.syncAccounts(this.accountDirectory.getPoolAccounts()); this.onAccountsSynced?.();
-      } catch {
-        for (const target of new Set([previousPoolAccount, ...(this.pool.accounts || []).filter(account => account.id === job.account.id)])) {
-          if (!target) continue;
-          target.maintenanceOperation = 'qualification';
-          target.webQualification = null;
+    job.pendingReason = null;
+    if (job.pendingAuth) this._setState(job, 'identifying', '正在核对扫码账号');
+    try {
+      if (job.unconfirmedSave) {
+        if (this.accountDirectory.persistenceReady !== true) {
+          this._waitForAction(job, 'session_failed', job.matchedAccount || null,
+            '暂时无法确认上次是否保存；请恢复账号库后重试。', 'verifying');
+          return;
         }
-        job.warning = 'pool_sync_failed';
-        throw enrollmentError('登录态已保存，但调度同步失败；账号本机隔离，请先核对状态', 503, { code: 'pool_sync_failed' });
+        job.unconfirmedSave = false;
+        const saved = this._savedEnrollmentAccount(job);
+        if (saved) {
+          job.account = saved;
+          await this._publishSavedAccount(job, auth);
+        }
       }
-    };
-    if (target?.previousId && this.pool.withCredentialReplacement) await this.pool.withCredentialReplacement(target.previousId, writeAndSync);
-    else await writeAndSync();
-    // Login expiry ends here. The declared QA probe owns a separate bounded timeout.
+      if (!job.account && await this._stageIdentityConflict(job, auth)) {
+        if (PENDING_ACTIONS[job.pendingReason]?.length === 1) await this._closeJobBrowser(job);
+        return;
+      }
+      if (!await this._verifyMembership(job, auth)) return;
+    } catch {
+      if (!await this._checkPending(job)) return;
+      if (job.account) {
+        await this._fail(job, enrollmentError('登录已保存，但调度同步失败；请核对账号状态', 503, { code: 'pool_sync_failed' }));
+      } else this._waitForAction(job, 'session_failed', job.matchedAccount || null,
+        '暂时无法读取账号库，请恢复存储后重试。', 'verifying');
+      return;
+    }
+    if (!await this._checkPending(job)) return;
+    job.deviceLogin?.assertSafe();
+    await this._closeJobBrowser(job);
+    if (!await this._checkPending(job)) return;
+    const reauth = job.reauthAccountId && this.accountDirectory.getAccount(job.reauthAccountId);
+    if (!job.account && job.reauthAccountId && (!reauth || !sameEnrollmentBinding(job.targetBinding, enrollmentBinding(reauth)))) {
+      this._waitForAction(job, 'session_failed', job.matchedAccount || null,
+        '原账号在接入期间发生变化，请重试核对；尚未替换原账号。', 'verifying');
+      return;
+    }
+    const modelId = reauth?.modelId || this.config.webAgent?.modelId || 'official_3';
+    const modelType = reauth?.modelType || this.config.webAgent?.modelType || 3;
+    const canSaveBeforeInit = !reauth || confirmedInvalidLogin(reauth);
+    const capturedAccount = { id: job.accountId, name: job.name, knowledgeBaseId: job.knowledgeBaseId,
+      headers: auth.headers, modelId, modelType, tokenExpiresAt: auth.tokenExpiresAt,
+      refreshTokenExpiresAt: auth.refreshTokenExpiresAt, requireQualification: true,
+      source: 'admin-qr-enrollment', enrollmentId: job.id, prepareExplicitReactivation: job.reactivateAccount === true,
+      preserveReauthQualification: !canSaveBeforeInit,
+      ...(reauth ? { enrollmentExpected: job.targetBinding, requireInvalidLogin: canSaveBeforeInit } : { enrollment: true }) };
+    this._setState(job, 'verifying', '正在保存登录并核验目标知识库的会话能力');
+    if (!job.account && canSaveBeforeInit && !await this._trySaveCapturedAccount(job, auth, capturedAccount)) return;
+    if (!await this._checkPending(job)) return;
+    try {
+      const client = this.clientFactory({ id: job.accountId, name: job.name, knowledgeBaseId: job.knowledgeBaseId,
+        headers: auth.headers, modelId, modelType });
+      await client.initSession({ signal: job.loginController.signal,
+        ...(job.account || this.config.webAgent?.refreshRecordFirst ? { allowAuthRefresh: false } : {}) });
+    } catch (error) {
+      if (!await this._checkPending(job)) return;
+      const reason = sessionRefusal(error);
+      if (reason || job.account) {
+        if (reason && job.account) {
+          try { await this.accountDirectory.recordAccountHealth(job.account.id, { operation: 'check', code: reason,
+            ...(reason === 'auth_rejected' ? { sessionValid: false } : { knowledgeReady: false }) }); }
+          catch { /* The stored account already cannot dispatch. */ }
+        }
+        const detail = reason === 'auth_rejected' ? 'IMA 明确拒绝了这次登录。可重新扫码，或删除待核验账号。'
+          : reason === 'knowledge_base_unavailable' ? 'IMA 明确拒绝访问目标知识库，账号不会参与派题。'
+          : '登录已保存，会话检查暂未通过；可在账号列表试答，无需重新扫码。';
+        await this._fail(job, enrollmentError(detail, 409, { code: reason || 'session_failed' }));
+      } else {
+        this._waitForAction(job, 'session_failed', job.matchedAccount || null,
+          '新登录的会话检查暂未通过。原账号未被替换，可在本次接入中重试。', 'verifying');
+      }
+      return;
+    }
+    if (!await this._checkPending(job)) return;
+    if (!job.account && !canSaveBeforeInit && !await this._trySaveCapturedAccount(job, auth, capturedAccount)) return;
+    if (!await this._checkPending(job)) return;
+    // The declared single-question probe has its own bounded timeout.
     await this._cleanup(job);
-    if (job.state === 'cancelled') return;
+    if (!isPending(job) || job.stopping) return;
     if (job.withoutQuestion) {
       // The session opened for this library a moment ago is what a login check establishes.
       try {
         await this.accountDirectory.recordAccountHealth(job.account.id, { operation: 'check', code: 'ok', sessionValid: true, knowledgeReady: true });
       } catch { /* The login itself is saved; its state then reads "unknown". */ }
     }
-    if (!isPending(job)) return;
+    if (!isPending(job) || job.stopping) return;
     if (this.onEnrolled && !job.withoutQuestion && job.knowledge !== 'passed') {
       job.testing = true;
       job.detail = '授权通过，正在执行已声明的一次知识库问答验证'; this._touch(job);
-      const result = await this.onEnrolled(job.account.id, job.testQuestion, job.id);
-      if (!isPending(job)) return;
+      let result;
+      try { result = await this.onEnrolled(job.account.id, job.testQuestion, job.id); }
+      catch { result = { success: false, outcomeUnknown: true }; }
+      if (!isPending(job) || job.stopping) return;
       job.commitApplied = result.commitApplied === true;
       const answeredNotSaved = result.code === 'answered_not_saved';
       job.knowledge = answeredNotSaved ? 'answered_not_saved' : result.success || job.commitApplied ? 'passed' : 'failed';
       if (job.knowledge !== 'passed') job.probeFailed = true;
+      job.probeOutcomeUnknown = job.probeFailed && result.outcomeUnknown === true && !answeredNotSaved;
       job.warning = safeEnrollmentWarning(result.warning);
       try {
         job.account = this.accountDirectory.listAccounts().find(account => account.id === job.account.id) || job.account;
@@ -394,8 +514,9 @@ class WebAgentEnrollmentManager {
         if (!job.commitApplied) throw error;
         job.warning = job.warning || 'post_commit_update_failed';
       }
-      if (!isPending(job)) return;
-      this._setState(job, job.knowledge === 'passed' ? 'completed' : 'failed', answeredNotSaved
+      if (!isPending(job) || job.stopping) return;
+      this._setState(job, job.knowledge === 'passed' ? 'completed' : 'failed', job.probeOutcomeUnknown
+        ? '登录已保存，但无法确认试答结果。请先核对原试答记录，本次接入不会重新派题。' : answeredNotSaved
         ? '登录态已保存，试答正确，但资格没有保存；请在账号列表重试，无需重新扫码' : job.warning === 'pool_sync_failed'
         ? job.commitApplied ? '资格已提交，但调度同步失败；账号本机隔离，请先核对状态'
           : '资格未提交，调度同步失败；账号本机隔离，登录态已保存'
@@ -411,6 +532,94 @@ class WebAgentEnrollmentManager {
         : '登录态已保存，账号保持停用；请在账号列表验证问答能力');
     }
     this._releaseActive(job); this._scheduleRemoval(job);
+  }
+
+  async _trySaveCapturedAccount(job, auth, capturedAccount) {
+    try {
+      job.saving = this._saveCapturedAccount(job, auth, capturedAccount);
+      await job.saving;
+      return true;
+    } catch (error) {
+      if (!await this._checkPending(job)) return false;
+      if (job.account) {
+        await this._fail(job, enrollmentError('登录已保存，但调度同步失败；账号已隔离，请核对状态', 503, { code: 'pool_sync_failed' }));
+      } else if (error.code === 'account_name_conflict') {
+        const target = resolveAccountWriteTarget(this.accountDirectory.listAccounts(), capturedAccount);
+        this._waitForAction(job, 'name_taken', this.accountDirectory.getAccount(target.previousId)?.name || null,
+          '该名称或账号标识已被其他账号使用，请改名继续。');
+      } else {
+        const detail = error.code === 'account_store_commit_unknown'
+          ? '暂时无法确认上次是否写入账号库，请先恢复存储并核对后重试。'
+          : '本机账号保存操作失败。登录暂留内存，可修复存储后重试。';
+        this._waitForAction(job, 'session_failed', job.matchedAccount || null, detail, 'verifying');
+      }
+      return false;
+    } finally { job.saving = null; }
+  }
+
+  async _saveCapturedAccount(job, auth, capturedAccount) {
+    const writeAndSync = async () => {
+      if (job.stopping || this.now() >= job.expiresAt) return;
+      job.deviceLogin?.assertSafe();
+      const write = () => job.reauthAccountId
+        ? this.accountDirectory.replaceCapturedAccount(job.reauthAccountId, capturedAccount)
+        : this.accountDirectory.addCapturedAccount(capturedAccount);
+      try {
+        job.account = await write();
+      } catch (error) {
+        if (!error.recovery) {
+          // A synchronous runtime export can fail after the encrypted account was committed.
+          if (this.accountDirectory.persistenceReady === undefined) {
+            try { this.accountDirectory.reload(); job.account = this._savedEnrollmentAccount(job); }
+            catch { /* No confirmed commit to publish. */ }
+          }
+          throw error;
+        }
+        const receipt = await error.recovery;
+        if (!receipt) {
+          job.unconfirmedSave = true;
+          throw enrollmentError('无法确认账号保存', 503, { code: 'account_store_commit_unknown' });
+        }
+        if (receipt.outcome !== 'committed') throw error;
+        job.account = this._savedEnrollmentAccount(job);
+        if (!job.account) throw error;
+      }
+      await this._publishSavedAccount(job, auth);
+    };
+    if (job.reauthAccountId && this.pool.withCredentialReplacement) {
+      await this.pool.withCredentialReplacement(job.reauthAccountId, writeAndSync);
+    } else await writeAndSync();
+  }
+
+  _recoverSavedOutcome(job) {
+    if (job.unconfirmedSave && this.accountDirectory.persistenceReady === true) {
+      job.account = this._savedEnrollmentAccount(job);
+      job.unconfirmedSave = false;
+    }
+  }
+
+  _savedEnrollmentAccount(job) {
+    const account = this.accountDirectory.getAccount(job.accountId);
+    const capture = account?.events?.findLast(row => row.type === 'account_captured');
+    return capture?.meta?.enrollmentId === job.id
+      ? this.accountDirectory.listAccounts().find(row => row.id === job.accountId) : null;
+  }
+
+  async _publishSavedAccount(job, auth) {
+    if (job.reauthAccountId && job.account.enrollmentQualificationRequired === false) job.knowledge = 'passed';
+    await this._saveDeviceContext(job, auth);
+    const previousPoolAccount = this.pool.accounts?.find(account => account.id === job.account.id);
+    try {
+      this.pool.syncAccounts(this.accountDirectory.getPoolAccounts()); this.onAccountsSynced?.();
+    } catch (error) {
+      for (const target of new Set([previousPoolAccount, ...(this.pool.accounts || []).filter(account => account.id === job.account.id)])) {
+        if (!target) continue;
+        target.maintenanceOperation = 'qualification';
+        target.webQualification = null;
+      }
+      job.warning = 'pool_sync_failed';
+      throw error;
+    }
   }
 
   getQr(jobId) {
@@ -470,15 +679,30 @@ class WebAgentEnrollmentManager {
     }
   }
 
-  async cancel(jobId) {
+  async cancel(jobId, reason = 'cancelled') {
     const job = this.jobs.get(String(jobId || ''));
     if (!job) {
       throw enrollmentError('接入任务不存在或已过期', 404);
     }
-    if (['completed', 'failed', 'cancelled'].includes(job.state)) {
+    if (!isPending(job) || job.stopping) {
+      await job.ending;
       return this._publicJob(job);
     }
-    const settled = job.account && this.onCancelVerification?.(job.account.id);
+    job.stopping = true;
+    job.loginController.abort();
+    job.ending = this._cancel(job, reason);
+    return job.ending;
+  }
+
+  async _cancel(job, reason) {
+    let settled;
+    if (job.testing && job.account) {
+      try { settled = this.onCancelVerification?.(job.account.id); }
+      catch { /* A completed or already cancelled probe cannot be cancelled twice. */ }
+    }
+    if (job.saving) await job.saving.catch(() => {});
+    this._recoverSavedOutcome(job);
+    job.endedReason = reason;
     job.commitApplied = settled?.commitApplied === true;
     job.warning = safeEnrollmentWarning(settled?.warning);
     if (settled?.completed) {
@@ -507,19 +731,11 @@ class WebAgentEnrollmentManager {
   }
 
   async shutdown() {
-    for (const job of this.jobs.values()) {
-      if (isPending(job)) {
-        const settled = job.account && this.onCancelVerification?.(job.account.id);
-        job.commitApplied = settled?.commitApplied === true;
-        job.warning = safeEnrollmentWarning(settled?.warning);
-        if (settled?.completed) job.knowledge = 'passed';
-        this._setState(job, settled?.completed ? 'completed' : 'cancelled', settled?.completed
-          ? job.warning === 'pool_sync_failed' ? '资格已提交，但调度同步失败；服务正在关闭，提交未撤销'
-            : job.warning === 'post_commit_update_failed' ? '资格已提交，后续状态更新失败；服务正在关闭，提交未撤销'
-            : '问答资格已提交，服务正在关闭' : '服务已关闭接入任务；已保存账号保留停用');
-      }
-    }
-    await Promise.all([...this.jobs.values()].map((job) => this._cleanup(job)));
+    await Promise.all([...this.jobs.values()].map(async (job) => {
+      if (isPending(job) && !job.stopping) await this.cancel(job.id, 'service_stopping');
+      await job.ending;
+      await this._cleanup(job);
+    }));
     this.jobs.clear();
     this.activeJobId = '';
   }
@@ -528,9 +744,18 @@ class WebAgentEnrollmentManager {
     return Boolean(this.accountDirectory && this.pool && this._resolveBrowserPath());
   }
 
-  async preflight() {
+  _identityBlocker(accountId) {
+    const account = this.accountDirectory?.enrollmentIdentityBlocker?.(accountId);
+    if (!account) return null;
+    return { code: 'enrollment_identity_blocked', accountName: account.name, action: 'delete_and_add',
+      detail: `账号“${account.name}”的旧登录无法证明身份。请先删除该记录，再重新添加；重扫该记录无法确认原身份。` };
+  }
+
+  async preflight({ reauthAccountId } = {}) {
     if (!this.isAvailable()) return { ready: false, mode: 'remote_cli', code: 'maintenance_desktop_required' };
     const endpoint = this.config.webAgent?.enrollmentBrowserEndpoint;
+    const blocked = this._identityBlocker(reauthAccountId);
+    if (blocked) return { ready: false, mode: endpoint ? 'desktop_helper' : 'local_browser', configured: true, ...blocked };
     if (!endpoint) return { ready: true, mode: 'local_browser', configured: true };
     let browser;
     try {
@@ -634,7 +859,7 @@ class WebAgentEnrollmentManager {
     job.context = context;
     job.page = job.context.pages?.()[0] || await job.context.newPage();
     if (job.observer) {
-      const closed = () => { if (isPending(job) && !job.cleanupRequested) void this._fail(job, enrollmentError('登录窗口已关闭，请重新发起接入', 409, { code: 'browser_closed' })); };
+      const closed = () => { if (isPending(job) && !job.pendingAuth && !job.cleanupRequested) void this._fail(job, enrollmentError('登录窗口已关闭，请重新发起接入', 409, { code: 'browser_closed' })); };
       job.context.on?.('close', closed); job.page.on?.('close', closed);
     }
     if (this.deviceContexts) {
@@ -791,8 +1016,14 @@ class WebAgentEnrollmentManager {
             }));
             return;
           }
-          if (await this._stageIdentityConflict(job, auth)) return;
-          if (await this._verifyMembership(job, auth)) await this._acceptAuth(job, auth);
+          if (!await this._checkPending(job)) return;
+          job.pendingAuth = auth;
+          job.qr = null;
+          job.expiresAt = this.now() + CAPTURED_LOGIN_TIMEOUT_MS;
+          this._scheduleExpiry(job);
+          this._setState(job, 'identifying', '已捕获扫码登录，正在识别账号');
+          if (!job.shareUrl) await this._closeJobBrowser(job);
+          await this._acceptAuth(job, auth);
           return;
         }
         if (job.diagnostics.scanDetected) {
@@ -822,7 +1053,7 @@ class WebAgentEnrollmentManager {
     }
     try {
       const screenshot = await captureLoginScreenshot(job.page, { fetch: this.fetch, signal: job.loginController.signal });
-      if (!isPending(job) || job.cleanupRequested || this.now() >= job.expiresAt) return null;
+      if (!isPending(job) || job.stopping || job.pendingAuth || job.cleanupRequested || this.now() >= job.expiresAt) return null;
       if (screenshot) {
         if (!job.qr?.equals(screenshot)) job.qrUpdatedAt = this.now();
         job.qr = screenshot;
@@ -831,7 +1062,7 @@ class WebAgentEnrollmentManager {
       }
       return screenshot;
     } catch (error) {
-      if (!['completed', 'failed', 'cancelled'].includes(job.state)) {
+      if (isPending(job) && !job.pendingAuth && !job.stopping) {
         job.detail = 'IMA 登录页仍在加载，正在继续等待';
         this._recordDiagnostic(job, {
           code: 'qr_capture_retrying',
@@ -847,20 +1078,28 @@ class WebAgentEnrollmentManager {
   }
 
   async _fail(job, error) {
-    if (['completed', 'cancelled'].includes(job.state)) {
+    if (!isPending(job) || job.stopping) return job.ending;
+    job.stopping = true;
+    job.loginController.abort();
+    job.ending = (async () => {
+      if (job.saving) await job.saving.catch(() => {});
+      this._recoverSavedOutcome(job);
+      const diagnostic = describeEnrollmentFailure(error, job.state);
+      if (job.pendingAuth && !['enrollment_expired', 'auth_rejected', 'knowledge_base_unavailable', 'session_failed',
+        'pool_sync_failed', 'login_unexpected_qa'].includes(diagnostic.code)) {
+        diagnostic.code = 'enrollment_failed';
+        diagnostic.message = job.account ? '登录已保存，后续核验未完成。' : '接入检查中断，登录尚未保存。';
+      }
+      if (job.testing && !job.knowledge) job.knowledge = 'failed';
+      this._recordDiagnostic(job, diagnostic);
+      job.observer?.failed(diagnostic.code, error);
+      this._setState(job, 'failed', diagnostic.message);
+      job.error = diagnostic.message;
       await this._cleanup(job);
-      return;
-    }
-    const diagnostic = describeEnrollmentFailure(error, job.state);
-    if (job.testing && !job.knowledge) job.knowledge = 'failed';
-    this._recordDiagnostic(job, diagnostic);
-    job.observer?.failed(diagnostic.code, error);
-    this._setState(job, 'failed', diagnostic.message);
-    job.qr = null;
-    job.error = diagnostic.message;
-    await this._cleanup(job);
-    this._releaseActive(job);
-    this._scheduleRemoval(job);
+      this._releaseActive(job);
+      this._scheduleRemoval(job);
+    })();
+    return job.ending;
   }
 
   async _cleanup(job) {
@@ -868,27 +1107,25 @@ class WebAgentEnrollmentManager {
     job.deviceLogin = null;
     job.qr = null;
     job.loginController?.abort();
-    if (job.cleanupPromise) {
-      return job.cleanupPromise;
-    }
-    job.cleanupPromise = (async () => {
-      job.cleanupRequested = true;
-      if (job.expiryTimer) {
-        clearTimeout(job.expiryTimer);
-        job.expiryTimer = null;
-      }
-      const profileDirectory = job.userDataDir;
-      await this._closeBrowserContext(job.context, profileDirectory, job.browserControl);
-      job.context = null;
-      job.page = null;
-      job.browserControl = null;
-      job.qr = null;
-      if (job.userDataDir) {
-        removeProfileDirectory(job.userDataDir);
-        job.userDataDir = '';
-      }
-    })();
-    return job.cleanupPromise;
+    job.cleanupRequested = true;
+    clearTimeout(job.expiryTimer);
+    job.expiryTimer = null;
+    await this._closeJobBrowser(job);
+  }
+
+  _closeJobBrowser(job) {
+    if (job.browserClosing) return job.browserClosing;
+    const { context, userDataDir, browserControl } = job;
+    job.context = null;
+    job.page = null;
+    job.browserControl = null;
+    job.userDataDir = '';
+    job.browserClosing = this._closeBrowserContext(context, userDataDir, browserControl)
+      .finally(() => {
+        if (userDataDir) removeProfileDirectory(userDataDir);
+        job.browserClosing = null;
+      });
+    return job.browserClosing;
   }
 
   async _closeBrowserContext(context, profileDirectory, browserControl) {
@@ -966,15 +1203,10 @@ class WebAgentEnrollmentManager {
   }
 
   _scheduleExpiry(job) {
-    const delay = Math.max(1, job.expiresAt - this.now());
+    clearTimeout(job.expiryTimer);
     job.expiryTimer = setTimeout(() => {
-      if (isPending(job)) {
-        void this._fail(job, enrollmentError('二维码登录已超时，请重新发起接入', 408, {
-          code: 'enrollment_expired',
-          stage: job.state,
-        }));
-      }
-    }, delay);
+      if (isPending(job)) void this._expire(job);
+    }, Math.max(1, job.expiresAt - this.now()));
     job.expiryTimer.unref?.();
   }
 
@@ -991,6 +1223,7 @@ class WebAgentEnrollmentManager {
     }
     const now = this.now();
     const previousStage = job.diagnostics?.currentStage;
+    const endStep = isPending(job) && ['completed', 'failed', 'cancelled'].includes(state) ? enrollmentStep(job) : null;
     if (previousStage && previousStage !== state) {
       job.diagnostics.stageDurationsMs[previousStage] = Math.max(
         0,
@@ -1006,6 +1239,10 @@ class WebAgentEnrollmentManager {
         Boolean(job.diagnostics.browserFallbackAvailable);
     }
     this._touch(job, now);
+    if (endStep) this.accountHistory?.append({
+      kind: 'enrollment_ended', at: now, name: job.name, step: endStep,
+      reason: enrollmentEndReason(job), loginSaved: Boolean(job.account),
+    });
     job.observer?.state(this._publicJob(job, now));
   }
 
@@ -1608,17 +1845,42 @@ function safeEnrollmentWarning(warning) {
   return ['pool_sync_failed', 'post_commit_update_failed'].includes(warning) ? warning : null;
 }
 
+function sessionRefusal(error) {
+  if (error.httpStatus >= 500) return null;
+  if (['knowledge_base_unavailable', 'knowledge_access_denied'].includes(error.code)) return 'knowledge_base_unavailable';
+  if (['auth_expired', 'auth_rejected', 'ima_web_auth_denied', 'upstream_auth'].includes(error.code)
+      || [401, 403].includes(error.httpStatus) || error.refreshRejected === true) return 'auth_rejected';
+  const message = String(error.message || '');
+  if (/无权访问|没有权限|not a member|access denied to (?:the )?knowledge base/i.test(message)) return 'knowledge_base_unavailable';
+  return null;
+}
+
+function enrollmentEndReason(job) {
+  if (job.unconfirmedSave && !job.account) return 'account_store_commit_unknown';
+  if (job.state === 'cancelled') return job.endedReason || 'cancelled';
+  if (job.knowledge === 'answered_not_saved') return 'answered_not_saved';
+  if (job.probeOutcomeUnknown) return 'qualification_outcome_unknown';
+  if (job.warning) return job.warning;
+  if (job.state === 'completed') return 'completed';
+  if (job.probeFailed || job.testing) return 'qualification_failed';
+  const code = job.diagnostics?.lastFailure?.code;
+  return ['auth_rejected', 'knowledge_base_unavailable', 'session_failed', 'enrollment_expired'].includes(code)
+    ? code : 'enrollment_failed';
+}
+
 function enrollmentStep(job) {
   if (job.state === 'completed') return 'done';
   if (job.state === 'failed' || job.state === 'cancelled') return job.state;
   if (job.testing) return 'test';
-  if (['verifying', 'waiting_for_membership', 'access_unverified', 'identity_conflict'].includes(job.state)) return 'library';
+  if (['identifying', 'identity_conflict'].includes(job.state)) return 'identify';
+  if (['verifying', 'waiting_for_membership', 'access_unverified'].includes(job.state)) return 'library';
   if (job.diagnostics?.scanDetected) return 'confirm';
   return job.state === 'waiting_for_scan' || job.state === 'browser_fallback' ? 'scan' : 'preparing';
 }
 
 const STEP_FAILURE_CODES = new Set([
   'enrollment_expired', 'browser_closed', 'quick_login_blocked', 'pool_sync_failed',
+  'auth_rejected', 'knowledge_base_unavailable', 'session_failed',
   'login_device_setup_failed', 'login_device_context_failed', 'login_device_context_timeout',
   'account_not_found', 'account_name_conflict', 'account_capacity_invalid',
   'account_credential_encoding_invalid', 'account_headers_invalid',
@@ -1653,7 +1915,14 @@ function publicJob(job, now, website, missingDevice, deviceContextIssue, website
     authorizationStatus: job.authorizationStatus,
     shareUrl: job.shareUrl || null,
     canContinue: ['waiting_for_membership', 'access_unverified'].includes(job.state) && !job.continuing,
-    identityConflict: job.state === 'identity_conflict' ? { actions: job.identityConflictActions || ['add', 'cancel'] } : null,
+    identityConflict: job.state === 'identity_conflict' ? {
+      actions: job.pendingReason === 'different_account' ? ['add', 'cancel'] : ['cancel'],
+    } : null,
+    pending: isPending(job) && !job.stopping && job.pendingReason ? {
+      reason: job.pendingReason, accountName: job.pendingAccountName || null,
+      actions: [...PENDING_ACTIONS[job.pendingReason]], until: new Date(job.expiresAt).toISOString(),
+    } : null,
+    matchedAccount: job.matchedAccount || null,
     state: job.state,
     result: { login, knowledge, website, complete: login === 'saved' && knowledge === 'passed' && website === 'available' },
     ...(websiteCatalog && { websiteCatalog }),
@@ -1662,7 +1931,8 @@ function publicJob(job, now, website, missingDevice, deviceContextIssue, website
     step: enrollmentStep(job),
     qrUpdatedAt: Number.isFinite(job.qrUpdatedAt) ? new Date(job.qrUpdatedAt).toISOString() : null,
     failure: job.state === 'failed' ? {
-      code: knowledge === 'answered_not_saved' ? knowledge : job.probeFailed || job.testing ? 'qualification_failed' :
+      code: knowledge === 'answered_not_saved' ? knowledge : job.probeOutcomeUnknown ? 'qualification_outcome_unknown' :
+        job.probeFailed || job.testing ? 'qualification_failed' :
         STEP_FAILURE_CODES.has(failureCode) ? failureCode : 'enrollment_failed',
       canRetryInPlace: false,
       canRestart: !job.account && diagnostics.lastFailure?.retryable === true,
@@ -1704,7 +1974,7 @@ function publicJob(job, now, website, missingDevice, deviceContextIssue, website
 }
 
 function isPending(job) {
-  return ['launching_browser', 'loading_ima', 'opening_login', 'waiting_for_qr', 'waiting_for_scan', 'browser_fallback', 'verifying', 'waiting_for_membership', 'access_unverified', 'identity_conflict'].includes(job.state);
+  return ['launching_browser', 'loading_ima', 'opening_login', 'waiting_for_qr', 'waiting_for_scan', 'browser_fallback', 'identifying', 'verifying', 'waiting_for_membership', 'access_unverified', 'identity_conflict'].includes(job.state);
 }
 
 function enrollmentError(message, statusCode = 400, details = {}) {

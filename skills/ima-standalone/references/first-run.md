@@ -1,29 +1,29 @@
 # 首次接入与问答命令
 
 先安装 Node.js 22 和 IMApy 的独立安装包，按[使用指南](../../../docs/USAGE.md)核对发布文件。
-已安装时用 ima-local doctor --local --json 检查本机。安装和注册分别由使用者确认。
+已安装时用 imapy doctor --local --json 检查本机。安装和注册分别由使用者确认。
 
 ## 选择连接方式
 
 **直连个人账号**
 
 ~~~sh
-ima-local init --profile personal --json
-ima-local login --profile personal
-ima-local models --profile personal --json
-ima-local libraries --profile personal --json
+imapy init --profile personal --json
+imapy login --profile personal
+imapy models --profile personal --json
+imapy libraries --profile personal --json
 ~~~
 
-登录由本人扫码并确认。访问凭证过期，经本人同意执行 ima-local auth refresh --profile personal --json。
-遇认证状态未知，先看 ima-local auth status --profile personal --json，保留原状态和保护文件。
+登录由本人扫码并确认。访问凭证过期，经本人同意执行 imapy auth refresh --profile personal --json。
+遇认证状态未知，先看 imapy auth status --profile personal --json，保留原状态和保护文件。
 
 **自建服务**
 
 ~~~sh
-ima-local init --profile work --service-url https://ima.example.org \
+imapy init --profile work --service-url https://ima.example.org \
   --token-file "$HOME/.config/imapy/work-token" --json
-ima-local status --profile work --json
-ima-local models --profile work --json
+imapy status --profile work --json
+imapy models --profile work --json
 ~~~
 
 服务提供普通 API 令牌和已配置的库。令牌文件权限是 0600；也可用 --token-env 指定已有环境变量的名称。
@@ -36,10 +36,10 @@ ima-local models --profile work --json
 直连还需 modelRef、mode 和 knowledgeBaseId，取自本次目录。文件保存为 0600。
 
 ~~~sh
-ima-local ask --profile work --input "$PWD/request.json" --stream
-ima-local task --profile work --request-key policy-01 --view result --json
-ima-local recover-task --profile work --request-key policy-01 --json
-ima-local export --profile work --request-key policy-01 --format json --json
+imapy ask --profile work --input "$PWD/request.json" --stream
+imapy task --profile work --request-key policy-01 --view result --json
+imapy recover-task --profile work --request-key policy-01 --json
+imapy export --profile work --request-key policy-01 --format json --json
 ~~~
 
 MCP 用 ima_ask、ima_task、ima_recover_task、ima_export_task。新追问传原 conversationId 和新请求键。
@@ -50,9 +50,9 @@ MCP 用 ima_ask、ima_task、ima_recover_task、ima_export_task。新追问传�
 ## 注册与撤回
 
 ~~~sh
-ima-local setup plan --host claude-code --profile work --json
-ima-local setup plan --host codex --profile work --json
-ima-local skill path --json
+imapy setup plan --host claude-code --profile work --json
+imapy setup plan --host codex --profile work --json
+imapy skill path --json
 ~~~
 
 让使用者先检查计划的 commands.inspect 与同名项，私有备份宿主配置，确认后执行 commands.register。

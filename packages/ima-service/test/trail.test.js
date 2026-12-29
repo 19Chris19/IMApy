@@ -9,7 +9,8 @@ const crypto = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const { once } = require('node:events');
 const { AccountHistory, iso } = require('../src/account-history');
-const { createTrail, taskContext } = require('../src/trail');
+const { createTrail, taskContext, dispatchAttempts } = require('../src/trail');
+const { dispatchReason } = require('../src/durable-qa-failure');
 const { DurableQATaskStore } = require('../src/durable-qa-store');
 const { DurableQATasks } = require('../src/durable-qa-tasks');
 const { ConversationStore } = require('../src/conversation-store');
@@ -30,6 +31,28 @@ function fixture(t) {
   history.observe(directory, pool, { cause: 'startup' });
   return { dir, file, pool, account, history, directory, now, advance: ms => { time += ms; } };
 }
+
+test('attempt diagnostics keep exact safe reasons, and old records remain readable', () => {
+  const row = { step: 'first_ask', kind: 'official', accountId: 'synthetic', trouble: 'account_unfit',
+    endedAt: Date.UTC(2026, 0, 1) };
+  const attempts = dispatchAttempts({ attempts: [
+    { ...row, reasonCode: 'ima_web_device_context_missing' },
+    { ...row, reasonCode: 'PRIVATE_UNVALIDATED_CODE', reason: 'credential_generation_stale' },
+    { ...row, reasonCode: 'PRIVATE_UNVALIDATED_CODE' },
+    { ...row, trouble: 'model_gone', reason: 'upstream_quota' },
+    { ...row, trouble: 'limited', reason: 'upstream_quota' },
+  ] });
+  assert.deepEqual(attempts.map(attempt => attempt.reasonCode), [
+    'ima_web_device_context_missing', 'credential_generation_stale', null, 'model_temporarily_unavailable', 'rate_limited',
+  ]);
+  assert.equal(attempts[0].endedAt, '2026-01-01T00:00:00.000Z');
+  for (const completionCode of [1301, 200005]) {
+    assert.equal(dispatchReason({ code: 'upstream_quota', completionCode }), 'model_temporarily_unavailable');
+  }
+  assert.equal(dispatchReason({ code: 'upstream_quota', completionCode: 429 }), 'rate_limited');
+  assert.equal(dispatchReason({ code: 'model_knowledge_scope_mismatch' }), 'model_knowledge_scope_mismatch');
+  assert.equal(dispatchReason({ code: 'model_catalog_unavailable', cause: { code: 'ima_web_auth_denied' } }), 'ima_web_auth_denied');
+});
 
 test('account trail keeps validated event reasons, shows shared changes and orders up to 50 newest rows', t => {
   const f = fixture(t);

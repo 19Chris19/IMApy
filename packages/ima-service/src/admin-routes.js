@@ -31,6 +31,7 @@ function registerAdminRoutes(app, options = {}) {
   const board = createAdminBoard({ accountDirectory, pool: options.imaWebAgentClient, webReadiness,
     askQueue: options.askQueue, kernel: app.locals?.imapyKernel, durableTasks: app.locals?.durableQATasks,
     sharedKnowledgeBaseId, enrollmentManager, deviceBackfill: options.deviceBackfill, accountHistory: options.accountHistory, healthHistory: options.healthHistory,
+    airPolicyCapacity: options.airPolicyCapacity, lifecycle: app.locals?.lifecycle,
     accountEvidence: options.accountEvidence, now: options.now,
     maintenance: () => Boolean(app.locals?.knowledgeAgentQualificationManager?.isMaintenanceActive?.()) });
   const noStore = (_req, res, next) => { res.set('Cache-Control', 'no-store, private'); next(); };
@@ -212,6 +213,7 @@ function registerAdminRoutes(app, options = {}) {
       ...(options.synthetic===true?{preview:{scenarios:false},...(options.operationsStatusPageUrl?{operations:{statusPageUrl:options.operationsStatusPageUrl}}:{})}:{}),
       webVerification: { available: Boolean(webReadiness), authorizedRequestCount: 1 },
       sharedKnowledgeBaseId: sharedKnowledgeBaseId || null,
+      lastEnrollment: options.accountHistory?.lastEnrollment?.() || null,
       enrollment: {
         authorizationProtocol: 'shared_library_membership_v1',
         requiresGuiMaintenanceMachine: true,
@@ -227,8 +229,8 @@ function registerAdminRoutes(app, options = {}) {
   });
 
   if (enrollmentManager) {
-    app.post('/api/admin/enrollment-preflight', auth, async (_req, res) => {
-      try { res.json({ success: true, enrollment: await enrollmentManager.preflight() }); }
+    app.post('/api/admin/enrollment-preflight', auth, async (req, res) => {
+      try { res.json({ success: true, enrollment: await enrollmentManager.preflight({ reauthAccountId: req.body?.reauthAccountId }) }); }
       catch { res.status(503).json({ success: false, code: 'enrollment_preflight_failed', error: '扫码通路未就绪，请运行 onboard repair 检查维护助手' }); }
     });
     app.post('/api/admin/enrollments/:enrollmentId/continue', auth, async (req, res) => {
@@ -241,6 +243,12 @@ function registerAdminRoutes(app, options = {}) {
           req.params.enrollmentId, { action: req.body?.action, name: req.body?.name },
         ) });
       } catch (error) { sendAdminError(res, error); }
+    });
+    app.post('/api/admin/enrollments/:enrollmentId/resume', noStore, auth, async (req, res) => {
+      try {
+        res.json({ success: true, enrollment: await enrollmentManager.resume(req.params.enrollmentId,
+          { action: req.body?.action, name: req.body?.name }) });
+      } catch (error) { sendEnrollmentError(res, error); }
     });
     app.post('/api/admin/enrollments', auth, async (req, res) => {
       try {
@@ -259,7 +267,7 @@ function registerAdminRoutes(app, options = {}) {
         });
         res.status(201).json({ success: true, enrollment });
       } catch (error) {
-        sendAdminError(res, error);
+        sendEnrollmentError(res, error);
       }
     });
 
@@ -629,6 +637,17 @@ function isLoopbackRequest(req) {
 
 function wantsDetails(req) {
   return ['1', 'true', 'yes'].includes(String(req.query.details || '').trim().toLowerCase());
+}
+
+function sendEnrollmentError(res, error) {
+  if (error.code === 'enrollment_identity_blocked') {
+    return res.status(409).json({ success: false, code: error.code, error: error.message,
+      accountName: error.accountName, action: 'delete_and_add' });
+  }
+  if (['enrollment_not_found', 'enrollment_action_invalid', 'enrollment_action_unavailable'].includes(error.code)) {
+    return res.status(error.statusCode).json({ success: false, code: error.code, error: error.message });
+  }
+  return sendAdminError(res, error);
 }
 
 function sendAdminError(res, error, fixedCode = '') {

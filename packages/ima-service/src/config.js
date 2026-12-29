@@ -588,7 +588,8 @@ function getConfig(env = process.env) {
       enrollmentBrowserMode: parseEnum(
         readEnv(env, 'IMA_WEB_AGENT_ENROLLMENT_BROWSER_MODE'),
         ['background', 'visible'],
-        DEFAULT_WEB_AGENT_ENROLLMENT_BROWSER_MODE,
+        process.platform === 'linux' && !readEnv(env, 'DISPLAY') && !readEnv(env, 'WAYLAND_DISPLAY')
+          ? 'background' : DEFAULT_WEB_AGENT_ENROLLMENT_BROWSER_MODE,
       ),
       accountCooldownMs: parseIntegerWithDefault(
         readEnv(env, 'IMA_WEB_AGENT_ACCOUNT_COOLDOWN_MS'),

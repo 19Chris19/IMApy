@@ -307,6 +307,7 @@ function contextError(code) {
 }
 
 module.exports = {
+  DEFAULT_CAPTURE_TIMEOUT_MS,
   IMAFirstPartyClientContextProvider,
   captureFirstPartyClientContext,
   normalizeFirstPartyClientContext,

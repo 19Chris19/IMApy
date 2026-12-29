@@ -19,9 +19,10 @@ export async function killed(t, options) {
   return fixture;
 }
 // A start that is expected to wait: resolves once it says that it is starting.
-export async function waiting(t, fixture) {
-  const child = spawn(process.execPath, ['--require', path.join(root, 'test-support/synthetic-ima.cjs'), path.join(root, 'bin/imapy-service.js'), 'start', '--config', fixture.config],
-    { cwd: fixture.directory, env: environment({ SYNTHETIC_SERVICE_ROOT: root, SYNTHETIC_CONTROL_DIR: fixture.control }), stdio: ['ignore', 'pipe', 'pipe'] });
+export async function waiting(t, fixture, { extraEnv = {}, preloads = [] } = {}) {
+  const child = spawn(process.execPath, ['--require', path.join(root, 'test-support/synthetic-ima.cjs'), ...preloads.flatMap(file => ['--require', file]),
+    path.join(root, 'bin/imapy-service.js'), 'start', '--config', fixture.config],
+    { cwd: fixture.directory, env: environment({ SYNTHETIC_SERVICE_ROOT: root, SYNTHETIC_CONTROL_DIR: fixture.control, ...extraEnv }), stdio: ['ignore', 'pipe', 'pipe'] });
   let output = ''; child.stdout.on('data', chunk => { output += chunk; });
   const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal, value: output ? JSON.parse(output) : null })));
   fixture.services.push(() => { child.kill('SIGKILL'); return exited; });

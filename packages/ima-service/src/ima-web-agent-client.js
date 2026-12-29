@@ -2,7 +2,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { AuthMaintenance } = require('./auth-maintenance');
-const { taskTransportFetch, normalizeTransportTimeouts } = require('./task-transport');
+const { taskTransportFetch, normalizeTransportTimeouts, QuestionAgent } = require('./task-transport');
 const { parseIMAWebAgentStream, parseIMAWebAgentEvent, mapIMAWebAgentEvent, extractSources } = require('./ima-upstream-protocol');
 const { buildIMAKnowledgeAgentHeaders, buildIMAKnowledgeAgentRequest, buildIMAKnowledgeAgentSessionRequest, classifyIMAKnowledgeAgentSource } = require('./ima-knowledge-agent-contract');
 
@@ -19,6 +19,8 @@ const QUESTION_TYPE_KNOWLEDGE = 2;
 const COMMAND_TYPE_KNOWLEDGE_QA = 14;
 
 class IMAWebAgentClient {
+  #questionGeneration;
+
   constructor(config, fetchImpl = globalThis.fetch) {
     if (!fetchImpl) {
       throw new Error('A fetch implementation is required');
@@ -74,6 +76,7 @@ class IMAWebAgentClient {
   }
 
   invalidateCredentials({ suspend = false } = {}) {
+    this.closeQuestionTransport();
     this.credentialGeneration++;
     this.credentialWritesSuspended = suspend;
     this.pendingCredentialPersistence = false;
@@ -92,6 +95,7 @@ class IMAWebAgentClient {
       this.knowledgeBaseId = config.knowledgeBaseId;
     }
     if (config.id || config.accountId) {
+      if (this.accountId !== (config.id || config.accountId)) this.closeQuestionTransport();
       this.accountId = config.id || config.accountId;
     }
     if (config.name || config.accountName) {
@@ -282,6 +286,7 @@ class IMAWebAgentClient {
     };
 
     const cookieString = stringifyCookie(nextCookie);
+    this.closeQuestionTransport();
     this.headers = {
       ...this.headers,
       'x-ima-cookie': cookieString,
@@ -315,9 +320,25 @@ class IMAWebAgentClient {
   }
 
   _fetch(url, options) {
-    if (options.transportTimeouts) return this.taskFetchImpl(url, options);
-    const { transportTimeouts, ...legacyOptions } = options;
+    const { questionGeneration, ...request } = options;
+    if (request.transportTimeouts) {
+      if (questionGeneration !== undefined) {
+        this._assertCredentialGeneration(questionGeneration, request.signal);
+        if (this.#questionGeneration !== questionGeneration) this.closeQuestionTransport();
+        this.questionAgent ??= new QuestionAgent();
+        this.#questionGeneration = questionGeneration;
+        return this.taskFetchImpl(url, { ...request, questionAgent: this.questionAgent });
+      }
+      return this.taskFetchImpl(url, request);
+    }
+    const { transportTimeouts, ...legacyOptions } = request;
     return this.fetchImpl(url, legacyOptions);
+  }
+
+  closeQuestionTransport() {
+    this.questionAgent?.retire();
+    this.questionAgent = undefined;
+    this.#questionGeneration = undefined;
   }
 
   async *streamAsk({ question, signal, sessionId: requestedSessionId, onSession, mode = 'classic_knowledge', onDispatch, onActivity, allowAuthRefresh = true, transportTimeouts = signal?.transportTimeouts } = {}) {
@@ -528,11 +549,11 @@ async function readJsonResponse(response, label, options = {}) {
   try {
     payload = JSON.parse(text || '{}');
   } catch {
-    throw Object.assign(new Error(`${label} returned non-JSON response: ${text.slice(0, 200)}`), { refreshRejected: denied });
+    throw Object.assign(new Error(`${label} returned non-JSON response: ${text.slice(0, 200)}`), { refreshRejected: denied, httpStatus: response.status });
   }
 
   if (!response.ok || (payload.code !== 0 && !options.allowBusinessError)) {
-    throw Object.assign(new Error(payload.msg || `${label} failed`), { refreshRejected: denied || (response.ok && Number.isInteger(payload.code)) });
+    throw Object.assign(new Error(payload.msg || `${label} failed`), { refreshRejected: denied || (response.ok && Number.isInteger(payload.code)), httpStatus: response.status });
   }
   return payload;
 }

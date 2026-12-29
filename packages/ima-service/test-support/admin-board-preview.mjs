@@ -5,7 +5,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import board from '../src/admin-board.js';
 
-const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error', 'found', 'nobackup', 'backup', 'broken', 'held']);
+// What a scan can stop at, and what the person may do about it.
+const PENDING = { name_taken: ['identity_conflict', 'identify', 'rename'], account_disabled: ['identity_conflict', 'identify', 'enable'], different_account: ['identity_conflict', 'identify', 'add'],
+  other_library: ['identity_conflict', 'identify'], identity_unclear: ['identity_conflict', 'identify'], not_joined: ['waiting_for_membership', 'library', 'retry'],
+  access_unknown: ['access_unverified', 'library', 'retry'], session_failed: ['verifying', 'library', 'retry'] };
+const enrollScenes = new Set(['expired', 'failed', 'partial', 'matched', 'blocked', ...Object.keys(PENDING)]);
+const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error', 'found', 'nobackup', 'backup', 'broken', 'held', 'shut', 'login_local', 'login_remote', 'login_no_clipboard']);
 // The same shape as the rule table of the dispatch package.
 const { STEPS, TROUBLES, LIMITS } = dispatch;
 const rules = { steps: STEPS, troubles: TROUBLES, limits: LIMITS };
@@ -22,17 +27,18 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
   const app = express();
   app.use(express.json());
   const fixtures = new Map();
-  const enrollments = new Map();
+  const enrollments = new Map(), lastEnrollment = {};
   app.use((req, res, next) => {
     const { scene, enroll } = req.query;
     if (scenes.has(scene)) res.cookie('admin_board_preview_scene', scene, { sameSite: 'strict' });
-    if (['expired', 'failed', 'partial'].includes(enroll)) res.cookie('admin_board_preview_enroll', enroll, { sameSite: 'strict' });
+    if (enrollScenes.has(enroll)) res.cookie('admin_board_preview_enroll', enroll, { sameSite: 'strict' });
     else if (enroll === 'ok') res.clearCookie('admin_board_preview_enroll');
     const cookie = req.headers.cookie || '';
     const saved = /(?:^|;\s*)admin_board_preview_scene=(\w+)/u.exec(cookie)?.[1];
     req.scene = scenes.has(scene) ? scene : scenes.has(saved) ? saved : 'ok';
-    req.enrollScenario = enroll || /(?:^|;\s*)admin_board_preview_enroll=(expired|failed|partial)/u.exec(cookie)?.[1];
+    req.enrollScenario = enroll || /(?:^|;\s*)admin_board_preview_enroll=(\w+)/u.exec(cookie)?.[1];
     res.set('X-IMApy-Preview', 'synthetic');
+    if (req.scene === 'login_no_clipboard') res.set('Permissions-Policy', 'clipboard-write=()');
     if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store, private');
     next();
   });
@@ -142,22 +148,23 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     const available = accounts.filter(row => ['answering', 'available'].includes(row.state));
     const attention = accounts.some(row => ['needs_login', 'unconfirmed'].includes(row.state)
       || (row.state === 'disabled' && !row.manuallyDisabled));
-    const service = !accounts.length ? { state: 'setup', reasons: ['library_unconfigured'] } :
+    const service = scene === 'shut' ? { state: 'down', reasons: ['persistence_unavailable'] } : !accounts.length ? { state: 'setup', reasons: ['library_unconfigured'] } :
       !available.length ? { state: 'down', reasons: ['no_account_can_answer'] } :
         scene === 'backup' ? { state: 'attention', reasons: ['running_on_backup'] } : attention ? { state: 'attention', reasons: ['accounts_need_attention'] } : { state: 'ok', reasons: [] };
     const currentHour = new Date(now() + utcOffset * 60_000).getUTCHours();
     const hours = hourlyCounts.map((count, hour) => ({ hour, succeeded: accounts.length && hour <= currentHour ? count : 0,
       failed: accounts.length && hour <= currentHour && [6, 11, 14, 20].includes(hour) ? 1 : 0 }));
     const today = { succeeded: hours.reduce((sum, row) => sum + row.succeeded, 0), failed: hours.reduce((sum, row) => sum + row.failed, 0) };
+    const able = id => accounts.filter((row, i) => checksOf(row, i)[id].ok), closed = ['setup', 'down'].includes(service.state), channel = id => ({ accounts: closed ? 0 : able(id).length, slots: closed ? 0 : able(id).reduce((sum, row) => sum + row.limit, 0) });
     return {
-      schema: 'imapy_admin_board_v1', observedAt: timestamp(now()), service,
+      schema: 'imapy_admin_board_v1', observedAt: timestamp(now()), service, admission: { ...service, canAccept: !closed, shared: true, slots: channel('knowledge').slots, website: channel('website'), bot: channel('knowledge') },
       capacity: { accountsTotal: accounts.length, accountsAvailable: available.length, canAnswerAtOnce: available.reduce((sum, row) => sum + row.limit, 0),
         answering: accounts.reduce((sum, row) => sum + (row.answering?.count || 0), 0), queued: 0,
         scopes: Object.fromEntries(['knowledge', 'website'].map(id => { const able = accounts.filter((row, i) => checksOf(row, i)[id].ok); return [id, { accounts: able.length, capacity: able.reduce((sum, row) => sum + row.limit, 0) }]; })) },
       load: loadView(scene, available),
       today: { timezone: `UTC${utcOffset < 0 ? '-' : '+'}${String(Math.abs(utcOffset) / 60).padStart(2, '0')}:00`, hours, ...today },
       dispatch: { rules, held: scene === 'held' ? 3 : 0, rescue: accounts.length ? rescueView(scene, today) : { days: [] } },
-      accounts: accounts.map(({ manuallyDisabled, ...row }, i) => ({ ...row, checks: checksOf(row, i), day: dayOf(row, i), official: { ok: scene !== 'backup' && ['available', 'answering'].includes(row.state), reason: null }, actions: ['answering', 'checking'].includes(row.state)
+      accounts: accounts.map(({ manuallyDisabled, ...row }, i) => ({ ...row, reasonCode: row.state === 'disabled' && !row.manuallyDisabled ? 'account_disabled_no_reason' : null, lastDispatchFailure: row.state === 'resting' ? { at: timestamp(now() - 300_000), reasonCode: 'rate_limited' } : null, checks: checksOf(row, i), day: dayOf(row, i), official: { ok: scene !== 'backup' && ['available', 'answering'].includes(row.state), reason: null }, actions: ['answering', 'checking'].includes(row.state)
         ? [] : ['scan', 'check', 'test', row.state === 'disabled' ? 'enable' : 'disable', 'delete'] })),
       models: { followOfficial: policy.followOfficial, defaultModelRef: policy.defaultModelRef,
         items: modelItems.map(({ modes, ...row }) => ({ ...row, enabled: policy.allowedModelRefs.includes(row.modelRef), route: scene !== 'backup' ? 'official' : row.modelRef === modelItems[2].modelRef ? 'backup' : 'none' })),
@@ -168,7 +175,19 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     };
   }
 
+  app.route('/api/admin/password-folder').get(passwordFolderStatus).post((req, res) => {
+    return req.scene === 'login_local' ? res.json({ opened: true }) : res.status(403).json({ error: 'folder_access_denied' });
+  });
+  app.post('/api/admin/password-folder/status', (req, res) => req.scene === 'login_local'
+    ? passwordFolderStatus(req, res) : res.status(403).json({ error: 'folder_access_denied' }));
+  function passwordFolderStatus(req, res) {
+    return res.json(req.scene === 'login_local' ? { available: true, platform: 'darwin', fileName: 'service.env' } : { available: false });
+  }
+
   app.get('/api/admin/board', async (req, res) => {
+    if (req.scene.startsWith('login_') && req.headers['x-ima-admin-token'] !== 'synthetic-preview-admin') {
+      return res.status(401).json({ error: 'unauthorized' });
+    }
     const offset = board.parseUtcOffset(req.query.utcOffset);
     if (offset === null) return res.status(400).json({ error: 'invalid_utc_offset' });
     if (req.scene === 'slow') await wait(1200);
@@ -185,7 +204,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       const cells = Array.from({ length: count }, (_, i) => { const from = end - (count - i) * step * 60_000, mark = marks[i] || {}, used = Object.entries(mark).reduce((sum, [name, value]) => name === 'reasons' ? sum : sum + value * step, 0);
         return { from: timestamp(from), to: timestamp(from + step * 60_000), up: step - used, partial: 0, down: 0, maintenance: 0, unknown: 0, ...Object.fromEntries(Object.entries(mark).filter(([name]) => name !== 'reasons').map(([name, value]) => [name, value * step])), reasons: mark.reasons || [] }; });
       const all = name => cells.reduce((sum, cell) => sum + cell[name], 0), known = all('up') + all('partial') + all('down');
-      return { id, now: bad ? 'down' : id === 'website' && req.scene !== 'ok' ? 'partial' : 'up', uptime: known ? (all('up') + all('partial')) / known : null, cells };
+      return { id, now: bad ? 'down' : id === 'website' && req.scene !== 'ok' ? 'partial' : 'up', uptime: known ? (all('up') + all('partial')) / known : null, partialShare: known ? all('partial') / known : null, cells };
     };
     const slow = { partial: .6, reasons: ['account_resting'] }, out = { down: .7, reasons: ['login_expired'] }, update = { maintenance: .6, reasons: ['core_update'] }, blank = { unknown: 1 };
     const early = Object.fromEntries(Array.from({ length: req.query.range === '24h' ? 0 : 14 }, (_, i) => [i, blank])), tail = bad ? { [count - 1]: { ...out, down: 1 } } : {};
@@ -200,7 +219,13 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     const failed = job.scenario === 'failed' && age >= 7000;
     const step = job.cancelled ? 'cancelled' : expired || failed ? 'failed' :
       steps[Math.min(5, Math.floor(job.scenario === 'expired' ? Math.min(age, 1400) / 1400 : age / 1400))];
-    const data = fixture(job.scene);
+    const data = fixture(job.scene), waits = PENDING[job.scenario];
+    if (waits && !job.cancelled && !job.resumed && age >= 4200) {
+      return { taskId: job.taskId, name: job.name, step: waits[1], state: waits[0], mode: job.reauthAccountId ? 'reauth' : 'enroll', qrAvailable: false, qrUpdatedAt: null,
+        createdAt: timestamp(job.createdAt), expiresAt: timestamp(job.createdAt + 1_804_200), failure: null, result: { login: 'not_saved', knowledge: 'not_tested', website: 'account_unavailable', complete: false },
+        matchedAccount: null, pending: { reason: job.scenario, accountName: ['identity_unclear', 'not_joined', 'access_unknown', 'session_failed'].includes(job.scenario) ? null : data.accounts.at(-1)?.name || null,
+          actions: [waits[2], 'cancel'].filter(Boolean), until: timestamp(job.createdAt + 1_804_200) } };
+    }
     if (!job.applied && (step === 'done' || (step === 'failed' && failed))) {
       job.applied = true;
       if (step === 'done') {
@@ -216,7 +241,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
         record(data, account, row ? 'login_restored' : 'added');
       } else record(data, data.accounts.find(row => row.id === job.reauthAccountId), 'test_failed');
     }
-    return { taskId: job.taskId, name: job.name, step, mode: job.reauthAccountId ? 'reauth' : 'enroll',
+    return { taskId: job.taskId, name: job.name, step, pending: null, matchedAccount: job.scenario === 'matched' && age >= 4200 ? data.accounts[0]?.name || null : null, mode: job.reauthAccountId ? 'reauth' : 'enroll',
       state: ({ scan: 'waiting_for_scan', confirm: 'waiting_for_scan', library: 'verifying',
         test: 'verifying', done: 'completed' })[step] || step,
       qrAvailable: step === 'scan', qrUpdatedAt: age >= 1400 ? timestamp(job.createdAt + (age >= 2100 ? 2100 : 1400)) : null,
@@ -227,8 +252,8 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       result: step === 'done' || (step === 'failed' && failed) ? { login: 'saved', knowledge: failed ? 'failed' : 'passed', website: failed ? 'qualification_required' : job.scenario === 'partial' ? 'device_context_missing' : 'available', complete: step === 'done' && job.scenario !== 'partial' } : null, detail: '模拟扫码，无真实登录' };
   }
 
-  app.get('/api/admin/bootstrap', (_req, res) => res.json({
-    success: true, provider: 'synthetic-preview', preview: { scenarios: false },
+  app.get('/api/admin/bootstrap', (req, res) => res.json({
+    success: true, lastEnrollment: lastEnrollment[req.scene] || null, provider: 'synthetic-preview', preview: { scenarios: false },
     webVerification: { available: true, authorizedRequestCount: 1 },
     enrollment: { available: true, supportsAdminPageQr: true, mode: 'local_browser' },
   }));
@@ -244,7 +269,8 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     const reauthAccountId = req.body?.reauthAccountId;
     const existing = fixture(req.scene).accounts.find(row => row.id === reauthAccountId);
     if (reauthAccountId && !existing) return res.sendStatus(404);
-    const job = { taskId: randomUUID(), name: existing?.name || '模拟新账号', createdAt: now(),
+    if (req.enrollScenario === 'blocked') return res.status(409).json({ error: '旧记录无法证明身份', code: 'enrollment_identity_blocked', accountName: '模拟旧账号', action: 'delete_and_add' });
+    const job = { taskId: randomUUID(), name: existing?.name || req.body?.name || '模拟新账号', createdAt: now(),
       scene: req.scene, scenario: req.enrollScenario, reauthAccountId };
     enrollments.set(job.taskId, job);
     res.status(201).json({ success: true, enrollment: enrollmentView(job) });
@@ -261,7 +287,16 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     res.set('X-Content-Type-Options', 'nosniff').type('image/svg+xml')
       .send(qr(Date.parse(view.qrUpdatedAt) - req.enrollmentJob.createdAt === 2100 ? 2 : 1));
   });
+  app.post('/api/admin/enrollments/:id/resume', (req, res) => {
+    const job = req.enrollmentJob, waits = PENDING[job.scenario], { action, name } = req.body || {};
+    if (!waits || waits[2] !== action || job.cancelled) return res.status(409).json({ error: '当前待办不允许此动作', code: 'enrollment_action_unavailable' });
+    if (name && !fixture(job.scene).accounts.some(row => row.name === name)) job.name = name;
+    else if (action === 'rename') return res.json({ success: true, enrollment: enrollmentView(job) });
+    job.resumed = true; job.createdAt = now() - 5600;
+    res.json({ success: true, enrollment: enrollmentView(job) });
+  });
   app.delete('/api/admin/enrollments/:id', (req, res) => {
+    lastEnrollment[req.enrollmentJob.scene] = { name: req.enrollmentJob.name, endedAt: timestamp(now()), step: enrollmentView(req.enrollmentJob).step, reason: 'cancelled', loginSaved: false };
     req.enrollmentJob.cancelled = true;
     res.json({ success: true, enrollment: enrollmentView(req.enrollmentJob) });
   });
@@ -400,7 +435,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       nextBefore: tasks.length > limit ? page.at(-1).receivedAt : null });
   });
 
-  app.get('/', (_req, res) => res.type('html').send('<title>模拟管理页</title><h1>模拟预览 · 无真实请求</h1><p><a href="/console.html">管理页</a> · <a href="/admin.html">旧管理页</a> · <a href="/api/admin/board">数据</a></p>'));
+  app.get('/', (_req, res) => res.type('html').send('<title>模拟管理页</title><h1>模拟预览 · 无真实请求</h1><p><a href="/console.html">管理页</a> · <a href="/admin.html">旧管理页</a> · <a href="/api/admin/board">数据</a></p><p><a href="/console.html?scene=login_local">本机登录帮助</a> · <a href="/console.html?scene=login_remote">远程登录帮助</a> · <a href="/console.html?scene=login_no_clipboard">手动复制</a></p>'));
   app.use(express.static(fileURLToPath(new URL('../public/', import.meta.url))));
   const server = await new Promise((resolve, reject) => {
     const listener = app.listen(port, '127.0.0.1', () => resolve(listener));

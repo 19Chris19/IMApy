@@ -1,5 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { ZodEffects } from 'zod';
 import { VERSION } from '../app/index.mjs';
 import { emptySchema, questionSchema, serviceQuestionSchema, taskReadSchema, taskSelectorSchema, serviceTaskReadSchema,
   serviceTaskSelectorSchema, conversationSchema, exportSchema, serviceExportSchema, serviceModelsSchema, agentError } from '../app/contracts.mjs';
@@ -8,19 +10,30 @@ import { PersonalAuthError } from '../../../ima-runtime/src/errors.mjs';
 export function createMcpServer(app) {
   const server = new McpServer({ name: 'ima-standalone-local', version: VERSION });
   const service = app.mode === 'service';
-  const register = (name, description, schema, action, { readOnly = true, online = false, idempotent = true } = {}) => server.registerTool(name, {
-    description, inputSchema: schema,
-    annotations: { readOnlyHint: readOnly, destructiveHint: false, idempotentHint: idempotent, openWorldHint: online },
-  }, async (input, extra) => {
-    try {
-      const value = await action(input, extra), text = JSON.stringify(value);
-      if (Buffer.byteLength(text) > 128 * 1024) throw new PersonalAuthError('agent_response_too_large');
-      return { content: [{ type: 'text', text }], structuredContent: value };
-    } catch (error) {
-      const value = agentError(error);
-      return { isError: true, content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
-    }
-  });
+  const register = (name, description, schema, action, { readOnly = true, online = false, idempotent = true } = {}) => {
+    // The MCP SDK can validate a Zod v3 refinement but cannot discover its
+    // object shape. Publish the fields and apply the cross-field rule here.
+    const refined = schema instanceof ZodEffects;
+    return server.registerTool(name, {
+      description, inputSchema: refined ? schema.innerType() : schema,
+      annotations: { readOnlyHint: readOnly, destructiveHint: false, idempotentHint: idempotent, openWorldHint: online },
+    }, async (input, extra) => {
+      if (refined) {
+        const parsed = schema.safeParse(input);
+        if (!parsed.success) throw new McpError(ErrorCode.InvalidParams,
+          `Input validation error: Invalid arguments for tool ${name}: ${parsed.error.issues[0].message}`);
+        input = parsed.data;
+      }
+      try {
+        const value = await action(input, extra), text = JSON.stringify(value);
+        if (Buffer.byteLength(text) > 128 * 1024) throw new PersonalAuthError('agent_response_too_large');
+        return { content: [{ type: 'text', text }], structuredContent: value };
+      } catch (error) {
+        const value = agentError(error);
+        return { isError: true, content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value };
+      }
+    });
+  };
   register('ima_status', 'Check the selected profile locally. Shows direct sign-in state or service configuration status. To test service access and token, use ima_models.', emptySchema, () => app.status());
   register('ima_doctor', 'Check Node and the private state directory. Use before setup or when local state is unavailable. It makes no network request.', emptySchema, () => app.doctor());
   register('ima_capabilities', 'Read available client workflows and scoped historical evidence. Use to check which tasks this client can attempt with permission.', emptySchema, () => app.capabilities());

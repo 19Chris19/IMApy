@@ -2,7 +2,7 @@
 
 const { median } = require('./capacity-measurement');
 const { STEPS, TROUBLES, LIMITS } = require('../../ima-dispatch');
-const { backupOf, answerOutcome } = require('./trail');
+const { backupOf, answerOutcome, dispatchAttempts } = require('./trail');
 const { accountEligibility } = require('./ima-web-agent-pool');
 const { operationsReadiness } = require('./operations/runtime-view');
 
@@ -160,15 +160,24 @@ function accountToday(today, id, available) {
   };
 }
 
-function actionList(state, pool, readiness, enroll) {
+function actionList(state, pool, readiness, enroll, reasonCode, device) {
   const actions = [];
-  if (enroll && !['checking', 'answering'].includes(state)) actions.push('scan');
-  if (!state || !pool || ['checking', 'answering'].includes(state)) return actions;
+  const busy = ['checking', 'answering'].includes(state);
+  const scan = enroll && !busy;
+  const scanFirst = scan && (['auth_expired', 'auth_rejected', 'login_expired', 'refresh_rejected'].includes(reasonCode) ||
+    (reasonCode === 'device_context_missing' && Boolean(device?.failureReason)));
+  if (scanFirst) actions.push('scan');
+  if (!state || !pool || busy) return scan && !scanFirst ? ['scan'] : actions;
+  const enable = state === 'disabled' && !pool.disabledReason?.includes('qualification') &&
+    pool.disabledReason !== 'duplicate_ima_identity';
+  const legacyLibraryBlock = enable && reasonCode === 'knowledge_base_unavailable';
+  if (legacyLibraryBlock) actions.push('enable');
   actions.push('check');
+  if (enable && !legacyLibraryBlock) actions.push('enable');
   if (readiness && ['available', 'disabled', 'unconfirmed'].includes(state)) actions.push('test');
-  if (state === 'disabled' && !pool.disabledReason?.includes('qualification') && pool.disabledReason !== 'duplicate_ima_identity') actions.push('enable');
-  else if (state !== 'disabled') actions.push('disable');
+  if (state !== 'disabled') actions.push('disable');
   actions.push('delete');
+  if (scan && !scanFirst) actions.push('scan');
   return actions;
 }
 
@@ -187,7 +196,7 @@ function renewalFacts(row, raw, account, state, history, time, unconfirmed) {
   const live = instant(auth?.lastRefreshAt);
   const recorded = history?.byAccount?.get(row.id)?.findLast(event => event.to === 'renewed')?.at;
   const lastRenewedAt = !recorded || (live && live > recorded) ? live : recorded;
-  return { automatic, state: state === 'disabled' ? 'off' : expired || unconfirmed || state === 'needs_login' ? 'needs_scan' :
+  return { automatic, state: state === 'disabled' || unconfirmed ? 'off' : expired || state === 'needs_login' ? 'needs_scan' :
     automatic ? maintenance.state : 'off', lastRenewedAt, lastCheckAt: instant(maintenance?.lastCheckAt),
     nextCheckAt: automatic ? instant(maintenance?.nextCheckAt) : null,
     tokenExpiresAt, untilAt, failures: count(maintenance?.failures) };
@@ -233,16 +242,35 @@ function dispatchFacts(store, time, utcOffset) {
   const days = Array.from({ length: 7 }, (_, index) => ({ date: date(time - (6 - index) * dayMs),
     direct: 0, look_up: 0, new_session: 0, other_account: 0, backup: 0, failed: 0 }));
   const counts = new Map(days.map(day => [day.date, day]));
+  const recent = [], lastFailure = new Map();
   let held = 0;
-  for (const task of store?.tasks.values() ?? []) {
+  for (const [taskId, task] of store?.tasks ?? []) {
     if (task.held?.active && task.status === 'queued') held++;
     const outcome = answerOutcome(task), endedAt = count(task.trace?.terminalAt);
     if (outcome && endedAt !== null && endedAt <= time && endedAt > time - 7 * dayMs) {
       const day = counts.get(date(endedAt));
       if (day) day[outcome]++;
     }
+    if (!task.attempts?.some(attempt => attempt.trouble || attempt.lookup || attempt.kind === 'backup')) continue;
+    const attempts = dispatchAttempts(task).map(({ structureDiagnostic, lookup, ...row }) => ({
+      ...row, lookup: lookup && { at: lookup.at, result: lookup.result },
+    }));
+    for (const attempt of attempts) {
+      if (!attempt.reasonCode || !attempt.endedAt || !attempt.trouble) continue;
+      const previous = lastFailure.get(attempt.accountId);
+      if (!previous || previous.at < attempt.endedAt) {
+        lastFailure.set(attempt.accountId, { at: attempt.endedAt, reasonCode: attempt.reasonCode });
+      }
+    }
+    const last = attempts.at(-1);
+    const at = instant(task.trace?.terminalAt) || last?.lookup?.at || last?.endedAt || last?.at;
+    if (last && at) recent.push({ taskId, at, status: task.status,
+      attempts, sendsRemaining: Math.max(0, LIMITS.sends - task.attempts.filter(row => row.sentAt != null).length),
+      heldUntil: task.held?.active ? instant(task.held.nextAt) : null });
   }
-  return { rules: { steps: STEPS, troubles: TROUBLES, limits: LIMITS }, held, rescue: { days } };
+  recent.sort((a, b) => b.at.localeCompare(a.at) || b.taskId.localeCompare(a.taskId));
+  return { view: { rules: { steps: STEPS, troubles: TROUBLES, limits: LIMITS }, held, rescue: { days },
+    recent: recent.slice(0, 10) }, lastFailure };
 }
 
 function loadFacts(store, pool, usable, time, utcOffset) {
@@ -286,15 +314,49 @@ function loadFacts(store, pool, usable, time, utcOffset) {
 }
 
 function serviceState({ hasEvidence, configured, total, maintenance, ready, limit, needsAttention, accountsAvailable, onBackup }) {
-  if (!hasEvidence) return { state: 'unknown', reasons: ['account_evidence_unavailable'] };
   if (maintenance) return { state: 'maintenance', reasons: ['maintenance_active'] };
-  if (!configured || total === 0) return { state: 'setup', reasons: [configured ? 'no_accounts_configured' : 'library_unconfigured'] };
   if (ready === false) return { state: 'down', reasons: ['persistence_unavailable'] };
+  if (!hasEvidence) return { state: 'unknown', reasons: ['account_evidence_unavailable'] };
+  if (!configured || total === 0) return { state: 'setup', reasons: [configured ? 'no_accounts_configured' : 'library_unconfigured'] };
   if (limit === null || accountsAvailable === null) return { state: 'unknown', reasons: ['capacity_unavailable'] };
-  if (onBackup) return { state: 'attention', reasons: ['running_on_backup'] };
   if (!limit || !accountsAvailable) return { state: 'down', reasons: ['no_account_can_answer'] };
+  if (onBackup) return { state: 'attention', reasons: ['running_on_backup'] };
   if (needsAttention) return { state: 'attention', reasons: ['accounts_need_attention'] };
   return { state: 'ok', reasons: [] };
+}
+
+function admissionFacts({ serviceInput, ready, airPolicyCapacity, pool, maximum, busy, queued, held, accounts }) {
+  const websiteScope = ready?.scopes?.website;
+  const website = websiteScope ? { accounts: count(websiteScope.accounts), slots: count(websiteScope.capacity) }
+    : { accounts: serviceInput.accountsAvailable, slots: serviceInput.limit };
+  const bot = airPolicyCapacity ? { accounts: 0, slots: 0 } : { accounts: null, slots: null };
+  if (airPolicyCapacity) {
+    for (const account of airPolicyCapacity.accounts()) {
+      if (!airPolicyCapacity.eligible(account, 'knowledge_agent')) continue;
+      bot.accounts++;
+      bot.slots += pool?.accountCapacity?.(account, { retrievalPolicy: 'knowledge_agent' }) ?? account.maxConcurrent ?? 1;
+    }
+    bot.slots = pool?.capCapacity?.(bot.slots) ?? bot.slots;
+  }
+  if (maximum !== null) for (const channel of [website, bot]) {
+    if (channel.slots !== null) channel.slots = Math.min(channel.slots, maximum);
+  }
+  const catalogUnread = accounts.some(row => row.checks.website.reason === 'catalog_unavailable');
+  const accountsAvailable = Math.max(website.slots > 0 ? website.accounts : 0, bot.slots > 0 ? bot.accounts : 0);
+  const countKnown = website.accounts !== null || bot.accounts !== null;
+  const state = serviceState({ ...serviceInput, limit: maximum, accountsAvailable: countKnown ? accountsAvailable : null,
+    onBackup: serviceInput.onBackup && website.slots > 0 });
+  const admission = catalogUnread && state.reasons.includes('no_account_can_answer')
+    ? { state: 'unknown', reasons: ['catalog_unavailable'] } : state;
+  const canAccept = admission.state === 'unknown' ? null : ['ok', 'attention'].includes(admission.state);
+  const blocked = ['maintenance_active', 'persistence_unavailable', 'library_unconfigured', 'no_accounts_configured']
+    .some(reason => admission.reasons.includes(reason));
+  if (blocked) for (const channel of [website, bot]) {
+    if (channel.accounts !== null) channel.accounts = channel.slots = 0;
+  }
+  const slots = canAccept === null ? null : canAccept ? maximum : 0;
+  return { ...admission, canAccept, shared: true, slots, website, bot, busy,
+    free: slots === null || busy === null ? null : Math.max(0, slots - busy), queued, held };
 }
 
 function accountChecks({ row, source, account, observed, verifying, pool, kernel, directory, webReadiness, deviceBackfill }) {
@@ -323,7 +385,8 @@ function accountChecks({ row, source, account, observed, verifying, pool, kernel
   const checkedKnowledge = Boolean(proofAt || health.knowledge_ready === true || observed?.evidence?.kind === 'answer');
   const knowledgeAt = [proofAt, health.knowledge_ready === true ? lastCheckAt : null,
     observed?.evidence?.kind === 'answer' ? instant(observed.evidence.at) : null].filter(Boolean).sort().at(-1) ?? null;
-  const project = (result, at, unverified) => ({ ok: unverified ? null : result.ok, reason: result.reason, at: unverified ? null : at });
+  const project = (result, at, unverified) => ({ ok: unverified ? null : result.ok, reason: result.reason, at: unverified ? null : at,
+    ...(result.reasonCode && { reasonCode: result.reasonCode, retryAt: result.retryAt }) });
   const blockedAt = reason => reason === 'login_expired' || reason === 'refresh_unconfirmed' ? failureAt
     : reason === 'knowledge_base_unavailable' && lastCheckCode === reason ? lastCheckAt : null;
   const qualifying = result => result.reason === 'qualification_required' && (verifying || !loginAt && !lastCheckAt);
@@ -339,8 +402,26 @@ function accountChecks({ row, source, account, observed, verifying, pool, kernel
   };
 }
 
+function currentReason({ state, disabledReason, checks, lastCheckCode, loginFailedBy, cooling }) {
+  if (state === 'disabled') {
+    if (!disabledReason) return 'account_disabled_no_reason';
+    if (['disabled_by_admin', 'duplicate_ima_identity', 'knowledge_base_unavailable',
+      'pending_enrollment_qualification', 'migration_verification_required'].includes(disabledReason)) return disabledReason;
+    return 'account_disabled';
+  }
+  if (checks.login.reason === 'refresh_unconfirmed') return 'refresh_unconfirmed';
+  if (checks.login.reason === 'login_expired') {
+    if (lastCheckCode === 'auth_rejected' && loginFailedBy === 'refresh') return 'refresh_rejected';
+    if (['auth_expired', 'auth_rejected'].includes(lastCheckCode)) return lastCheckCode;
+    return 'login_expired';
+  }
+  if (cooling || state === 'resting') return 'account_resting';
+  return checks.knowledge.reason || checks.website.reasonCode || checks.website.reason;
+}
+
 function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kernel, durableTasks, healthHistory,
-  sharedKnowledgeBaseId, enrollmentManager, deviceBackfill, maintenance = () => false, accountEvidence = loadAccountEvidence(),
+  airPolicyCapacity, lifecycle, sharedKnowledgeBaseId, enrollmentManager, deviceBackfill, maintenance = () => false,
+  accountEvidence = loadAccountEvidence(),
   now = Date.now, accountHistory }) {
   const stats = taskIndex(durableTasks?.store, now);
   return function snapshot(utcOffset = 0) {
@@ -360,6 +441,7 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
     const today = stats?.available ? stats.today(time, utcOffset) : null;
     const unknownToday = !stats?.available;
     const models = modelFacts(kernel, today);
+    const { view: dispatch, lastFailure } = dispatchFacts(durableTasks?.store, time, utcOffset);
     const activeByAccount = new Map();
     let pending = 0;
     for (const row of stats?.available ? stats.active.values() : []) {
@@ -389,12 +471,16 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
       const active = activeByAccount.get(row.id) || [];
       const answeringCount = count(pooled?.activeRequests);
       const hasAllStarts = active.length === answeringCount && answeringCount > 0;
-      const resting = count(pooled?.cooldownUntil);
+      const resting = Math.max(count(pooled?.cooldownUntil) ?? 0, count(pooled && pool?.elastic?.state(pooled)?.restUntil) ?? 0);
       const dayFrom = instant(time - 24 * HOUR), dayTo = instant(time);
+      const checks = accountChecks({ row, source, account: pooled, observed, verifying, pool, kernel,
+        directory: accountDirectory, webReadiness, deviceBackfill });
+      const reasonCode = currentReason({ state, disabledReason, checks, cooling: resting > time,
+        lastCheckCode: row.health?.last_check_code ?? source.runtime?.lastCheckCode,
+        loginFailedBy: observed?.loginFailedBy ?? pooled?.loginFailedBy });
       return {
         id: row.id, name: row.name, state,
-        checks: accountChecks({ row, source, account: pooled, observed, verifying, pool, kernel,
-          directory: accountDirectory, webReadiness, deviceBackfill }),
+        checks, reasonCode, lastDispatchFailure: lastFailure.get(row.id) ?? null,
         day: accountHistory?.day?.(row.id, time, healthHistory) ?? {
           from: dayFrom, to: dayTo, spans: [{ from: dayFrom, to: dayTo, state: 'unknown', reason: null }],
         },
@@ -406,13 +492,13 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
           startedAt: hasAllStarts ? instant(Math.min(...active.map(row => row.start))) : null,
           phase: hasAllStarts ? active.some(row => row.delta !== null) ? 'streaming' :
             active.some(row => row.status === 'running') ? 'waiting' : 'preparing' : null } : null,
-        restingUntil: state === 'resting' && resting > time ? instant(resting) : null,
+        restingUntil: resting > time ? instant(resting) : null,
         loginExpiresAt: instant(observed?.loginExpiresAt),
         loginFailedAt: instant(observed?.loginFailedAt), loginFailedBy: text(observed?.loginFailedBy),
         limit: count(policyReady.get(row.id)?.maxConcurrent),
         limitTested: Boolean(pooled && pool?.testedAccountLimit?.(pooled) > 0),
         today: accountToday(today, row.id, !unknownToday),
-        actions: actionList(state, pooled, webReadiness, Boolean(enrollmentManager)),
+        actions: actionList(state, pooled, webReadiness, Boolean(enrollmentManager), reasonCode, checks.website.device),
       };
     });
 
@@ -424,22 +510,30 @@ function createAdminBoard({ accountDirectory, pool, webReadiness, askQueue, kern
     const readinessCapacity = count(ready?.capacity), maximum = count(queue?.maxConcurrent);
     const limit = readinessCapacity === null || maximum === null ? null : Math.min(readinessCapacity, maximum);
     const queued = count(queue?.queuedRequests);
+    const busy = count(queue?.activeRequests);
+    const queuedTotal = queued === null || unknownToday ? null : queued + pending;
+    const canSave = accountDirectory.persistenceReady === false || lifecycle?.storageReady() === false ||
+      durableTasks?.store?.available === false ? false : accountDirectory.persistenceReady;
+    const serviceInput = { hasEvidence, configured, total: rows.length, maintenance: maintenance() || lifecycle?.draining,
+      ready: canSave, limit, accountsAvailable, needsAttention, onBackup: models.backups.list.some(row => row.state === 'active') };
+    const admission = admissionFacts({ serviceInput, ready, airPolicyCapacity, pool, maximum, busy, queued: queuedTotal,
+      held: dispatch.held, accounts });
     const access = rows.filter(row => configured && row.knowledgeBaseId === sharedKnowledgeBaseId).map(row =>
       row.health?.session_valid === true ? row.health?.knowledge_ready : undefined);
     return {
       schema: 'imapy_admin_board_v1',
       observedAt: instant(time),
-      service: serviceState({ hasEvidence, configured, total: rows.length, maintenance: maintenance(),
-        ready: accountDirectory.persistenceReady, limit, accountsAvailable, needsAttention, onBackup: models.backups.list.some(row => row.state === 'active') }),
+      service: serviceState(serviceInput),
+      admission,
       capacity: { accountsAvailable, accountsTotal: rows.length, canAnswerAtOnce: hasEvidence ? limit : null,
         ...(ready?.scopes ? { scopes: ready.scopes } : {}),
-        answering: count(queue?.activeRequests), queued: queued === null || unknownToday ? null : queued + pending },
+        answering: busy, queued: queuedTotal },
       today: { timezone: timezone(utcOffset), succeeded: unknownToday ? null : today?.counts.succeeded ?? 0,
         failed: unknownToday ? null : today?.counts.failed ?? 0,
         hours: unknownToday ? perHour().map(({ hour }) => ({ hour, succeeded: null, failed: null })) : today?.hours || perHour() },
       accounts,
       models,
-      dispatch: dispatchFacts(durableTasks?.store, time, utcOffset),
+      dispatch,
       load: loadFacts(durableTasks?.store, pool, (pool?.accounts ?? []).filter(account => {
         const row = policyReady.get(account.id);
         const available = ['ready', 'busy'].includes(row?.state) || (row?.state === 'cooling' &&

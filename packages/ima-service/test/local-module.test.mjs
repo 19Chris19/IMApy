@@ -145,17 +145,16 @@ test('installed dependencies contain only links inside the package', () => {
 
 test('the unpacked archive describes itself at its root, from the same source as the service', async t => {
   const { directory } = await createState(t);
-  const { archive } = JSON.parse(execFileSync(process.execPath, [path.join(root, 'scripts/pack-standalone.mjs'), '--out', directory], { cwd: directory, encoding: 'utf8' }));
-  execFileSync('tar', ['-xzf', path.basename(archive)], { cwd: directory });
+  const { installArchive } = await import('../test-support/manager-fixture.mjs');
+  execFileSync('tar', ['-xzf', installArchive], { cwd: directory });
   const program = path.join(directory, 'package'), service = path.join(program, 'packages/ima-service');
   const read = file => JSON.parse(fs.readFileSync(file, 'utf8')), outer = read(path.join(program, 'module.json')), inner = read(path.join(service, 'module.json'));
   assert.deepEqual(inner, read(path.join(root, 'module.json')));
   assert.equal(path.resolve(program, outer.entry[1]), path.resolve(service, inner.entry[1]));
-  assert.deepEqual(outer.actions.install.programSetup, [...inner.actions.install.programSetup, '--prefix', 'packages/ima-service']);
+  assert.equal(outer.actions.install.programSetup, undefined);
   for (const value of [outer, inner]) { value.entry.pop(); delete value.actions.install.programSetup; }
   assert.deepEqual(outer, inner, 'nothing else differs');
   assert.equal(checkLinks(program), 0);
-  fs.symlinkSync(path.join(root, 'node_modules'), path.join(service, 'node_modules'), 'dir');
   const entry = path.join(program, read(path.join(program, 'module.json')).entry[1]), state = path.join(directory, 'fresh');
   const result = JSON.parse(execFileSync(process.execPath, [entry, 'init', '--state-dir', state, '--port', '4300'], { cwd: program, encoding: 'utf8', env: { PATH: process.env.PATH } }));
   assert.equal(result.state, 'initialized'); assert.equal(settings(state).PORT, '4300');

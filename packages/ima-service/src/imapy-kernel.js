@@ -26,6 +26,12 @@ const normalizedName = value => value.toLowerCase().replace(/[\s_-]/gu, '');
 const OFFICIAL_RETRY_MS = 10 * 60 * 1000;
 const CATALOG_QUESTION_GRACE_MS = 60_000;
 const CATALOG_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000];
+const LIBRARY_REFRESH_WINDOW_MS = 4 * 60_000;
+const MAX_LIBRARY_REFRESHES = 3;
+// A question may first reconcile its Session; the receipt must outlive that.
+const LIBRARY_USE_MARGIN_MS = 30_000;
+const LIBRARY_INVALIDATION = new Set(['ima_web_auth_denied', 'ima_web_library_not_in_catalog',
+  'model_knowledge_scope_mismatch', 'ima_web_session_invalid']);
 function catalogFailureReason(error) {
   switch (error.code) {
     case 'ima_web_auth_denied': return 'auth_rejected';
@@ -102,6 +108,8 @@ class ImapyKernel {
     this.deviceProvider = deviceProvider || (a => this.deviceContexts.get(a.principalFingerprint) || a.client.deviceInfo || null);
     this.protocolFactory = protocolFactory; this.catalogs = new Map(); this.inflight = new Map();
     this.catalogRequests = new WeakMap();
+    this.libraryReceipts = new WeakMap();
+    this.libraryRefreshes = new Map();
     this.policy = { defaultModelRef: '', allowedModelRefs: [], backups: [] };
     this.policyReady = true;
     this.refusedOfficial = new Map();
@@ -403,12 +411,14 @@ class ImapyKernel {
 
   startCatalogWarmup(hasQuestions) {
     if (!this.enabled || this.catalogWarmup) return;
+    this.libraryRefreshStopped = false;
     const read = this.catalogWarmup = { hasQuestions };
     read.unsubscribe = this.pool.onAvailability(() => this.scheduleCatalogWarmup());
     this.scheduleCatalogWarmup();
   }
 
   pauseCatalogWarmup(paused = true) {
+    if (paused) for (const account of this.libraryRefreshes.keys()) this.stopLibraryRefresh(account);
     const read = this.catalogWarmup;
     if (!read) return;
     read.paused = paused;
@@ -419,6 +429,7 @@ class ImapyKernel {
   }
 
   stopCatalogWarmup() {
+    this.libraryRefreshStopped = true;
     this.pauseCatalogWarmup();
     this.catalogWarmup?.unsubscribe();
     this.catalogWarmup = null;
@@ -529,24 +540,27 @@ class ImapyKernel {
   officialRef(a, ref) {
     return JSON.stringify([a.id, this.key(a), ref]);
   }
-  refused(a, ref) {
+  refusal(a, ref) {
     const key = this.officialRef(a, ref);
-    const until = this.refusedOfficial.get(key);
-    if (until > this.now()) return true;
-    if (until !== undefined) this.refusedOfficial.delete(key);
-    return false;
+    const refusal = this.refusedOfficial.get(key);
+    if (refusal?.until > this.now()) return refusal;
+    if (refusal) this.refusedOfficial.delete(key);
+    return null;
+  }
+  refused(a, ref) {
+    return this.refusal(a, ref) !== null;
   }
   nextOfficialRetry() {
     let next = Infinity;
-    for (const until of this.refusedOfficial.values()) if (until > this.now()) next = Math.min(next, until);
+    for (const { until } of this.refusedOfficial.values()) if (until > this.now()) next = Math.min(next, until);
     return next;
   }
-  noteOfficial(route, a, rejected) {
+  noteOfficial(route, a, rejected, reasonCode = null) {
     if (route.key !== this.key(a)) return;
     const key = this.officialRef(a, route.modelRef);
     const wasRefused = this.refused(a, route.modelRef);
-    for (const [key, until] of this.refusedOfficial) if (until <= this.now()) this.refusedOfficial.delete(key);
-    if (rejected) this.refusedOfficial.set(key, this.now() + OFFICIAL_RETRY_MS);
+    for (const [key, refusal] of this.refusedOfficial) if (refusal.until <= this.now()) this.refusedOfficial.delete(key);
+    if (rejected) this.refusedOfficial.set(key, { until: this.now() + OFFICIAL_RETRY_MS, reasonCode });
     else this.refusedOfficial.delete(key);
     if (wasRefused !== rejected) this.onHealthChange?.();
   }
@@ -575,8 +589,8 @@ class ImapyKernel {
     const official = catalog.models.find(model => model.modelRef === officialRef);
     const custom = standby && catalog.customModels?.find(model => model.modelRef === standby.modelRef);
     const candidates = [];
-    const refused = matches(official) && this.refused(account, officialRef);
-    if (matches(official) && !refused && (!route || !route.backup && route.modelRef === officialRef)) {
+    const refusal = matches(official) && this.refusal(account, officialRef);
+    if (matches(official) && !refusal && (!route || !route.backup && route.modelRef === officialRef)) {
       candidates.push({ account, modelRef: officialRef, publicRef, covered: isCovered,
         name: isCovered ? backup.coversName : official.name, backup: false, web, key: this.key(account) });
     }
@@ -584,7 +598,8 @@ class ImapyKernel {
       candidates.push({ account, modelRef: custom.modelRef, publicRef, name: backup.coversName,
         backup: true, web, key: this.key(account) });
     }
-    if (!candidates.length) return denied(refused ? 'model_refused' : 'model_unavailable');
+    if (!candidates.length) return refusal ? { ...denied('model_refused'),
+      reasonCode: refusal.reasonCode, retryAt: new Date(refusal.until).toISOString() } : denied('model_unavailable');
     collectRoutes?.(candidates);
     return { ok: true, reason: null };
   }
@@ -781,8 +796,71 @@ class ImapyKernel {
     return client.lookUpScopedAgentAnswer({ checkpoint, library, signal, reconcileTerminal: true });
   }
 
+  async refreshLibrary(a, entry) {
+    const { key, receipt } = entry;
+    const { knowledgeBaseId } = receipt;
+    const remaining = receipt.expiresAt - this.now();
+    const isCurrent = () => this.libraryReceipts.get(a) === entry && this.pool.accounts.includes(a) && !a.disabled &&
+      this.key(a) === key && (a.knowledgeBaseId || a.client.knowledgeBaseId) === knowledgeBaseId;
+    if (this.libraryRefreshes.has(a) || this.libraryRefreshes.size >= MAX_LIBRARY_REFRESHES ||
+        this.libraryRefreshStopped || this.pool.schedulingClosed || this.catalogWarmup?.paused || entry.refreshStarted ||
+        remaining > LIBRARY_REFRESH_WINDOW_MS || !isCurrent()) return;
+    const controller = new AbortController();
+    this.libraryRefreshes.set(a, controller);
+    entry.refreshStarted = true;
+    let catalog;
+    try {
+      const client = this.protocolFactory({ headers: this.protocolHeaders(a),
+        principalFingerprint: protocolPrincipal(a.principalFingerprint), now: this.now,
+        fetchImpl: (url, request) => {
+          if (!isCurrent()) throw fault('credential_generation_stale');
+          return a.client._fetch(url, request);
+        } });
+      catalog = await client.listKnowledgeBases({ signal: controller.signal });
+      const selected = client.selectKnowledgeBase({ catalog, knowledgeBaseId });
+      if (!controller.signal.aborted && isCurrent()) {
+        entry.receipt = client.retainKnowledgeBaseSelection({ library: selected });
+        entry.refreshStarted = false;
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && error.code === 'ima_web_library_not_in_catalog' && catalog?.complete && isCurrent()) {
+        this.libraryReceipts.delete(a);
+      }
+    } finally {
+      this.libraryRefreshes.delete(a);
+      if (controller.signal.aborted) entry.refreshStarted = false;
+    }
+  }
+
+  stopLibraryRefresh(account) {
+    this.libraryRefreshes.get(account)?.abort();
+  }
+
   async *stream(a, options) {
-    const requested = selection(options.modelSelection), key = this.key(a), signal = options.signal;
+    const key = this.key(a);
+    const old = this.libraryReceipts.get(a);
+    const libraryState = { entry: old?.key === key ? old : null, reused: false };
+    try {
+      yield* this.streamQuestion(a, options, key, libraryState);
+    } catch (error) {
+      const cancelled = options.signal?.aborted && options.signal.reason?.name !== 'TimeoutError';
+      if (!options.backupProbe && !cancelled && this.libraryReceipts.get(a) === libraryState.entry &&
+          (libraryState.reused || LIBRARY_INVALIDATION.has(error.cause?.code ?? error.code))) {
+        this.libraryReceipts.delete(a);
+      }
+      throw error;
+    }
+    if (!options.backupProbe && libraryState.entry && !options.signal?.aborted) {
+      const startRefresh = () => {
+        if (!options.signal?.aborted) void this.refreshLibrary(a, libraryState.entry);
+      };
+      if (options.onLibraryRefreshReady) options.onLibraryRefreshReady(startRefresh);
+      else startRefresh();
+    }
+  }
+
+  async *streamQuestion(a, options, key, libraryState) {
+    const requested = selection(options.modelSelection), signal = options.signal;
     const route = options.modelRoute || this.routes([a], requested, options.sourceIntent === 'web_requested', true)[0];
     if (!route || route.account !== a || route.key !== key) throw fault('model_selection_unavailable');
     const selected = { modelRef: route.modelRef, mode: requested.mode };
@@ -806,26 +884,37 @@ class ImapyKernel {
       }
     }
     if (scopedBot && !this.device(a)) throw fault('model_device_context_missing', 503);
-    const stillEligible = () => accountEligibility.call(this.pool, a, 'website', {
+    const stillEligible = () => !this.pool.schedulingClosed && this.pool.accounts.includes(a) && accountEligibility.call(this.pool, a, 'website', {
       kernel: this, modelSelection: requested, route, web, catalog: modelCatalog, ignoreTransient: true,
     }).ok;
     if (!stillEligible()) throw fault('model_selection_unavailable');
     const principal=protocolPrincipal(a.principalFingerprint);if(!principal)throw fault('model_principal_unproved');
     // getModels is fed through a cache-only adapter below; no additional model HTTP request per turn.
     const headers = this.protocolHeaders(a);
+    const questionGeneration = a.client.credentialGeneration;
+    const sameCredential = () => this.pool.accounts.includes(a) && this.key(a) === key &&
+      (a.knowledgeBaseId || a.client.knowledgeBaseId) === knowledgeBaseId;
+    const assertCurrent = () => {
+      if (!sameCredential() || !stillEligible()) throw fault('credential_generation_stale');
+    };
     const fetchImpl = async (url, request) => {
-      if (this.key(a) !== key || !stillEligible()) throw fault('credential_generation_stale');
-      if (new URL(url).pathname === '/cgi-bin/model_manage/get_models') {
+      assertCurrent();
+      const pathname = new URL(url).pathname;
+      if (pathname === '/cgi-bin/model_manage/get_models') {
         const models = [...modelCatalog.models, ...(modelCatalog.customModels || [])].map(m => ({ model_name: m.name, is_default: m.isDefault, is_new: m.isNew, ...m.base,
           sub_model_infos: Object.fromEntries(Object.entries(m.modes).map(([k,v]) => [k === 'quick' ? '0' : '1', v])),
           sub_model_types: Object.fromEntries(Object.entries(m.modes).map(([k,v]) => [k === 'quick' ? '0' : '1', v.model_type])) }));
         return new Response(JSON.stringify({ code: 0, models, version: modelCatalog.version }));
       }
-      const ask = new URL(url).pathname === '/cgi-bin/assistant/qa';
+      const ask = pathname === '/cgi-bin/assistant/qa';
+      const poolSocket = !options.backupProbe && (ask || pathname === '/cgi-bin/session_logic/init_session' ||
+        pathname === '/cgi-bin/knowledge_tab_reader/get_knowledge_base_list');
       const send = () => {
-        if (this.key(a) !== key || !stillEligible()) throw fault('credential_generation_stale');
+        request.signal?.throwIfAborted();
+        assertCurrent();
         if (ask) options.onDispatch?.(route.backup, options.question.trim());
-        return a.client._fetch(url, { ...request, ...(options.transportTimeouts ? { transportTimeouts: options.transportTimeouts } : {}), onActivity: options.onActivity });
+        return a.client._fetch(url, { ...request, ...(options.transportTimeouts ? { transportTimeouts: options.transportTimeouts,
+          ...(poolSocket ? { questionGeneration } : {}) } : {}), onActivity: options.onActivity });
       };
       const response = await (ask && !options.backupProbe && this.pool.sendAtMeasuredPace
         ? this.pool.sendAtMeasuredPace(a, request?.signal ?? signal, send) : send());
@@ -843,16 +932,52 @@ class ImapyKernel {
       }));
       return { body, ok: response.ok, status: response.status };
     };
-    const client = this.protocolFactory({ customModels: true, headers, deviceInfo: this.device(a), principalFingerprint: principal, now: this.now, fetchImpl });
+    const clientOptions = { customModels: true, headers, deviceInfo: this.device(a), principalFingerprint: principal, now: this.now, fetchImpl };
+    const client = this.protocolFactory(clientOptions);
     await client.getModels({ signal });
-    let library, libraryCatalog;
+    let library, libraryCatalog, preparation, preparing;
     try {
-      libraryCatalog = await client.listKnowledgeBases({ signal });
-      library = client.selectKnowledgeBase({ catalog: libraryCatalog, knowledgeBaseId });
+      const cachedLibrary = libraryState.entry;
+      if (!options.backupProbe && cachedLibrary && cachedLibrary.receipt.knowledgeBaseId === knowledgeBaseId &&
+          cachedLibrary.receipt.expiresAt > this.now() + LIBRARY_USE_MARGIN_MS) {
+        try { library = client.reuseKnowledgeBaseSelection({ receipt: cachedLibrary.receipt, knowledgeBaseId }); }
+        catch (error) {
+          if (!['ima_web_library_selection_unproved', 'ima_web_libraries_stale'].includes(error.code)) throw error;
+          this.libraryReceipts.delete(a);
+        }
+        libraryState.reused = Boolean(library);
+      }
+      if (!library) {
+        const parallel = !options.backupProbe && !options.kernelCheckpoint && !options.sessionId;
+        const reader = parallel ? this.protocolFactory(clientOptions) : client;
+        if (parallel) preparing = new AbortController();
+        const prepSignal = preparing && signal ? AbortSignal.any([preparing.signal, signal]) : preparing?.signal ?? signal;
+        const listing = reader.listKnowledgeBases({ signal: prepSignal });
+        if (parallel) {
+          // The serial path reports a list/selection failure first. Do not let
+          // an earlier session failure replace it or register a login failure.
+          preparation = client.prepareScopedAgentSession({ knowledgeBaseId, ...selected, webSearch: web, signal: prepSignal })
+            .then(prepared => ({ prepared }), error => ({ error }));
+        }
+        libraryCatalog = await listing;
+        library = reader.selectKnowledgeBase({ catalog: libraryCatalog, knowledgeBaseId });
+        if (!options.backupProbe) {
+          if (signal?.aborted) throw fault('ima_web_request_interrupted');
+          assertCurrent();
+          const receipt = reader.retainKnowledgeBaseSelection({ library });
+          if (parallel) library = client.reuseKnowledgeBaseSelection({ receipt, knowledgeBaseId });
+          libraryState.entry = { key, receipt };
+          this.libraryReceipts.set(a, libraryState.entry);
+        }
+      }
       if (!options.backupProbe && a.knowledgeReady !== true) await this.pool.observeKnowledge?.(a, true, key);
 
     } catch (error) {
-      if (!options.backupProbe && error.code === 'ima_web_library_not_in_catalog' && libraryCatalog?.complete) await this.pool.observeKnowledge?.(a, false, key);
+      preparing?.abort();
+      if (!options.backupProbe && !signal?.aborted) {
+        if (!sameCredential()) throw fault('credential_generation_stale');
+        if (error.code === 'ima_web_library_not_in_catalog' && libraryCatalog?.complete) await this.pool.observeKnowledge?.(a, false, key);
+      }
       if (!scopedBot || signal?.aborted) throw error;
       const mapped = fault(error.code === 'ima_web_library_not_in_catalog' ? 'model_knowledge_scope_mismatch' : 'model_library_catalog_unavailable', 503);
       if (error.code === 'ima_web_auth_denied') Object.defineProperty(mapped, 'cause', { value: error });
@@ -879,7 +1004,15 @@ class ImapyKernel {
       }
     } else {
       if (options.sessionId) throw fault('kernel_session_conflict');
-      session = await client.createScopedAgentSession({ library, ...selected, webSearch: web, signal });
+      if (preparation) {
+        const { prepared, error } = await preparation;
+        if (signal?.aborted) throw fault('ima_web_request_interrupted');
+        assertCurrent();
+        if (error) throw error;
+        session = client.bindPreparedScopedAgentSession({ prepared, library, signal });
+      } else {
+        session = await client.createScopedAgentSession({ library, ...selected, webSearch: web, signal });
+      }
     }
     const checkpoint = client.getScopedAgentCheckpoint({ session });
     options.onKernelCheckpoint?.({ kernelVersion: VERSION, kernelCheckpoint: checkpoint, sessionId: session.sessionId, sessionAnswerProfile: 'ima_agent_auto' });

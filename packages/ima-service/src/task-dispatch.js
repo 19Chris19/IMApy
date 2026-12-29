@@ -2,7 +2,7 @@
 
 const { classify, decide, LIMITS } = require('../../ima-dispatch');
 const { sanitizeIMAAnswerText } = require('./answer-text-stream');
-const { safeTaskFailureReason } = require('./durable-qa-failure');
+const { safeTaskFailureReason, dispatchReason } = require('./durable-qa-failure');
 const { reasonOf } = require('./trail');
 const REPLAN = Symbol('dispatch_replan');
 const { TERMINAL, fault } = require('./durable-qa-store');
@@ -256,6 +256,8 @@ class TaskDispatch {
       const sent = attempt.sentAt != null;
       attempt.trouble = classify({ code: error?.code, httpStatus: error?.httpStatus, completionCode: error?.completionCode, sent });
       attempt.reason = reasonOf(error?.code) || safeTaskFailureReason(error?.code, 'execution_failed');
+      const reasonCode = dispatchReason(error, attempt.trouble);
+      if (reasonCode) attempt.reasonCode = reasonCode;
       if (error?.structureDiagnostic) attempt.structureDiagnostic = mergeStructure(attempt.structureDiagnostic, error.structureDiagnostic);
       attempt.textShown = Boolean(shownText(row));
       attempt.endedAt = tasks.store.now();

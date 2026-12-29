@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
+if (process.env.SYNTHETIC_NO_DEVICE_BROWSER) require('../src/enrollment-browser-bridge').localEnrollmentBrowserPath = () => '';
 const control = process.env.SYNTHETIC_CONTROL_DIR;
 const exists = name => fs.existsSync(path.join(control, name));
 const realNow = Date.now;
@@ -35,6 +36,26 @@ const hold = async (stage, closed = () => false) => {
   while (exists('hold-' + stage) && !closed()) await sleep(10);
   if (closed()) throw Error('synthetic browser closed');
 };
+const { DeviceContextStore } = require('../src/device-context-store');
+const saveDevice = DeviceContextStore.prototype.save;
+DeviceContextStore.prototype.save = async function (...args) {
+  const saved = await saveDevice.apply(this, args);
+  if (saved && args[2]?.onlyIfMissing) await hold('published');
+  return saved;
+};
+if (process.env.SYNTHETIC_DEVICE_DEADLINE) {
+  const timeout = AbortSignal.timeout;
+  AbortSignal.timeout = ms => {
+    if (ms !== 25000) return timeout(ms);
+    const controller = new AbortController(), timer = setInterval(() => {
+      if (!exists('device-deadline')) return;
+      clearInterval(timer);
+      controller.abort(new DOMException('synthetic device timeout', 'TimeoutError'));
+    }, 10);
+    timer.unref();
+    return controller.signal;
+  };
+}
 const open = fs.promises.open;
 fs.promises.open = async function (file, ...args) {
   const handle = await open.call(this, file, ...args);
@@ -109,7 +130,10 @@ chromium.launch = async function (options) {
       record('context', { serviceWorkers: contextOptions?.serviceWorkers ?? null });
       return { on: (_event, listener) => { onRequest = listener; }, off() {}, route: addRoute, newPage: async () => page };
     },
-    async close() { closed = true; record('close', { account: auth?.userId }); },
+    async close() {
+      if (process.env.SYNTHETIC_DEVICE_DEADLINE) await hold('reading');
+      closed = true; record('close', { account: auth?.userId });
+    },
   };
 };
 

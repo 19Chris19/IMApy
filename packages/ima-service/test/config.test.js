@@ -163,6 +163,7 @@ test('getConfig supports optional IMA Web Agent mode', () => {
 test('getConfig allows Web Agent control plane startup without pre-seeded accounts', () => {
   const config = getConfig({
     IMA_QA_PROVIDER: 'ima-web-agent',
+    DISPLAY: ':0',
   });
 
   assert.equal(config.qaProvider, 'ima-web-agent');
@@ -219,6 +220,19 @@ test('getConfig accepts background and visible QR enrollment browser modes', () 
     }),
     /silent is not a supported value/,
   );
+});
+
+test('QR enrollment defaults to a background browser on Linux without a display', t => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  const mode = (env = {}) => getConfig({ IMA_QA_PROVIDER: 'ima-web-agent', ...env }).webAgent.enrollmentBrowserMode;
+  assert.equal(mode(), 'background');
+  assert.equal(mode({ DISPLAY: ':0' }), 'visible');
+  assert.equal(mode({ WAYLAND_DISPLAY: 'wayland-0' }), 'visible');
+  assert.equal(mode({ IMA_WEB_AGENT_ENROLLMENT_BROWSER_MODE: 'visible' }), 'visible');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+  assert.equal(mode(), 'visible');
 });
 
 test('getConfig keeps the configured Web Agent shared knowledge base before accounts enroll', () => {

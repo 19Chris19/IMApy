@@ -79,6 +79,7 @@ const diskConversation = (fixture, id) => json(path.join(fixture.state, 'convers
 const callsFor = (fixture, question) => fixture.questions().filter(row => row.question === question || row.question.endsWith('\n当前提问：' + question));
 const journalPath = (fixture, id) => path.join(fixture.state, 'conversations.json.tasks', `${id}.json`);
 const { readTaskRecord } = require('../src/durable-qa-jsonl');
+const { DurableQATaskStore } = require('../src/durable-qa-store');
 function journal(fixture, id) {
   return readTaskRecord(journalPath(fixture, id), { maxFileBytes: 8 * 1024 * 1024, maxReplayBytes: 8 * 1024 * 1024 });
 }
@@ -496,6 +497,9 @@ async function dispatchRehearsal(t, title, scenario) {
     tick();
   }, `reach ${title}`, 60_000);
   const before = journal(fixture, id);
+  const firstSend = before.attempts.find(row => row.sentAt != null);
+  if (scenario.first === 'rate_limited_429') assert.equal(firstSend?.reasonCode, 'rate_limited');
+  if (scenario.first === 'quota_exhausted') assert.equal(firstSend?.reasonCode, 'model_temporarily_unavailable');
   t.diagnostic(JSON.stringify({ stage: 'before', status: before.status, reason: before.trace.terminalReason, held: before.held, routes: attempts(), attempts: before.attempts.map(({ session, step, trouble, textShown }) => ({ session, step, trouble, textShown })) }));
   const beforeSends = scenario.stop === 'held' ? Number(Boolean(scenario.first)) : scenario.first ? 2 : 1;
   assert.equal(attempts().length, beforeSends);
@@ -700,6 +704,41 @@ if (former) test('dispatch state → former → this', { concurrency: 3 }, async
   await Promise.all(Object.entries(dispatchCases).map(([title, scenario]) => t.test(title, { timeout: 180_000 }, child => dispatchRehearsal(child, title, scenario))));
 });
 test('the former service was not modified', { skip: !former && '没有提供 IMA_FORMER_SERVICE_ROOT' }, checkFormer);
+
+test('v0.8.2 resumes an unsent queued task carrying a diagnostic reason', {
+  skip: !former || !formerGit('rev-parse', '--short', 'HEAD').startsWith('2747704'),
+}, async t => {
+  const fixture = await createState(t, { settings: listen });
+  const writer = await startService(fixture);
+  fixture.hold();
+  const active = await writer.submit(await writer.conversation(), 'Synthetic active question');
+  await until(async () => (await writer.task(active.value.task.id)).value.task.status === 'running', 'first task sent');
+  const cid = await writer.conversation(), question = 'Synthetic unsent question';
+  const queued = await writer.submit(cid, question);
+  assert.equal(queued.status, 202);
+  const id = queued.value.task.id;
+  assert.equal(queued.value.task.status, 'queued');
+  assert.deepEqual(await writer.kill('SIGKILL'), { code: null, signal: 'SIGKILL' });
+  expireLocks(fixture);
+  fixture.release();
+  const store = new DurableQATaskStore({ directory: path.dirname(journalPath(fixture, id)) });
+  try {
+    store.update(id, task => {
+      assert.equal(task.trace.dispatchedAt, null);
+      const now = Date.now();
+      task.attempts = [{ n: 1, round: 0, step: 'first_ask', kind: 'official', accountId: 'synthetic-account',
+        session: 'new', at: now, endedAt: now, sentAt: null, trouble: 'account_unfit', textShown: false,
+        lookup: null, eventStart: 1, reason: 'execution_failed', reasonCode: 'ima_web_library_not_in_catalog' }];
+    });
+  } finally { store.close(); }
+  const old = await startService(fixture, { serviceRoot: former });
+  assert.ok(old.line, old.output());
+  assert.equal((await taskEnd(old, id)).task.status, 'succeeded');
+  assert.equal(journal(fixture, id).attempts[0].reasonCode, 'ima_web_library_not_in_catalog');
+  await replay(old, queued, {});
+  assert.equal(callsFor(fixture, question).length, 1);
+  assert.deepEqual(await old.kill('SIGTERM'), { code: 0, signal: null });
+});
 
 test('website internal task data round-trips between v0.8.2 and the current service', {
   skip: !former || !formerGit('rev-parse', '--short', 'HEAD').startsWith('2747704'),

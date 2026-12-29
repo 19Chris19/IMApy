@@ -1,22 +1,46 @@
-// A killed service is replaced within seconds, but only when it is proven dead. Real processes and SIGKILL.
+// A killed service's fresh locks are removed when its owner is proven dead. Real processes and SIGKILL.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
-import { FENCE, TASKS, change, cli, json, killed, lockId, locks, note } from '../test-support/killed-service.mjs';
-import { command, createState, sleep, startService } from '../test-support/service-process.mjs';
+import { FENCE, TASKS, assertCancelled, change, cli, json, killed, lockId, locks, note, waiting } from '../test-support/killed-service.mjs';
+import { command, createState, root, sleep, startService, until } from '../test-support/service-process.mjs';
 
 const require = createRequire(import.meta.url);
+const preload = path.join(root, 'test-support', 'takeover-trace.cjs');
+const block = path.join(root, 'test-support', 'block-real-ima.cjs');
+const trace = { preloads: [preload] };
+const maxStartMs = 20000; // Shorter than the shortest persistent lease (30s).
+const events = f => {
+  const file = path.join(f.control, 'takeover.jsonl');
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
+};
+const lockIds = f => new Map([FENCE, TASKS].map(name => [name, lockId(f, name)]));
+function assertFreshTakeover(rows, old) {
+  for (const [lock, id] of old) {
+    const event = rows.find(row => row.phase === 'takeover' && row.lock === lock && row.id === id && row.removed);
+    assert.ok(event, `fresh lock was not removed: ${lock}`);
+    assert.ok(event.aged < (lock === TASKS ? 30000 : 120000), JSON.stringify(event));
+  }
+}
 
-test('after SIGKILL the next start is up within seconds and nothing is left over', async t => {
-  const fixture = await killed(t);
+test('after SIGKILL the next start replaces both fresh locks and leaves nothing over', async t => {
+  const fixture = await createState(t);
+  const coldBegan = performance.now(), cold = await startService(fixture, trace), coldMs = Math.round(performance.now() - coldBegan);
+  assert.equal(cold.line.state, 'started');
+  assert.equal((await cold.kill('SIGKILL')).signal, 'SIGKILL');
   assert.deepEqual(locks(fixture).sort(), [FENCE, `${FENCE}.owner`, TASKS, `${TASKS}.owner`].sort());
+  const old = lockIds(fixture);
   assert.deepEqual(await cli(fixture, 'status'), { ok: true, command: 'status', state: 'stopped', unclean: true });
   assert.deepEqual(await cli(fixture, 'stop'), { ok: true, command: 'stop', state: 'stopped', alreadyStopped: true, unclean: true });
-  const began = Date.now(), service = await startService(fixture);
-  assert.ok(Date.now() - began < 5000, `${Date.now() - began} ms`);
+  const began = performance.now(), service = await startService(fixture, trace), restartMs = Math.round(performance.now() - began);
+  const rows = events(fixture), phases = rows.filter(row => row.phase === 'waitForAbandonedService');
+  t.diagnostic(`normal ${coldMs} ms (lock check ${phases[0].ms} ms), after SIGKILL ${restartMs} ms (lock check ${phases[1].ms} ms), difference ${restartMs - coldMs} ms`);
+  assert.ok(restartMs < maxStartMs, `restart took ${restartMs} ms`);
+  assertFreshTakeover(rows.filter(row => row.pid === service.child.pid), old);
+  for (const [name, id] of old) assert.notEqual(lockId(fixture, name), id);
   const sent = await service.submit(await service.conversation(), 'after the crash');
   assert.equal((await service.finished(sent.value.task.id)).task.status, 'succeeded');
   assert.equal(json(note(fixture)).owner.pid, service.child.pid);
@@ -25,10 +49,12 @@ test('after SIGKILL the next start is up within seconds and nothing is left over
   assert.deepEqual(locks(fixture), []);
 });
 
-test('a backup after SIGKILL does not wait either', async t => {
-  const fixture = await killed(t), began = Date.now();
-  const saved = await cli(fixture, 'backup', '--out', path.join(fixture.directory, 'backup'));
-  assert.equal(saved.state, 'backed_up'); assert.ok(Date.now() - began < 5000); assert.deepEqual(saved.notIncluded, []);
+test('a backup after SIGKILL removes the fresh account fence', async t => {
+  const fixture = await killed(t), id = lockId(fixture);
+  const { value: saved } = await command(['backup', '--config', fixture.config, '--out', path.join(fixture.directory, 'backup')],
+    { require: [block, preload], env: { SYNTHETIC_CONTROL_DIR: fixture.control }, timeout: maxStartMs });
+  assert.equal(saved.state, 'backed_up'); assert.deepEqual(saved.notIncluded, []);
+  assertFreshTakeover(events(fixture), new Map([[FENCE, id]]));
 });
 
 test('a process number used again by another process does not count as the holder', async t => {
@@ -37,9 +63,26 @@ test('a process number used again by another process does not count as the holde
   const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   t.after(() => other.kill('SIGKILL'));
   change(fixture, { pid: other.pid });
-  const began = Date.now(), service = await startService(fixture);
-  assert.equal(service.line.state, 'started'); assert.ok(Date.now() - began < 5000);
+  const old = lockIds(fixture);
+  const began = performance.now(), service = await startService(fixture, trace);
+  assert.equal(service.line.state, 'started'); assert.ok(performance.now() - began < maxStartMs);
+  assertFreshTakeover(events(fixture), old);
   assert.equal(other.exitCode, null); assert.equal(other.signalCode, null, 'the other process is left alone');
+});
+
+test('the fresh-lock proof fails for a restart that would wait for expiry', async t => {
+  const fixture = await killed(t), old = lockIds(fixture);
+  const start = await waiting(t, fixture, { ...trace, extraEnv: { SYNTHETIC_WAIT_FOR_EXPIRY: '1' } });
+  await until(async () => (await cli(fixture, 'status')).waitingForLock === true, 'the old path waits for expiry');
+  const rows = await until(() => {
+    const current = events(fixture);
+    return current.some(row => row.phase === 'takeover') && current;
+  }, 'old path trying to take over');
+  assert.throws(() => assertFreshTakeover(rows, old), /fresh lock was not removed/u);
+  assert.equal(rows.some(row => row.phase === 'takeover' && row.removed), false);
+  assert.deepEqual(lockIds(fixture), old);
+  start.child.kill('SIGTERM');
+  await assertCancelled(start);
 });
 
 test('the lock of a living service is never taken, not even when it stopped renewing it', async t => {
