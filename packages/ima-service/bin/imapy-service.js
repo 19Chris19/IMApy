@@ -57,15 +57,20 @@ function versionOf() {
 function configure(options) {
   const { loadRuntimeEnv } = require('../src/runtime-env');
   const { assertAbsoluteStatePaths } = require('../src/startup-state-guard');
-  let envLoad = {}, text = null;
+  let envLoad = {}, text = null, adminConfigFile;
   if (options.config) {
     const file = path.resolve(options.config);
-    applyConfig(readConfigFile(file));
+    const values = readConfigFile(file);
+    applyConfig(values);
+    if (read(values, 'IMA_QA_ADMIN_TOKEN')) adminConfigFile = file;
     text = fs.readFileSync(file, 'utf8');
-  } else envLoad = loadRuntimeEnv();
+  } else {
+    envLoad = loadRuntimeEnv();
+    adminConfigFile = envLoad.adminConfigFile;
+  }
   assertAbsoluteStatePaths(process.env);
   const store = read(process.env, 'IMA_WEB_AGENT_ACCOUNT_STORE_PATH');
-  return { store, envLoad, configFile: options.config && path.resolve(options.config), configText: () => text ?? Object.entries(owned(process.env)).map(([name, value]) => `${name}=${quote(value)}\n`).join('') };
+  return { store, envLoad, adminConfigFile, configFile: options.config && path.resolve(options.config), configText: () => text ?? Object.entries(owned(process.env)).map(([name, value]) => `${name}=${quote(value)}\n`).join('') };
 }
 
 function init(options, modern = false) {
@@ -116,13 +121,18 @@ async function start(options, { local = false, localPort, formerModuleToken } = 
   // Nothing but the one result line may reach stdout, whatever a library prints.
   console.log = (...values) => note(values.join(' '));
   const givenPort = options.config && !local ? read(process.env, 'PORT') : '';
-  const { store, envLoad, configFile } = configure(options);
+  const { store, envLoad, configFile, adminConfigFile: configuredAdminFile } = configure(options);
+  let adminConfigFile = configuredAdminFile;
   if (localPort) process.env.PORT = localPort;
   // Given by whoever runs this as a local module, never by a file.
   const moduleToken = formerModuleToken ?? (configFile ? read(process.env, 'LOCAL_MODULE_TOKEN') : '');
   if (options.config && read(process.env, 'IMA_WEB_AGENT_RUNTIME_ENV_PATH')) {
     const runtime = read(process.env, 'IMA_WEB_AGENT_RUNTIME_ENV_PATH');
-    if (stat(runtime)) for (const [name, value] of Object.entries(readConfigFile(runtime))) if (!Object.hasOwn(process.env, name)) process.env[name] = value;
+    if (stat(runtime)) {
+      const values = readConfigFile(runtime);
+      if (!Object.hasOwn(process.env, 'IMA_QA_ADMIN_TOKEN') && read(values, 'IMA_QA_ADMIN_TOKEN')) adminConfigFile = path.resolve(runtime);
+      for (const [name, value] of Object.entries(values)) if (!Object.hasOwn(process.env, name)) process.env[name] = value;
+    }
   }
   const incomplete = setupRequired(process.env), config = checkConfig({ ...process.env }, { mayLackLibrary: incomplete });
   // Whoever starts the service looks for it on the port it gave.
@@ -163,7 +173,7 @@ async function start(options, { local = false, localPort, formerModuleToken } = 
         });
       };
     }
-    const service = await require('../provider-a-server').main({ config, envLoad, log: note, requireTasks: true, signal, setup });
+    const service = await require('../provider-a-server').main({ config, envLoad, log: note, requireTasks: true, signal, setup, adminConfigFile });
     receiptCleanup = service.receiptCleanup;
     if (signal.aborted) { await service.stop(); throw cancelled(); }
     started = true;
@@ -356,7 +366,7 @@ async function run(argv = process.argv.slice(2), { directory, modern = false } =
       const base = `http://127.0.0.1:${result.port}/`;
       const file = "'" + parsed.options.config.replaceAll("'", "'\\''") + "'";
       const fragment = result.code ? `#open=${result.code}` : '';
-      process.stdout.write(`网页：${base}${fragment}\n后台：${base}console.html${fragment}\n读取后台令牌：sed -n 's/^IMA_QA_ADMIN_TOKEN=//p' ${file}\n`);
+      process.stdout.write(`网页：${base}${fragment}\n后台：${base}console.html${fragment}\n管理密码：可在后台登录页查找，或使用下一行命令。\n读取后台令牌：sed -n 's/^IMA_QA_ADMIN_TOKEN=//p' ${file}\n`);
     } else process.stdout.write(JSON.stringify({ ok: true, command: name, ...result }) + '\n');
     return keepRunning;
   } catch (error) {

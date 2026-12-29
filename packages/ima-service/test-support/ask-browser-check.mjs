@@ -352,6 +352,7 @@ test('whole local service from printed launch link through qualification and two
   });
   const url = await until(() => /^网页：(http:\/\/127\.0\.0\.1:\d+\/#open=[A-Za-z0-9_-]{43})$/mu.exec(stdout)?.[1], 'printed launch link');
   assert.match(stdout, /^后台：http:\/\/127\.0\.0\.1:\d+\/console\.html#open=/mu);
+  assert.match(stdout, /^管理密码：.+\n读取后台令牌：sed /mu);
   const base = new URL(url).origin;
   const context = await sandbox(browser, base, { reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [], setupResponses = [];

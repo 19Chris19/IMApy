@@ -49,6 +49,7 @@ const WEB_REQUESTED_SUFFIX = '\n\n本轮请同时检索可验证的网页资料�
 
 function createApp({
   config,
+  adminConfigFile,
   imaClient,
   mimoClient,
   imaWebAgentClient,
@@ -145,6 +146,8 @@ function createApp({
   }
   app.use(createSecurityHeadersMiddleware(config.security?.allowedOrigins));
   app.use(createCorsMiddleware(config.security?.allowedOrigins));
+  require('./ops/password-folder').registerPasswordFolder(app, { configFile: adminConfigFile,
+    port: config.port, listenAddress: config.listenAddress, trustProxy: config.security?.trustProxy });
   app.use(express.json({ limit: '32kb' }));
   registerAssistantRoutes(app, assistantSettings, createAdminAuthMiddleware(config.security?.adminToken));
   for (const [base, auth] of [['/api/chat-capabilities', ordinaryAuth], ['/internal/provider-a/chat-capabilities', internalAuth]]) {

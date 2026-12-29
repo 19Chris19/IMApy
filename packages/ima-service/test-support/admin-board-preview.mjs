@@ -10,7 +10,7 @@ const PENDING = { name_taken: ['identity_conflict', 'identify', 'rename'], accou
   other_library: ['identity_conflict', 'identify'], identity_unclear: ['identity_conflict', 'identify'], not_joined: ['waiting_for_membership', 'library', 'retry'],
   access_unknown: ['access_unverified', 'library', 'retry'], session_failed: ['verifying', 'library', 'retry'] };
 const enrollScenes = new Set(['expired', 'failed', 'partial', 'matched', 'blocked', ...Object.keys(PENDING)]);
-const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error', 'found', 'nobackup', 'backup', 'broken', 'held', 'shut']);
+const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error', 'found', 'nobackup', 'backup', 'broken', 'held', 'shut', 'login_local', 'login_remote', 'login_no_clipboard']);
 // The same shape as the rule table of the dispatch package.
 const { STEPS, TROUBLES, LIMITS } = dispatch;
 const rules = { steps: STEPS, troubles: TROUBLES, limits: LIMITS };
@@ -38,6 +38,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     req.scene = scenes.has(scene) ? scene : scenes.has(saved) ? saved : 'ok';
     req.enrollScenario = enroll || /(?:^|;\s*)admin_board_preview_enroll=(\w+)/u.exec(cookie)?.[1];
     res.set('X-IMApy-Preview', 'synthetic');
+    if (req.scene === 'login_no_clipboard') res.set('Permissions-Policy', 'clipboard-write=()');
     if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store, private');
     next();
   });
@@ -174,7 +175,19 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     };
   }
 
+  app.route('/api/admin/password-folder').get(passwordFolderStatus).post((req, res) => {
+    return req.scene === 'login_local' ? res.json({ opened: true }) : res.status(403).json({ error: 'folder_access_denied' });
+  });
+  app.post('/api/admin/password-folder/status', (req, res) => req.scene === 'login_local'
+    ? passwordFolderStatus(req, res) : res.status(403).json({ error: 'folder_access_denied' }));
+  function passwordFolderStatus(req, res) {
+    return res.json(req.scene === 'login_local' ? { available: true, platform: 'darwin', fileName: 'service.env' } : { available: false });
+  }
+
   app.get('/api/admin/board', async (req, res) => {
+    if (req.scene.startsWith('login_') && req.headers['x-ima-admin-token'] !== 'synthetic-preview-admin') {
+      return res.status(401).json({ error: 'unauthorized' });
+    }
     const offset = board.parseUtcOffset(req.query.utcOffset);
     if (offset === null) return res.status(400).json({ error: 'invalid_utc_offset' });
     if (req.scene === 'slow') await wait(1200);
@@ -422,7 +435,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       nextBefore: tasks.length > limit ? page.at(-1).receivedAt : null });
   });
 
-  app.get('/', (_req, res) => res.type('html').send('<title>模拟管理页</title><h1>模拟预览 · 无真实请求</h1><p><a href="/console.html">管理页</a> · <a href="/admin.html">旧管理页</a> · <a href="/api/admin/board">数据</a></p>'));
+  app.get('/', (_req, res) => res.type('html').send('<title>模拟管理页</title><h1>模拟预览 · 无真实请求</h1><p><a href="/console.html">管理页</a> · <a href="/admin.html">旧管理页</a> · <a href="/api/admin/board">数据</a></p><p><a href="/console.html?scene=login_local">本机登录帮助</a> · <a href="/console.html?scene=login_remote">远程登录帮助</a> · <a href="/console.html?scene=login_no_clipboard">手动复制</a></p>'));
   app.use(express.static(fileURLToPath(new URL('../public/', import.meta.url))));
   const server = await new Promise((resolve, reject) => {
     const listener = app.listen(port, '127.0.0.1', () => resolve(listener));

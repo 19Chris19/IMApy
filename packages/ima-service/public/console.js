@@ -146,9 +146,74 @@
   const say = error => (error.accountName && NAMED[error.code]?.(error.accountName)) || reasonText(error.code).replace(/^原因代码.*/u, '') || (error.status && /[\u4e00-\u9fff]/u.test(error.message) ? error.message : '') || '没有成功，请稍后再试';
 
   // ---- sign-in ----
+  const PASSWORD_PROMPT = `请帮我找到这台电脑上 IMApy 的管理密码。
+它在 IMApy 的配置文件 service.env 里，是 IMA_QA_ADMIN_TOKEN= 后面的那一串。默认位置是 ~/.local/share/ima-standalone-local/service/service.env。不在那里的话，看正在运行的 imapy 或 imapy-service 用的是哪个配置文件。
+只读取，不要改文件，不要重启服务。找到后直接复制到我的剪贴板，不要把密码显示在聊天里，也不要显示文件里的其他内容。`;
+  const FOLDER_LABELS = { darwin: '在 Finder 中显示', win32: '在文件资源管理器中显示', linux: '打开所在文件夹' };
+  const FOLDER_ERRORS = {
+    folder_access_denied: '只能从运行 IMApy 的电脑上直接打开文件夹。',
+    folder_unavailable: '当前无法打开配置文件所在的文件夹。',
+    folder_open_busy: '请等几秒再打开文件夹。',
+    folder_command_missing: '这台电脑找不到打开文件夹的命令。',
+    folder_open_timeout: '打开文件夹超时，请稍后再试。',
+    folder_open_failed: '打开文件夹失败，请稍后再试。',
+  };
+
+  function passwordHelp() {
+    const details = el('details', { class: 'login-help' });
+    const status = el('div', { class: 'login-help-status', role: 'status' });
+    const fallback = el('textarea', { class: 'login-help-text', rows: 6, readOnly: true, hidden: true, 'aria-label': '可手动复制给 AI 的话' });
+    fallback.value = PASSWORD_PROMPT;
+    const copy = el('button', { class: 'do main', type: 'button' }, '复制给 AI 的话');
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(PASSWORD_PROMPT);
+        copy.textContent = '已复制';
+        fallback.hidden = true;
+        status.textContent = '已复制给 AI 的话。';
+      } catch {
+        status.textContent = '剪贴板不可用，请手动复制下方文字。';
+        fallback.hidden = false; fallback.focus(); fallback.select(); fallback.scrollTop = 0;
+      }
+    });
+    const folder = el('div', { class: 'login-help-folder', hidden: true });
+    details.append(el('summary', {}, '不知道密码？'), folder, copy,
+      el('p', {}, '发给运行 IMApy 那台电脑上的 AI 助手。'), status, fallback);
+    const request = suffix => fetch(new URL('api/admin/password-folder' + suffix, document.baseURI),
+      { method: 'POST', cache: 'no-store', credentials: 'same-origin' });
+    let checked = false;
+    details.addEventListener('toggle', async () => {
+      if (!details.open || checked) return;
+      checked = true;
+      try {
+        const response = await request('/status');
+        if (!response.ok) return;
+        const result = await response.json();
+        if (result.available !== true || !Object.hasOwn(FOLDER_LABELS, result.platform) || typeof result.fileName !== 'string') return;
+        const open = el('button', { class: 'do main', type: 'button' }, FOLDER_LABELS[result.platform]);
+        open.addEventListener('click', async () => {
+          if (open.disabled) return;
+          open.disabled = true; status.textContent = '正在打开文件夹…';
+          try {
+            const reply = await request('');
+            const result = await reply.json();
+            status.textContent = reply.ok && result.opened === true ? '已打开文件夹。'
+              : Object.hasOwn(FOLDER_ERRORS, result.error) ? FOLDER_ERRORS[result.error] : FOLDER_ERRORS.folder_open_failed;
+          } catch { status.textContent = FOLDER_ERRORS.folder_open_failed; }
+          finally { open.disabled = false; }
+        });
+        folder.append(open, el('p', {}, `用文本编辑器打开 ${result.fileName}，IMA_QA_ADMIN_TOKEN= 后面那一串就是密码。`));
+        folder.hidden = false;
+        copy.classList.remove('main');
+      } catch { /* Copy is available with or without the local helper. */ }
+    });
+    return details;
+  }
+
   function showLogin(message) {
     clearTimeout(timer);
-    if (page.querySelector('.login')) { page.querySelector('.err').textContent = message; return; }
+    const previous = page.querySelector('form.login .err');
+    if (previous) { previous.textContent = message; return; }
     board = null; ui.ready = false; closePop();
     const input = el('input', { type: 'password', autocomplete: 'current-password', 'aria-label': '管理密码', required: true });
     const note = el('p', { class: 'err', role: 'alert' }, message);
@@ -158,7 +223,7 @@
       if (adminSession) adminSession.remember(token);
       else try { sessionStorage.setItem(TOKEN, token); } catch { /* Kept in memory only. */ }
       void load();
-    } }, el('h1', {}, 'AI 问答管理'), el('p', {}, '请输入管理密码。'), input, el('button', { class: 'do main', type: 'submit' }, '进入'), note));
+    } }, el('h1', {}, 'AI 问答管理'), el('p', {}, '请输入管理密码。'), input, el('button', { class: 'do main', type: 'submit' }, '进入'), note, passwordHelp()));
     page.setAttribute('aria-busy', 'false');
     input.focus();
   }

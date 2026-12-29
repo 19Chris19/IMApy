@@ -28,7 +28,7 @@ const { taskContext } = require('./src/trail');
 const { registerSetupRoutes } = require('./src/ops/setup');
 
 // `requireTasks` refuses to run without the durable task store instead of serving direct questions only.
-async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = console.log, requireTasks = false, signal, setup = null } = {}) {
+async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = console.log, requireTasks = false, signal, setup = null, adminConfigFile } = {}) {
   const envLoad = suppliedEnvLoad || loadRuntimeEnv();
   const config = suppliedConfig || getConfig(process.env);
   assertProviderA(config);
@@ -143,6 +143,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
   const app = createApp({
     ...airRuntime?.appOptions,
     config,
+    adminConfigFile: suppliedConfig ? adminConfigFile : envLoad.adminConfigFile,
     imaWebAgentClient,
     accountDirectory,
     conversationStore,
