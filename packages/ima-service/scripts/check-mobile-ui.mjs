@@ -13,7 +13,8 @@ import { runRecoveryUiChecks } from '../test-support/recovery-ui-checks.mjs';
 const profile = await mkdtemp(join(tmpdir(), 'qa-mobile-ui-chrome-'));
 const fixture = await startMobileUiFixture();
 const chrome = spawn(process.env.CHROME_PATH || 'google-chrome', ['--headless=new', '--disable-gpu', '--no-first-run',
-  '--no-default-browser-check', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--no-proxy-server',
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 let chromeError, chromeExit, chromeStderr = '', socket, sequence = 0;
 const pending = new Map();
 chrome.on('error', error => { chromeError = error.code || 'CHROME_START_FAILED'; });
@@ -59,7 +60,7 @@ try {
     }
     throw Error('Local mobile UI fixture did not initialize');
   } };
-  const isWebsite = (await readFile(new URL('../package.json', import.meta.url), 'utf8')).includes('explorer-ai-qa-demo');
+  const isWebsite = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).name !== 'ima-qa-web';
   const result = await runMobileUiChecks(page, fixture.url, isWebsite ? ['/'] : ['/', '/embed.html']);
   const recovery = [];
   for (const pathname of (isWebsite ? ['/'] : ['/', '/embed.html'])) {

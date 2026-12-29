@@ -11,6 +11,10 @@ const path = require('node:path');
 const directory = process.env.SYNTHETIC_CONTROL_DIR, kind = process.env.SYNTHETIC_BROWSER || 'fake', root = process.env.SYNTHETIC_SERVICE_ROOT;
 const page = () => { try { return JSON.parse(fs.readFileSync(path.join(directory, 'login.json'), 'utf8')); } catch { return {}; } };
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const origin = 'https://ima.qq.com';
+const userAgent = 'SyntheticBrowser/1 (Device; Test)';
+const q36 = 'synthetic-q36';
+const deviceModule = 'https://static.ima.qq.com/assets/qimeisdk-SYNTHETIC.js';
 const picture = () => Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from(String(page().qr || 'one'))]);
 
 const { IMAWebAgentClient } = require(path.join(root, 'src/ima-web-agent-client.js')), send = IMAWebAgentClient.prototype._fetch;
@@ -32,11 +36,30 @@ async function fakeBrowser(profile) {
   spawn(process.execPath, ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);', `--user-data-dir=${profile}`], { stdio: 'ignore', detached: true }).unref();
   fs.writeFileSync(path.join(profile, 'login-state'), 'SYNTHETIC-SECRET');
   fs.appendFileSync(path.join(directory, 'browsers.jsonl'), JSON.stringify(profile) + '\n');
-  const context = Object.assign(new EventEmitter(), { pages: () => [tab], newPage: async () => tab, close: async () => {},
+  const context = Object.assign(new EventEmitter(), { pages: () => [tab], newPage: async () => tab, close: async () => {}, async route() {},
     cookies: async () => { const { who } = page(); return who ? Object.entries({ 'IMA-UID': who, 'IMA-TOKEN': 'SYNTHETIC-SECRET', 'IMA-REFRESH-TOKEN': 'SYNTHETIC-SECRET', 'TOKEN-TYPE': '0', 'UID-TYPE': '1' })
       .map(([name, value]) => ({ name, value, expires: Date.now() / 1000 + 86400 })) : []; } });
+  let recorded;
   const tab = Object.assign(new EventEmitter(), { async goto() {}, screenshot: async () => picture(), isClosed: () => false,
-    async evaluate(look) { return /innerText/u.test(look) ? page().text || '' : /Storage/u.test(look) ? [] : page().qr === null ? null : { x: 1, y: 1, width: 200, height: 200 }; } });
+    async evaluate(look) {
+      if (typeof look !== 'string') return /innerText/u.test(look) ? page().text || '' : /Storage/u.test(look) ? []
+        : page().qr === null ? null : { x: 1, y: 1, width: 200, height: 200 };
+      const { who } = page();
+      if (look.includes('getQimei36')) return { origin, userAgent, q36, deviceInfo: {
+        uskey: 'synthetic-uskey', uskey_bus_infos_input: q36 + '_1234567890',
+      } };
+      const accountInfo = who ? { userId: who, token: 'SYNTHETIC-SECRET', refreshToken: 'SYNTHETIC-SECRET', tokenType: 0, idType: 1 } : null;
+      if (who && recorded !== who) {
+        recorded = who;
+        const carrier = { 'IMA-UID': who, 'IMA-TOKEN': accountInfo.token, 'IMA-REFRESH-TOKEN': accountInfo.refreshToken,
+          'TOKEN-TYPE': '0', 'UID-TYPE': '1', 'IMA-GUID': 'guid-' + q36, 'IMA-Q36': q36, 'IMA-IUA': userAgent.replace(/;/gu, ','),
+          PLATFORM: 'H5', 'CLIENT-TYPE': 'SYNTHETIC', 'WEB-VERSION': '1' };
+        const headers = { 'x-ima-cookie': Object.entries(carrier).map(([name, value]) => name + '=' + value).join('; ') };
+        context.emit('request', { url: () => origin + '/cgi-bin/model_manage/get_models', headers: () => headers });
+      }
+      return { origin, userAgent, accountInfo, modules: who ? [deviceModule] : [] };
+    },
+  });
   setInterval(() => { if (page().closed) context.emit('close'); }, 50).unref();
   return context;
 }

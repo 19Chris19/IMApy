@@ -294,3 +294,18 @@ rg -n "IMA-TOKEN=|IMA-REFRESH-TOKEN=|x-ima-cookie|MIMO_API_KEY|IMA_OPENAPI_APIKE
 ```
 
 最后一条扫描只用于发现误提交的敏感文本；示例变量名或源码中的字段名是正常命中，必须确认没有真实值。
+
+### 提问页外观
+
+可在服务配置中设置 `IMA_QA_ASK_SKIN_PATH`，指向发布目录外的 JSON 文件，重启服务后生效。未配置时使用 IMApy 默认外观。示例文件内容如下。
+
+```json
+{
+  "name": "团队知识库",
+  "logo": "team.png",
+  "accent": "#1f6fd6",
+  "examples": ["出差报销要准备哪些材料？"]
+}
+```
+
+四个字段均可省略。主色使用六位十六进制颜色。示例最多五条，每条最多 200 字。标志文件与 JSON 放在同一目录，可用 PNG、WebP 或 JPG，大小最多 256 KiB。

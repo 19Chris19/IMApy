@@ -1,7 +1,8 @@
 (function(global){
-  function create({mount,load,notice=()=>{},webRequested=()=>false}) {
+  function create({mount,load,notice=()=>{},webRequested=()=>false,anchorOnMobile=false}) {
     const button=document.createElement('button');button.type='button';button.className='model-picker-trigger';button.hidden=true;button.setAttribute('aria-haspopup','dialog');mount.prepend(button);
     const dialog=document.createElement('dialog');dialog.className='model-picker-dialog';dialog.setAttribute('aria-label','模型与思考模式');
+    if(anchorOnMobile)dialog.dataset.anchor='';
     const head=document.createElement('div');head.className='model-picker-head';const title=document.createElement('strong');title.textContent='选择模型';
     const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','关闭模型选择');head.append(title,close);
     const body=document.createElement('div');body.className='model-picker-body';const note=document.createElement('p');note.className='model-picker-note';note.setAttribute('aria-live','polite');dialog.append(head,body,note);document.body.append(dialog);
@@ -68,13 +69,15 @@
       return {...value};}
     function place(){
       if(!dialog.open)return;
-      if(global.matchMedia?.('(max-width: 640px), (hover: none)')?.matches){
+      if(!anchorOnMobile&&global.matchMedia?.('(max-width: 640px), (hover: none)')?.matches){
         for(const key of ['top','left','margin','position'])dialog.style.removeProperty(key);
         return;
       }
       const r=button.getBoundingClientRect();dialog.style.position='fixed';dialog.style.margin='0';
       dialog.style.left=Math.max(16,Math.min(r.left,innerWidth-dialog.offsetWidth-16))+'px';
       const above=r.top-dialog.offsetHeight-10,below=r.bottom+10;
+      dialog.style.setProperty('--origin-y',above>=12?'100%':'0%');
+      dialog.style.setProperty('--origin-x',Math.max(12,r.left-(parseFloat(dialog.style.left)||0)+r.width/2)+'px');
       dialog.style.top=Math.max(12,Math.min(above>=12?above:below,innerHeight-dialog.offsetHeight-12))+'px';
     }
     function followMovingAnchor(){

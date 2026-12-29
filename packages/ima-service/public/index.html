@@ -1,90 +1,85 @@
 <!doctype html>
 <html lang="zh-CN">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <title>共享知识库问答</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23167c80'/%3E%3Cpath d='M9 8h14v16H9zM12 13h8M12 17h6' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="/styles.css" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+    <title>IMApy</title>
     <link rel="stylesheet" href="/chat-presentation.css">
-  <link rel="stylesheet" href="/chat-controls.css" />
-  <link rel="stylesheet" href="/model-picker.css" />
-  <script src="/model-picker.js"></script>
-</head>
+    <link rel="stylesheet" href="/chat-controls.css">
+    <link rel="stylesheet" href="/model-picker.css">
+    <link rel="stylesheet" href="/ask.css">
+  </head>
   <body data-mode="main">
-    <main class="shell">
-      <section class="workspace" aria-label="共享知识库问答">
-        <aside class="conversation-sidebar" id="conversationSidebar" aria-label="会话列表">
-          <div class="sidebar-header">
-            <span>会话</span>
-            <button class="sidebar-new-button" id="newConversationButton" type="button" title="新建会话" aria-label="新建会话">
-              <svg viewBox="0 0 24 24" role="img" aria-hidden="true">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-            </button>
-          </div>
-          <nav class="conversation-list" id="conversationList" aria-label="最近会话"></nav>
-        </aside>
-        <button class="sidebar-backdrop" id="sidebarBackdrop" type="button" aria-label="关闭会话列表"></button>
-        <section class="chat-panel">
-          <header class="topbar">
-            <button class="sidebar-toggle" id="sidebarToggle" type="button" title="会话列表" aria-label="会话列表" aria-expanded="false">
-              <svg viewBox="0 0 24 24" role="img" aria-hidden="true">
-                <path d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            </button>
-            <div class="mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" role="img">
-                <path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H20v14.5H7.5A2.5 2.5 0 0 0 5 20V5.5Z" />
-                <path d="M5 5.5A2.5 2.5 0 0 1 7.5 8H20" />
-                <path d="M9 12h7M9 15h5" />
-              </svg>
-            </div>
-            <div class="title-group">
-              <h1>共享知识库问答</h1>
-              <p id="providerLabel">IMA Shared KB</p>
-            </div>
-            <div class="status-pill" id="statusPill" role="status" aria-atomic="true">ready</div>
-          </header>
-
-          <div class="chat" id="chatLog" aria-live="polite" tabindex="0" aria-label="问答记录"></div>
-
-          <div class="composer-wrap">
-          <div class="reading-actions" id="readingActions"></div>
-          <p class="composer-notice" id="composerNotice" role="status"></p>
-          <form class="composer" id="askForm">
-            <textarea
-              id="questionInput"
-              name="question"
-              rows="1"
-              maxlength="2000"
-              autocomplete="off"
-              placeholder="输入问题"
-              aria-label="输入问题"
-            ></textarea>
-            <div class="composer-tools">
-            <button class="icon-button" id="sendButton" type="submit" title="发送" aria-label="发送">
-              <svg class="send-icon" viewBox="0 0 24 24" role="img" aria-hidden="true">
-                <path d="M5 12h13" />
-                <path d="m13 6 6 6-6 6" />
-              </svg>
-              <svg class="stop-icon" viewBox="0 0 24 24" role="img" aria-hidden="true">
-                <rect x="7" y="7" width="10" height="10" rx="1" />
-              </svg>
-            </button>
-            </div>
-          </form>
-          </div>
+    <main class="app" id="app">
+      <header class="bar">
+        <div class="name">
+          <svg width="26" height="16" viewBox="0 0 26 16" fill="none" aria-hidden="true"><path d="M4 12C4 1 22 1 22 12" stroke="#14181f" stroke-width="2"/><circle cx="4" cy="12" r="3.4" fill="#1f6fd6"/><circle cx="22" cy="12" r="3.4" fill="#14181f"/></svg>
+          <b id="askName">IMApy</b>
+        </div>
+        <button id="sidebarToggle" disabled type="button" aria-haspopup="dialog" aria-expanded="false">历史</button>
+        <button id="newConversationButton" disabled type="button">新对话</button>
+        <a class="live" id="adminLink" href="/console.html">后台</a>
+      </header>
+      <div class="view">
+        <section class="setup" id="setupGuide" hidden>
+          <h1>连上你的 IMA，就能开始问</h1>
+          <section class="step" data-step="knowledge">
+            <header><span class="tick" aria-hidden="true"></span>粘贴知识库链接<em></em></header>
+            <div class="fold" inert><div>
+              <form class="paste" id="knowledgeForm">
+                <input aria-label="知识库链接" placeholder="https://ima.qq.com/…" autocomplete="off" required>
+                <button>继续</button>
+              </form>
+              <p class="hint">在 IMA 网页打开知识库，复制地址栏里的链接。</p>
+            </div></div>
+          </section>
+          <section class="step" data-step="login">
+            <header><span class="tick" aria-hidden="true"></span>扫码登录<em></em></header>
+            <div class="fold" inert><div>
+              <div class="scan"><img class="qr" alt="IMA 登录二维码" hidden><p id="scanStatus"></p></div>
+              <p class="hint"><button type="button" class="ask-setup-action" id="startScan">显示二维码</button></p>
+            </div></div>
+          </section>
+          <section class="step" data-step="question">
+            <header><span class="tick" aria-hidden="true"></span>试答一题<em></em></header>
+            <div class="fold" inert><div>
+              <p class="hint">点击后会向 IMA 发送一道测试题。</p>
+              <p class="hint"><button type="button" class="ask-setup-action" id="testQuestion">试答一题</button></p>
+            </div></div>
+          </section>
+          <p class="setup-status" id="setupStatus" role="status"></p>
+          <p class="hint"><a href="/console.html" id="setupAdmin" hidden>打开后台</a></p>
         </section>
-      </section>
+        <p class="setup-status" id="startupNotice" role="status" hidden></p>
+        <div id="chatLog" aria-label="问答记录" tabindex="0"></div>
+      </div>
+      <form class="ask" id="askForm">
+        <div class="reading-actions" id="readingActions"></div>
+        <p class="ask-status" id="composerNotice" role="status"></p>
+        <div class="visually-hidden" id="statusPill" role="status"></div>
+        <div class="box">
+          <textarea id="questionInput" rows="1" maxlength="2000" aria-label="输入问题" placeholder="问你的知识库" autocomplete="off"></textarea>
+          <div class="composer-tools">
+            <button type="button" class="opt" id="web" aria-pressed="false" hidden>联网</button>
+            <button type="submit" class="send" id="sendButton" aria-label="发送" disabled>
+              <svg class="send-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 14V3M3 8l5-5 5 5"/></svg>
+              <svg class="stop-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1"/></svg>
+            </button>
+          </div>
+        </div>
+      </form>
     </main>
     <script src="/vendor/marked.umd.js" defer></script>
     <script src="/vendor/purify.min.js" defer></script>
-    <script src="/chat-presentation.js"></script>
-  <script src="/answer-renderer.js" defer></script>
+    <script src="/chat-presentation.js" defer></script>
+    <script src="/answer-renderer.js" defer></script>
     <script src="/qa-experience.js" defer></script>
     <script src="/qa-tasks.js" defer></script>
     <script src="/chat-controls.js" defer></script>
-  <script src="/client.js" defer></script>
+    <script src="/model-picker.js" defer></script>
+    <script src="/admin-session.js" defer></script>
+    <script src="/ask-view.js" defer></script>
+    <script src="/ask-chat.js" defer></script>
+    <script type="module" src="/ask.mjs"></script>
   </body>
 </html>

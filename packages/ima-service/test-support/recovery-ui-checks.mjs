@@ -89,7 +89,10 @@ export async function runRecoveryUiChecks(page, baseUrl, pathname = '/') {
         action: dialog.querySelector('[data-action="retry"]').textContent, close: { x: close.x + close.width/2, y: close.y + close.height/2 },
         targets: [...dialog.querySelectorAll('button')].every(b => b.getBoundingClientRect().height >= 44) };
     });
-    assert.equal(menu.sheet, 'true'); assert.equal(menu.action, '重试'); assert.ok(menu.top > 400 && menu.bottom <= 844); assert.equal(menu.targets, true);
+    assert.equal(menu.action, '重试');
+    assert.equal(menu.sheet, 'false');
+    assert.ok(menu.top >= 12 && menu.bottom < 844);
+    assert.equal(menu.targets, true);
     await tap(menu.close);
     await until(() => !document.querySelector('.message-action-dialog[open]'));
     assert.equal(await page.evaluate(() => document.activeElement === [...document.querySelectorAll('.message-actions-trigger')].at(-1)), true);
@@ -105,10 +108,14 @@ export async function runRecoveryUiChecks(page, baseUrl, pathname = '/') {
     await tap(action);
     // Race both entrances: the original answer icon shares the pending guard.
     await page.evaluate(() => document.querySelector('.answer-retry[aria-label="正在检查…"]')?.click());
-    await until(() => [...document.querySelectorAll('.answer-retry')].filter(button => button.textContent === '再问一次' && !button.disabled).length >= 2);
+    await until(() => [...document.querySelectorAll('.answer-retry')].filter(button => button.textContent === '重新回答' && !button.disabled).length >= 2);
     const after = await page.evaluate(async () => {
-      const form = document.querySelector('#askForm'), log = document.querySelector('#chatLog'), wrap = document.querySelector('.composer-wrap');
-      const hit = document.elementFromPoint(8, innerHeight - 4);
+      const form = document.querySelector('#askForm'), log = document.querySelector('#chatLog');
+      const composer = form.getBoundingClientRect();
+      const logBox = log.getBoundingClientRect();
+      const hit = document.elementFromPoint(Math.round(logBox.left) + 2, Math.round(logBox.bottom) - 3);
+      const logClearance = composer.top - logBox.bottom;
+      const paddingBottom = parseFloat(getComputedStyle(form).paddingBottom);
       const toolbar = [...document.querySelectorAll('.answer-tools')].reverse().find(node => node.querySelector('.answer-copy:not([hidden])') && node.querySelector('.answer-retry'));
       const copy = toolbar.querySelector('.answer-copy'), retry = toolbar.querySelector('.answer-retry');
       const read = node => {
@@ -126,12 +133,12 @@ export async function runRecoveryUiChecks(page, baseUrl, pathname = '/') {
       const feedbackAfterIcons = feedback.getBoundingClientRect().left >= retry.getBoundingClientRect().right;
       feedback.textContent = originalFeedback;
       return { toolbar: { copyStyle, retryStyle, actionGap, feedbackShift, feedbackAfterIcons },
-        administrationInFrontend: document.body.classList.contains('app-page') ? !!document.querySelector('.admin-link, a[href="/admin"]') : false,
+        administrationInFrontend: Boolean(document.querySelector('#adminLink')),
         state: await (await fetch('/__test/state')).json(), draft: document.querySelector('textarea').value,
         originalFailureKept: !!document.querySelector('.answer-failure, .message-error'),
-        gap: innerHeight - form.getBoundingClientRect().bottom,
-        wrapperBackground: getComputedStyle(wrap).backgroundColor, wrapperImage: getComputedStyle(wrap).backgroundImage,
-        logBottom: log.getBoundingClientRect().bottom, gapPassesToLog: hit === log || log.contains(hit) };
+        gap: innerHeight - composer.bottom + paddingBottom,
+        wrapperBackground: getComputedStyle(form).backgroundColor, wrapperImage: getComputedStyle(form).backgroundImage,
+        logClearance, logHit: hit === log || log.contains(hit) };
     });
     assert.equal(after.state.submissions - before.state.submissions, 1);
     assert.equal(after.state.realProviderCalls, 0);
@@ -139,9 +146,9 @@ export async function runRecoveryUiChecks(page, baseUrl, pathname = '/') {
     assert.equal(after.originalFailureKept, true);
     assert.ok(after.gap >= 31.5);
     assert.equal(after.wrapperBackground, 'rgba(0, 0, 0, 0)'); assert.equal(after.wrapperImage, 'none');
-    assert.ok(after.logBottom >= 843);
-    assert.equal(after.gapPassesToLog, true);
-    assert.equal(after.administrationInFrontend, false);
+    assert.ok(after.logClearance >= -1, 'the docked composer cannot overlap the answer scrollport');
+    assert.equal(after.logHit, true, 'the lowest visible answer row must still receive touch');
+    assert.equal(after.administrationInFrontend, pathname === '/');
     assert.deepEqual(after.toolbar.copyStyle, after.toolbar.retryStyle, 'copy and retry must share dimensions, color, material and icon weight');
     assert.ok(after.toolbar.copyStyle.width >= 44 && after.toolbar.copyStyle.height >= 44);
     assert.equal(after.toolbar.copyStyle.iconSize, 18);

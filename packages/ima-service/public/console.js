@@ -2,14 +2,15 @@
 // Every fact comes from the service. What it does not know is shown as unknown, never as zero.
 (() => {
   'use strict';
+  const adminSession = window.ImapyAdminSession?.create();
   const TOKEN = 'ima-qa-admin-token';
   const POLL_MS = 3000;
   const page = document.getElementById('page');
   const embedded = window.self !== window.top || new URLSearchParams(location.search).get('embed') === '1';
   if (embedded) document.documentElement.classList.add('embed');
 
-  let token = '';
-  try { token = sessionStorage.getItem(TOKEN) || ''; } catch { /* Storage can be blocked inside a frame. */ }
+  let token = adminSession?.token || '';
+  if (!adminSession) try { token = sessionStorage.getItem(TOKEN) || ''; } catch { /* Storage can be blocked inside a frame. */ }
   let board = null, core = null, trail = null, boot = null;
   let offlineSince = 0, timer = 0, opened = '', asked = '', scan = null, pop = null, switching = false;
   let filter = { account: '', status: '', q: '' }, trailVersion = 0, failedLoads = 0;
@@ -119,11 +120,20 @@
   }
   // Relative addresses keep the page working behind a path of the main site.
   async function api(path, { method = 'GET', body, raw } = {}) {
+    const credential = token;
     const response = await fetch(new URL(`api/admin/${path}`, document.baseURI), {
       method, cache: 'no-store', credentials: 'same-origin',
-      headers: { ...(token ? { 'X-IMA-Admin-Token': token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { ...(credential ? { 'X-IMA-Admin-Token': credential } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}) });
-    if (response.status === 401 || response.status === 403) { showLogin(token ? '密码不对，请再试一次。' : ''); throw new Refused(response.status, null); }
+    if (response.status === 401 || response.status === 403) {
+      if (credential === token) {
+        token = '';
+        if (adminSession) adminSession.clear();
+        else try { sessionStorage.removeItem(TOKEN); } catch { /* Storage may be unavailable. */ }
+        showLogin(credential ? '密码不对，请再试一次。' : '');
+      }
+      throw new Refused(response.status, null);
+    }
     if (raw && response.ok) return response.blob();
     const value = await response.json().catch(() => null);
     if (!response.ok) throw new Refused(response.status, value);
@@ -145,7 +155,8 @@
     page.replaceChildren(el('form', { class: 'login', onsubmit: event => {
       event.preventDefault();
       token = input.value.trim(); note.textContent = '';
-      try { sessionStorage.setItem(TOKEN, token); } catch { /* Kept in memory only. */ }
+      if (adminSession) adminSession.remember(token);
+      else try { sessionStorage.setItem(TOKEN, token); } catch { /* Kept in memory only. */ }
       void load();
     } }, el('h1', {}, 'AI 问答管理'), el('p', {}, '请输入管理密码。'), input, el('button', { class: 'do main', type: 'submit' }, '进入'), note));
     page.setAttribute('aria-busy', 'false');
@@ -1195,5 +1206,10 @@
     }
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearTimeout(timer); else if (board) void load(); });
-  void load();
+  if (adminSession) void adminSession.start().then(result => {
+    token = result.token;
+    if (result.message) showLogin(result.message);
+    else void load();
+  });
+  else void load();
 })();
