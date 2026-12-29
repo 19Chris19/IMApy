@@ -528,11 +528,11 @@ async function readJsonResponse(response, label, options = {}) {
   try {
     payload = JSON.parse(text || '{}');
   } catch {
-    throw Object.assign(new Error(`${label} returned non-JSON response: ${text.slice(0, 200)}`), { refreshRejected: denied });
+    throw Object.assign(new Error(`${label} returned non-JSON response: ${text.slice(0, 200)}`), { refreshRejected: denied, httpStatus: response.status });
   }
 
   if (!response.ok || (payload.code !== 0 && !options.allowBusinessError)) {
-    throw Object.assign(new Error(payload.msg || `${label} failed`), { refreshRejected: denied || (response.ok && Number.isInteger(payload.code)) });
+    throw Object.assign(new Error(payload.msg || `${label} failed`), { refreshRejected: denied || (response.ok && Number.isInteger(payload.code)), httpStatus: response.status });
   }
   return payload;
 }

@@ -25,7 +25,7 @@ const codeFor = (error, fallback) => [
   'release_unverifiable', 'download_failed', 'download_url_forbidden', 'download_too_large', 'download_timeout', 'download_idle',
   'archive_invalid', 'archive_files_invalid', 'archive_digest_mismatch', 'archive_version_mismatch', 'archive_dependencies_missing',
   'manager_config_location_invalid',
-  'version_exists', 'version_unverified', 'refresh_unconfirmed', 'compatibility_failed', 'drain_timeout', 'service_unreachable',
+  'version_exists', 'version_unverified', 'refresh_unconfirmed', 'compatibility_failed', 'login_busy', 'drain_timeout', 'service_unreachable',
   'storage_unavailable', 'disk_full', 'permission_denied', 'backup_write_failed', 'account_store_missing', 'config_missing',
   'start_failed', 'healthcheck_failed', 'no_ready_account',
 ].includes(error.code) ? error.code : ({ ENOSPC: 'disk_full', EACCES: 'permission_denied', EPERM: 'permission_denied' }[error.code] || fallback);

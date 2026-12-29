@@ -318,7 +318,7 @@ function createApp({
     if (app.locals.localSetup && (req.path === '/open' || /^\/setup(?:\/|$)/u.test(req.path))) return next();
     if (req.method === 'POST' && ['/core/check', '/core/update', '/core/rollback'].includes(req.path)) return next();
     if (!(lifecycle.draining || lifecycle.setupRequired) || !['POST', 'PUT'].includes(req.method)
-        || /\/(?:cancel|continue|identity|focus-window|reconcile)$/u.test(req.path)) return next();
+        || /\/(?:cancel|continue|identity|resume|focus-window|reconcile)$/u.test(req.path)) return next();
     if (!lifecycle.draining) return res.status(503).json({ success: false, code: 'setup_required', error: SETUP_REQUIRED });
     res.status(503).json({ success: false, code: 'service_draining', error: '服务正在停止接单，请稍后再试' });
   });

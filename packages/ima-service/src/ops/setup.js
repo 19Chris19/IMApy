@@ -23,13 +23,14 @@ const refuse = (code, statusCode) => fail(code, code, { statusCode });
 const scopeOf = id => crypto.createHash('sha256').update(id).digest('hex');
 
 const STATES = { launching_browser: 'starting', loading_ima: 'starting', opening_login: 'starting', waiting_for_qr: 'starting', browser_fallback: 'starting',
-  waiting_for_scan: 'waiting_scan', verifying: 'checking', completed: 'done', failed: 'failed', cancelled: 'cancelled' };
+  waiting_for_scan: 'waiting_scan', identifying: 'checking', verifying: 'checking', completed: 'done', failed: 'failed', cancelled: 'cancelled' };
 // These need somebody at the official page or in the admin pages, which a guide cannot offer.
 const STUCK = { waiting_for_membership: 'knowledge_access_denied', access_unverified: 'knowledge_check_failed', identity_conflict: 'account_conflict' };
 const REASONS = { enrollment_expired: 'qr_expired', browser_launch_timeout: 'browser_start_failed', browser_process_exit: 'browser_start_failed',
   browser_connection_timeout: 'browser_start_failed', browser_closed: 'browser_closed', login_browser_closed: 'browser_closed',
   ima_navigation_timeout: 'ima_unreachable', ima_navigation_network_error: 'ima_unreachable', login_control_timeout: 'qr_unavailable', qr_frame_timeout: 'qr_unavailable',
   quick_login_blocked: 'quick_login_blocked', pool_sync_failed: 'restart_required', duplicate_ima_identity: 'account_conflict', account_name_conflict: 'account_conflict',
+  session_failed: 'knowledge_check_failed', knowledge_base_unavailable: 'knowledge_access_denied',
   knowledge_base_verification_failed: 'knowledge_check_failed', device_context_save_failed: 'device_info_not_saved' };
 const LOGIN_REASONS = [...new Set([...Object.values(REASONS), ...Object.values(STUCK), 'device_info_failed', 'storage_unavailable', 'login_failed',
   'browser_not_found', 'service_restarted', 'service_stopping', 'cancelled', 'login_already_saved'])].sort();
@@ -195,8 +196,9 @@ class SetupLogin {
   follow(attempt, job) {
     if (ENDED.has(attempt.state)) return;
     Object.assign(attempt, { job: job.taskId, expiresAt: Date.parse(job.expiresAt) });
-    if (STUCK[job.state]) {
-      this.end(attempt, 'failed', STUCK[job.state]);
+    const stuck = STUCK[job.state] || (job.pending?.reason === 'session_failed' ? 'knowledge_check_failed' : null);
+    if (stuck) {
+      this.end(attempt, 'failed', stuck);
       void this.close(attempt);
       return;
     }
@@ -234,7 +236,7 @@ class SetupLogin {
     const attempt = this.find(id);
     if (!ENDED.has(attempt.state)) {
       attempt.cancelReason = reason;
-      try { this.follow(attempt, await this.manager.cancel(attempt.job)); } catch { this.end(attempt, 'cancelled', reason || 'cancelled'); }
+      try { this.follow(attempt, await this.manager.cancel(attempt.job, reason)); } catch { this.end(attempt, 'cancelled', reason || 'cancelled'); }
     }
     await attempt.closed;
     return this.view(attempt);

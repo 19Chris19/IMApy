@@ -7,7 +7,7 @@ const { RELEASES } = require('./ops/manager/releases');
 
 const ROOT = '/api/admin/core';
 const postPaths = ['check', 'update', 'rollback'].map(action => ROOT + '/' + action);
-const errors = { operation_in_progress: 409, core_version_changed: 409, arguments_invalid: 400, manager_not_running: 503,
+const errors = { login_busy: 409, operation_in_progress: 409, core_version_changed: 409, arguments_invalid: 400, manager_not_running: 503,
   manager_unreachable: 503 };
 
 function registerCoreRoutes(app, config) {
@@ -41,6 +41,8 @@ function registerCoreRoutes(app, config) {
         return res.status(400).json({ error: 'arguments_invalid' });
       }
       if (action === 'check' && body != null && Object.keys(body).length) return res.status(400).json({ error: 'arguments_invalid' });
+      const enrollment = action !== 'check' && app.locals.enrollmentManager?.getActive();
+      if (enrollment) return res.status(409).json({ error: 'login_busy', accountName: enrollment.matchedAccount || enrollment.name });
       if (!file) return res.status(503).json({ error: 'manager_not_running' });
       const value = await fromManager('POST', '/' + action,
         action === 'check' ? { timeoutMs: 35_000 } : { body: { version: body.version } });

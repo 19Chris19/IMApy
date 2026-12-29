@@ -172,20 +172,30 @@ test('only for the module token, on this machine, and neither secret stands in f
   fs.writeFileSync(fixture.config, fs.readFileSync(fixture.config, 'utf8').replace(/^IMA_QA_LISTEN_ADDRESS=.*\n/mu, '')); await absent({});
 });
 
-test('every way a sign-in can go wrong has its own reason and leaves no browser and no account', async t => {
+test('sign-in failures keep distinct reasons, close the browser, and quarantine captured accounts', async t => {
   const fixture = await installed(t, '--knowledge-base-id', ID); browserPath(fixture);
   let service = await start(fixture);
-  const fails = async (shown, reason) => {
+  const fails = async (shown, reason, saved = false) => {
     fixture.show({}); const { attemptId } = await service.login(); await service.reaches(attemptId, 'waiting_scan');
     fixture.show(shown);
     const last = await until(async () => { const { value } = await service.setup('GET', `/login/${attemptId}`); return ENDED.includes(value.state) && value; }, reason);
     assert.deepEqual([last.state, last.reason], ['failed', reason]);
-    await until(() => !fixture.remains().length, 'the browser to be gone'); assert.deepEqual((await service.state()).login, 'none');
+    await until(() => !fixture.remains().length, 'the browser to be gone');
+    const accounts = JSON.parse(fs.readFileSync(fixture.store, 'utf8')).accounts;
+    assert.equal(accounts.length, saved ? 1 : 0);
+    if (saved) {
+      assert.equal(accounts[0].runtime.disabled, true);
+      assert.equal(accounts[0].runtime.enrollmentQualificationRequired, true);
+      const removed = await service.api('/api/admin/accounts/' + accounts[0].id,
+        { method: 'DELETE', token: fixture.values.IMA_QA_ADMIN_TOKEN });
+      assert.equal(removed.status, 200);
+    }
+    assert.equal((await service.state()).login, 'none');
   };
   await fails({ closed: true }, 'browser_closed');
-  await fails({ who: 'WECHAT-1', denied: { code: 51, msg: '无权访问该知识库' } }, 'knowledge_access_denied');
+  await fails({ who: 'WECHAT-1', denied: { code: 51, msg: '无权访问该知识库' } }, 'knowledge_access_denied', true);
   // Anything less clear is not turned into "not a member".
-  await fails({ who: 'WECHAT-1', denied: { code: 99, msg: 'busy' } }, 'knowledge_check_failed');
+  await fails({ who: 'WECHAT-1', denied: { code: 99, msg: 'busy' } }, 'knowledge_check_failed', true);
 
   fixture.show({}); const open = await service.login(); await service.reaches(open.attemptId, 'waiting_scan');
   // The admin pages see the same single slot, and it is theirs to refuse.
@@ -206,6 +216,14 @@ test('stopping ends a waiting sign-in at once; a kill leaves it with an end and 
   const fixture = await installed(t, '--knowledge-base-id', ID); browserPath(fixture); fixture.show({});
   for (const how of ['stop', 'SIGTERM']) {
     const service = await start(fixture), { attemptId } = await service.login(); await service.reaches(attemptId, 'waiting_scan');
+    const admin = fixture.values.IMA_QA_ADMIN_TOKEN;
+    const drain = await command(['drain', '--config', fixture.config]);
+    assert.deepEqual([drain.value.error, drain.value.accountName], ['login_busy', 'IMA 账号']);
+    for (const action of ['update', 'rollback']) {
+      const result = await service.api('/api/admin/core/' + action, { token: admin, body: { version: '0.10.0' } });
+      assert.deepEqual([result.status, result.value], [409, { error: 'login_busy', accountName: 'IMA 账号' }]);
+    }
+    assert.equal((await service.setup('GET', '/login/' + attemptId)).value.state, 'waiting_scan');
     const began = Date.now();
     if (how === 'stop') assert.equal((await command(['stop', '--config', fixture.config])).value.state, 'stopped'); else await end(service);
     await service.exited; assert.ok(Date.now() - began < 12000); assert.deepEqual(fixture.remains(), [], how);

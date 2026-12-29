@@ -184,7 +184,15 @@ for (const fault of ['store-write', 'runtime-export']) {
     const refresh = f.client.maintenance.check().catch(error => error);
     if (fault === 'store-write') f.directory._writeStore = () => { throw new Error('synthetic-store-write-failure'); };
     else f.directory.writeRuntimeEnvFile = () => { throw new Error('synthetic-runtime-export-failure'); };
-    await assert.rejects(f.capture('enrollment'), /synthetic-/);
+    const job = await f.capture('enrollment');
+    const report = f.manager.get(job.id);
+    if (fault === 'store-write') {
+      assert.equal(report.pending?.reason, 'session_failed');
+      assert.equal(report.result.login, 'not_saved');
+    } else {
+      assert.equal(report.failure?.code, 'pool_sync_failed');
+      assert.equal(report.result.login, 'saved');
+    }
     const runtimeBefore = f.runtime();
     f.pending.resolve(response('synthetic-late-old')); await refresh;
     assert.equal(f.writes(), 0);
