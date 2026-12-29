@@ -1,15 +1,18 @@
 {
-  "name": "@ima-local/standalone",
-  "version": "0.1.0-alpha.3",
+  "name": "imapy-service",
+  "version": "0.10.0-beta.1",
   "private": true,
-  "description": "IMApy development preview: independent IMA web SDK, CLI, MCP and evidence Skill",
+  "description": "IMApy CLI, SDK, MCP, Skill, web app and API",
   "type": "module",
   "license": "MIT",
   "engines": {
     "node": ">=22"
   },
   "bin": {
-    "ima-local": "bin/ima.mjs"
+    "imapy": "bin/imapy.mjs",
+    "ima-local": "bin/ima.mjs",
+    "imapy-service": "packages/ima-service/bin/imapy-service.js",
+    "imapy-manager": "packages/ima-service/bin/imapy-manager.js"
   },
   "exports": {
     ".": "./dist/sdk.mjs",
@@ -42,8 +45,9 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "prepack": "node packages/ima-service/scripts/refuse-pack.cjs",
     "pack:local": "node scripts/pack.mjs",
-    "test": "node --require ./tests/helpers/no-upstream.cjs --test --test-concurrency=2 tests/unit/*.test.mjs tests/integration/*.test.mjs",
+    "test": "node --require ./packages/ima-service/test-support/block-real-ima.cjs --require ./tests/helpers/no-upstream.cjs --test --test-concurrency=2 tests/unit/*.test.mjs tests/integration/*.test.mjs",
     "check:acceptance": "node scripts/check-recorded-acceptance.mjs",
     "check:release": "node scripts/check-release.mjs",
     "export:source": "node scripts/export-release.mjs"

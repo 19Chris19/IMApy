@@ -1,17 +1,113 @@
 // Data written by the release that is updated from, continued here, handed back by a rollback, then continued again.
 // IMA_PREVIOUS_SERVICE_ROOT: packages/ima-service of that release, with its dependencies installed.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createState, expireLocks, startService, until, TOKENS } from '../test-support/service-process.mjs';
+import { CORE, fakeGitHub, installArchive, managed } from '../test-support/manager-fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const previous = process.env.IMA_PREVIOUS_SERVICE_ROOT && fs.realpathSync(process.env.IMA_PREVIOUS_SERVICE_ROOT);
 const { version, data } = require('../module.json');
 const internal = '/internal/provider-a/tasks';
+
+function previousArchive(t, source) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'imapy-previous-package-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const env = { HOME: directory, TMPDIR: directory, PATH: process.env.PATH, COPYFILE_DISABLE: '1', npm_config_offline: 'true',
+    npm_config_audit: 'false', npm_config_fund: 'false', npm_config_update_notifier: 'false' };
+  const { archive } = JSON.parse(execFileSync(process.execPath, [path.join(source, 'scripts/pack-standalone.mjs'), '--out', directory],
+    { cwd: directory, env, encoding: 'utf8' }));
+  execFileSync('tar', ['-xzf', archive], { cwd: directory, env });
+  const program = path.join(directory, 'package');
+  const folder = 'packages/ima-service/', manifestFile = path.join(program, 'standalone.json');
+  const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const manifest = readJson(manifestFile), locked = readJson(path.join(source, 'package-lock.json')).packages;
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  for (const [name, dependency] of Object.entries(locked)) {
+    if (!name || dependency.dev || dependency.optional) continue;
+    assert.equal(readJson(path.join(source, name, 'package.json')).version, dependency.version);
+    const target = path.join(program, folder, name);
+    fs.cpSync(path.join(source, name), target, { recursive: true, filter: input =>
+      !path.relative(path.join(source, name), input).split(path.sep).includes('node_modules') });
+    for (const file of fs.readdirSync(target, { recursive: true, withFileTypes: true })) {
+      if (file.isDirectory()) continue;
+      assert.ok(file.isFile(), file.name);
+      const absolute = path.join(file.parentPath, file.name);
+      manifest.files[path.relative(program, absolute).split(path.sep).join('/')] = digest(fs.readFileSync(absolute));
+    }
+  }
+  manifest.files['package.json'] = digest(fs.readFileSync(path.join(program, 'package.json')));
+  fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, withDependencies: true }));
+  const members = path.join(directory, 'members');
+  fs.writeFileSync(members, [...Object.keys(manifest.files), 'standalone.json'].sort().map(file => 'package/' + file).join('\n') + '\n');
+  const output = path.join(directory, 'previous-managed.tgz');
+  execFileSync('tar', ['-czf', output, '--format=ustar', '-T', members], { cwd: directory, env });
+  return output;
+}
+
+test('the original manager installs the unified package, rolls back, then updates again on the same Session', {
+  skip: !previous && '没有提供 IMA_PREVIOUS_SERVICE_ROOT', timeout: 120_000,
+}, async t => {
+  const from = require(path.join(previous, 'package.json')).version;
+  const github = await fakeGitHub(t);
+  github.publish(installArchive, { version });
+  const service = await managed(t, previousArchive(t, previous), github, {
+    managerEntry: path.join(previous, 'bin/imapy-manager.js'), timings: { checkCooldownMs: 10 },
+    stateOptions: { settings: { IMA_WEB_AGENT_WEB_MODE: 'knowledge_agent', IMA_QA_ELASTIC_MIN_START_SPACING_MS: '25' } },
+  });
+  const call = (route, body) => service.api(CORE + route, { body });
+  const catalog = await service.api('/api/admin/model-policy/refresh', { body: {} });
+  const [modelRef] = JSON.stringify(catalog.value).match(/(?<="modelRef":")[a-f0-9]{64}/u);
+  const policy = await service.api('/api/admin/model-policy', { method: 'PUT', body: { defaultModelRef: modelRef, allowedModelRefs: [modelRef] } });
+  assert.equal(policy.status, 200);
+  const { conversation: { conversationId } } = (await service.api('/api/conversations', { body: {}, token: TOKENS.api })).value;
+  const receipts = [];
+  const submit = (question, key) => service.api(internal, { token: TOKENS.internal, key, body: { question, conversationId,
+    modelSelection: { modelRef, mode: 'quick' }, retrieval_policy: 'knowledge_agent', answerRestart: true,
+    knowledge_scope_ref: createHash('sha256').update(service.fixture.values.IMA_WEB_AGENT_SHARED_KNOWLEDGE_BASE_ID).digest('hex') } });
+  const task = id => service.api(`${internal}/${id}`, { token: TOKENS.internal });
+  const ask = async question => {
+    const key = createHash('sha256').update(randomUUID()).digest('hex');
+    const receipt = await submit(question, key);
+    assert.equal(receipt.status, 202, JSON.stringify(receipt.value));
+    const { id } = receipt.value.task;
+    const snapshot = await until(async () => {
+      const { value } = await task(id);
+      return value.task?.status === 'succeeded' && value.snapshot;
+    }, 'synthetic answer');
+    receipts.push({ id, key, question, snapshot });
+  };
+  const switchVersion = async (action, target) => {
+    if (action === 'update') assert.equal((await call('/check', {})).value.latest?.version, target);
+    assert.equal((await call('/' + action, { version: target })).status, 202);
+    const done = await service.done();
+    assert.equal(done.operation.result, 'done', JSON.stringify(done));
+    assert.equal(done.current.version, target);
+    for (const { id, key, question, snapshot } of receipts) {
+      const replayed = await submit(question, key);
+      assert.equal(replayed.status, 200, JSON.stringify(replayed.value));
+      assert.equal(replayed.value.task.id, id);
+      assert.deepEqual((await task(id)).value.snapshot, snapshot);
+    }
+  };
+  await ask('managed original question');
+  await switchVersion('update', version);
+  await ask('managed follow-up after update');
+  await switchVersion('rollback', from);
+  await ask('managed follow-up after rollback');
+  await switchVersion('update', version);
+  await ask('managed follow-up after updating again');
+  const sends = service.fixture.questions();
+  assert.deepEqual(sends.map(row => row.question), receipts.map(row => row.question));
+  assert.equal(new Set(sends.map(row => row.session)).size, 1);
+  t.diagnostic(`Manager ${from} → ${version} → ${from} → ${version}: ${sends.length} sends, one Session, all receipts replayed without sending`);
+});
 
 test('an update from the previous release and a rollback keep every answer, Session and send', {
   skip: !previous && '没有提供 IMA_PREVIOUS_SERVICE_ROOT', timeout: 90_000,

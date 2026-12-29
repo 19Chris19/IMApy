@@ -63,7 +63,7 @@
     {
       "file": "packages/ima-core/package.json",
       "originalSha256": "2cc6a9021c5808c7392f5fa97c06637275368c970a13acc78beca5c6d17241c1",
-      "currentSha256": "3e5b305796bbaa69517f41ff4e0fb3ccf9081e74ae7bf46b573f6a3298076255",
+      "currentSha256": "b9efc39f57ed9219fb4783f7aac74298bb736bbb1c713812e9ef72a9aadddfd7",
       "reason": "Release metadata version only; protocol behavior unchanged."
     },
     {

@@ -1,16 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkPackageBoundaries, checkExportList, checkPersonalContents } from '../../scripts/lib/package-boundaries.mjs';
+import { checkPackageBoundaries, checkExportList, checkInstallContents } from '../../scripts/lib/package-boundaries.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const dispatchTests = new URL('../../packages/ima-dispatch/test/dispatch.test.js', import.meta.url);
-// The personal source export excludes dispatch and carries the rest of this suite.
-if (existsSync(new URL('../../packages/ima-service/', import.meta.url))) await import(dispatchTests.href);
+await import('../../packages/ima-dispatch/test/dispatch.test.js');
 async function layout(t, files) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'package-boundaries-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -63,25 +60,30 @@ test('an unlisted package is refused', async t => {
   assert.match((await checkPackageBoundaries(directory)).problems.join('\n'), /no dependency rule/);
 });
 
-test('source export names each package and withholds the service and dispatch', async t => {
+test('source export names each package, including the service and dispatch', async t => {
   const policy = JSON.parse(await fs.readFile(path.join(root, 'release/source-policy.json'), 'utf8'));
   assert.deepEqual(await checkExportList(root, policy), []);
   const directory = await layout(t, { 'packages/ima-core/a.js': '', 'packages/ima-service/a.js': '', 'packages/ima-dispatch/a.js': '' });
-  const check = (directories, withheldPackages) => checkExportList(directory, { directories, withheldPackages });
-  assert.deepEqual(await check(['packages/ima-core'], ['packages/ima-service', 'packages/ima-dispatch']), []);
-  assert.match((await check(['packages/ima-core'], ['packages/ima-service'])).join('\n'), /ima-dispatch: neither exported nor withheld/);
-  assert.match((await check(['packages/ima-core', 'packages/ima-dispatch'], ['packages/ima-service'])).join('\n'), /ima-dispatch: must not be exported/);
-  assert.match((await check(['packages'], [])).join('\n'), /one by one/);
-  assert.match((await check(['packages/ima-core'], [])).join('\n'), /neither exported nor withheld/);
-  assert.match((await check(['packages/ima-core', 'packages/ima-service'], [])).join('\n'), /must not be exported/);
+  const check = directories => checkExportList(directory, { directories });
+  assert.deepEqual(await check(['packages/ima-core', 'packages/ima-service', 'packages/ima-dispatch']), []);
+  assert.match((await check(['packages/ima-core', 'packages/ima-service'])).join('\n'), /ima-dispatch: missing from export/);
+  assert.match((await check(['packages'])).join('\n'), /one by one/);
+  assert.match((await check(['packages/ima-core', 'packages/surprise'])).join('\n'), /packages\/surprise: unknown package/);
 });
 
-test('personal package contents refuse service files and any new dependency', () => {
-  const good = { packageMembers: ['package.json', 'packages/ima-core/index.js'], buildInputs: ['packages/ima-runtime/src/index.mjs'], manifest: { dependencies: {} } };
-  assert.deepEqual(checkPersonalContents(good), []);
-  for (const bad of [{ packageMembers: ['packages/ima-service/src/a.js'] }, { packageMembers: ['packages/ima-runtime/a.mjs'] },
+test('only imapy can load a service command from the root bin directory', async t => {
+  const entry = "await import('../packages/ima-service/bin/imapy-service.js');";
+  const directory = await layout(t, { 'packages/ima-service/package.json': '{}', 'bin/imapy.mjs': entry, 'bin/direct.mjs': entry });
+  assert.deepEqual((await checkPackageBoundaries(directory)).problems, ['bin/direct.mjs: imports packages/ima-service/bin/imapy-service.js']);
+});
+
+test('one package carries service files outside the direct bundle without install dependencies', () => {
+  const good = { packageMembers: ['package.json', 'packages/ima-core/index.js', 'packages/ima-service/src/a.js'],
+    buildInputs: ['packages/ima-runtime/src/index.mjs'], manifest: { dependencies: {} } };
+  assert.deepEqual(checkInstallContents(good), []);
+  for (const bad of [{ packageMembers: ['packages/ima-runtime/a.mjs'] },
     { buildInputs: ['packages/ima-service/src/a.js'] }, { buildInputs: ['packages/ima-dispatch/index.js'] }, { manifest: { dependencies: { express: '1' } } },
     { manifest: { optionalDependencies: { express: '1' } } }, { manifest: { workspaces: ['packages/*'] } }]) {
-    assert.notDeepEqual(checkPersonalContents({ ...good, ...bad }), []);
+    assert.notDeepEqual(checkInstallContents({ ...good, ...bad }), []);
   }
 });

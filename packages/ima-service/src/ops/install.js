@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { fail, stat, read } = require('./state-files');
-const { readConfigFile, applyConfig, writeDurably, syncDirectory } = require('./service-config');
+const { readConfigFile, applyConfig, writeDurably, syncDirectory, editConfig } = require('./service-config');
 const { buildProviderAEnv } = require('../provider-a-release');
 const { authorizeNewInstall, markerPath, setupMarkerPath } = require('../startup-state-guard');
 
@@ -18,20 +18,24 @@ const NOTE_PART = new RegExp(`^\\${NOTE}${TEMPORARY}`, 'u'), PART = new RegExp(`
 const STATE_PATHS = ['IMA_WEB_AGENT_ACCOUNT_STORE_PATH', 'IMA_WEB_AGENT_ACCOUNT_STORE_KEY_PATH', 'IMA_QA_CONVERSATION_STORE_PATH', 'IMA_QA_EXERCISE_REPORT_STORE_PATH'];
 const protectedDirectory = () => fail('existing_installation_protected', '目录里已有内容，不能当作新安装');
 
-function configText(directory, { port, library }) {
+function configText(directory, { port, library, modern }) {
   let text;
   if (library && !LIBRARY_ID.test(library)) throw fail('arguments_invalid', '知识库 ID 应是知识库网址里的那串数字');
   try { text = buildProviderAEnv({ stateDirectory: directory, sharedKnowledgeBaseId: library || 'not-set', listenAddress: '127.0.0.1', ...(port ? { port } : {}) }); }
   catch { throw fail('arguments_invalid', '端口不正确'); }
-  return library ? text : text.replace(new RegExp(`^(${LIBRARY}=).*$`, 'mu'), '$1');
+  const configured = library ? text : text.replace(new RegExp(`^(${LIBRARY}=).*$`, 'mu'), '$1');
+  if (!modern) return configured;
+  const defaults = { IMA_IMAPY_ENABLED: '1', IMA_WEB_AGENT_WEB_MODE: 'knowledge_agent',
+    IMA_IMAPY_DEVICE_CONTEXT_PATH: path.join(directory, 'ima-device-contexts.json') };
+  return editConfig(configured, Object.entries(defaults).map(([name, to]) => ({ name, to })));
 }
 // Only what the caller states is compared: a setting completed by hand later is not a conflict.
 const sameSettings = (values, wanted, { port, library }) => (!port || Number(values.PORT) === Number(wanted.PORT))
   && (!library || read(values, LIBRARY) === wanted[LIBRARY]);
 
-function install({ directory, port, library }) {
+function install({ directory, port, library, modern }) {
   const config = path.join(directory, CONFIG), note = path.join(directory, NOTE);
-  const text = configText(directory, { port, library }), wanted = require('dotenv').parse(text);
+  const text = configText(directory, { port, library, modern }), wanted = require('dotenv').parse(text);
   const found = stat(directory);
   if (found && !found.isDirectory()) throw protectedDirectory();
   const names = found ? fs.readdirSync(directory) : [], noted = names.includes(NOTE);

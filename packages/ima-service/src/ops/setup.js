@@ -97,19 +97,36 @@ class SetupKnowledge {
     if (this.signingIn()) return ['login_busy', 409];
     try { return known && this.inUse() ? ['knowledge_in_use', 409] : null; } catch { return ['storage_unavailable', 503]; }
   }
-  set(id) {
-    if (typeof id !== 'string') throw refuse('invalid_request', 400);
+  set(value, startAfterFirstKnowledge) {
+    if (typeof value !== 'string') throw refuse('invalid_request', 400);
+    let id = value.trim();
+    if (!LIBRARY_ID.test(id)) {
+      try {
+        const url = new URL(id);
+        const ids = url.searchParams.getAll('knowledgeBaseId');
+        if (url.origin === 'https://ima.qq.com' && !url.username && !url.password && ids.length === 1) id = ids[0];
+      } catch { /* Fall through to the usual validation error. */ }
+    }
     if (!LIBRARY_ID.test(id)) throw refuse('knowledge_id_invalid', 400);
     let current;
     try { current = this.id(); } catch { throw refuse('config_unreadable', 503); }
     if (current === id) return;
     const refused = this.refusal(current, id);
     if (refused) throw refuse(...refused);
+    const first = startAfterFirstKnowledge && !current && !this.running;
+    if (first) {
+      try {
+        if (this.accounts().length || this.inUse()) throw refuse('knowledge_in_use', 409);
+      } catch (error) {
+        throw error.code === 'knowledge_in_use' ? error : refuse('storage_unavailable', 503);
+      }
+    }
     try {
       const text = fs.readFileSync(this.configFile, 'utf8');
       writeDurably(this.configFile, editConfig(text, [{ name: LIBRARY, to: id }]), stat(this.configFile).mode & 0o777);
     } catch (error) { throw refuse(['ENOSPC', 'EDQUOT'].includes(error.code) ? 'disk_full' : 'config_not_writable', 503); }
     this.changed(id !== this.running);
+    return first;
   }
 }
 
@@ -245,19 +262,24 @@ function setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool
   return result(login, current.reason === 'no_ready_account' && rows.some(row => row.enrollmentQualificationRequired) ? 'qualification_required' : current.reason);
 }
 
-function registerSetupRoutes(app, { token, configFile, config, lifecycle, webReadiness, accountDirectory, pool, manager, onAccountsSynced, conversationStore }) {
+function registerSetupRoutes(app, { token, adminToken, restartAfterFirstKnowledge, configFile, config, lifecycle, webReadiness, accountDirectory, pool, manager, onAccountsSynced, conversationStore }) {
   const accounts = () => accountDirectory.listAccounts();
   const knowledge = new SetupKnowledge({ configFile, running: config.webAgent.sharedKnowledgeBaseId, accounts: () => countedAccounts({ config, accountDirectory }),
     signingIn: () => Boolean(login.active() || manager.getActive()), inUse: () => knowledgeInUse({ config, lifecycle, accountDirectory, conversationStore }),
     // This process still works with the former ID. Until the restart it takes no question and no account for it.
     changed(pending) { lifecycle.setupRequired = pending; accountDirectory.refuseNewAccounts = pending; } });
   const login = new SetupLogin({ file: `${path.resolve(config.webAgent.accountStorePath)}${SUFFIX}`, manager, accounts });
-  const digest = value => crypto.createHash('sha256').update(value).digest(), expected = digest(token);
+  const digest = value => crypto.createHash('sha256').update(value).digest();
+  const internal = '/internal/setup', admin = '/api/admin/setup';
+  const expected = new Map();
+  if (token) expected.set(internal, digest(token));
+  if (adminToken) expected.set(admin, digest(adminToken));
   const router = require('express').Router();
   router.use((req, res, next) => {
     res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     const given = /^Bearer (.+)$/u.exec(String(req.headers.authorization || ''))?.[1].trim() || '';
-    if (!crypto.timingSafeEqual(digest(given), expected)) return res.status(401).json({ error: 'unauthorized' });
+    const credential = expected.get(req.baseUrl);
+    if (!credential || !crypto.timingSafeEqual(digest(given), credential)) return res.status(401).json({ error: 'unauthorized' });
     next();
   });
   const route = (method, where, run) => router[method](where, async (req, res, next) => {
@@ -266,7 +288,20 @@ function registerSetupRoutes(app, { token, configFile, config, lifecycle, webRea
   const state = () => setupState({ knowledge, lifecycle, webReadiness, accountDirectory, pool });
   const question = new SetupQuestion({ file: `${path.resolve(config.webAgent.accountStorePath)}${QUESTIONS}`, state, lifecycle, webReadiness, accounts, pool, onAccountsSynced });
   route('get', '/state', state);
-  route('put', '/knowledge', req => { knowledge.set(req.body?.knowledgeBaseId); return state(); });
+  route('put', '/knowledge', (req, res) => {
+    const restart = req.baseUrl === admin && restartAfterFirstKnowledge;
+    if (restart && lifecycle.draining) throw refuse('service_draining', 503);
+    if (knowledge.set(req.body?.knowledgeBaseId, restart)) {
+      const resume = () => {
+        res.off('finish', resume);
+        res.off('close', resume);
+        restart();
+      };
+      res.once('finish', resume);
+      res.once('close', resume);
+    }
+    return state();
+  });
   route('post', '/login', req => login.start(req.body?.requestId, { allowed() {
     if (lifecycle.draining) throw refuse('service_draining', 503);
     const current = knowledge.state();
@@ -281,12 +316,11 @@ function registerSetupRoutes(app, { token, configFile, config, lifecycle, webRea
   route('post', '/test-question', req => question.start(req.body?.requestId));
   route('get', '/test-question/:requestId', req => question.get(req.params.requestId));
   router.use((_req, _res, next) => next(refuse('route_not_found', 404)));
-  app.use('/internal/setup', router);
-  // Also reached by a body that could not be parsed. Only our own codes are shown.
-  app.use('/internal/setup', (error, _req, res, _next) => {
+  const handleError = (error, _req, res, _next) => {
     const known = error.statusCode && /^[a-z][a-z_]+$/u.test(error.code || ''), parsing = /^(?:entity|encoding|charset|request)\./u.test(error.type || '');
     res.status(known ? error.statusCode : parsing ? 400 : 500).json({ error: known ? error.code : parsing ? 'invalid_request' : 'setup_failed' });
-  });
+  };
+  for (const base of expected.keys()) app.use(base, router, handleError);
   return login;
 }
 

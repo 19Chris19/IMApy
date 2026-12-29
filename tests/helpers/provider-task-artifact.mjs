@@ -4,7 +4,7 @@ export async function exerciseProviderTaskArtifact({ child, env, requireBase, da
   const script = String.raw`
     import {createRequire} from 'node:module';import {pathToFileURL} from 'node:url';import {createHash} from 'node:crypto';import path from 'node:path';
     const require=createRequire(process.argv[1]);
-    const module=await import(pathToFileURL(require.resolve('@ima-local/standalone/provider-adapter')).href);
+    const module=await import(pathToFileURL(require.resolve('imapy-service/provider-adapter')).href);
     if(module.evaluateProviderWebEvidence({terminal:{webEvidence:true,webEvidenceStatus:'verified',web_source_count:0},citationMap:{'context:7':{type:'web',sources:[{url:'https://example.test/a'}]}}}).webEvidenceStatus!=='unverified')throw Error('installed_host_evidence_ignored_contradiction');
     const data=JSON.parse(process.argv[2]),hash=v=>createHash('sha256').update(typeof v==='string'?v:JSON.stringify(v)).digest('hex');
     const subject={applicationKey:'synthetic_app',ownerKey:'synthetic_owner',scope:'ordinary'};

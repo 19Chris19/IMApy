@@ -16,13 +16,12 @@ const cli = path.join(root, 'bin', 'imapy-manager.js');
 // The archive under test is this checkout, so it plays the installed version and the next one up is the update.
 const { version: currentVersion } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 export const CORE = '/api/admin/core', oldVersion = currentVersion, newVersion = currentVersion.replace(/\d+$/u, n => Number(n) + 1);
+export const installArchive = path.resolve(root, '../../artifacts', `imapy-service-${currentVersion}.tgz`);
 
 export function pack(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'manager-archive-test-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const { archive } = JSON.parse(execFileSync(process.execPath, ['scripts/pack-standalone.mjs', '--with-dependencies', '--out', directory], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, npm_config_offline: 'true', npm_config_audit: 'false' },
-  }));
+  const archive = installArchive;
   const unpacked = path.join(directory, 'package');
   execFileSync('tar', ['-xzf', archive, '-C', directory]);
   const manifestFile = path.join(unpacked, 'standalone.json'), outer = path.join(unpacked, 'package.json');
@@ -39,7 +38,8 @@ export function pack(t) {
       const json = (file, update) => edit(file, raw => JSON.stringify(update(JSON.parse(raw))));
       const output = path.join(directory, version + '-' + variant + '.tgz');
       try {
-        json(outer, value => ({ ...value, version }));
+        const name = variant === 'renamed' ? 'imapy' : 'imapy-service';
+        json(outer, value => ({ ...value, version, name }));
         json(path.join(folder, 'package.json'), value => ({ ...value, version }));
         json(path.join(folder, 'module.json'), value => {
           if (variant !== 'incompatible') {
@@ -64,7 +64,7 @@ export function pack(t) {
           for (const file of files.keys()) {
             if (file !== manifestFile) value.files[path.relative(unpacked, file)] = digest(fs.readFileSync(file));
           }
-          return { ...value, version };
+          return { ...value, version, name };
         });
         const extra = path.join(unpacked, 'extra-file');
         if (variant === 'extra') fs.writeFileSync(extra, 'synthetic extra');
@@ -131,15 +131,15 @@ export async function fakeGitHub(t) {
   };
 }
 
-export async function managed(t, archive, github, { stateOptions, timings, start = true } = {}) {
+export async function managed(t, archive, github, { stateOptions, timings, start = true, managerEntry = cli } = {}) {
   const fixture = await createState(t, { ...stateOptions, settings: { IMA_QA_LISTEN_ADDRESS: '127.0.0.1', ...stateOptions?.settings } });
   const home = path.join(fixture.directory, 'manager');
   const config = fixture.config;
   const statePath = path.join(home, 'manager.json');
-  const env = environment({ TEST_TIMINGS: JSON.stringify(timings || {}) });
+  const env = environment({ TEST_TIMINGS: JSON.stringify(timings || {}), TEST_MANAGER_ENTRY: managerEntry });
   async function call(...args) {
     let result;
-    try { result = await exec(process.execPath, [cli, args[0], '--home', home, ...args.slice(1)], { env }); }
+    try { result = await exec(process.execPath, [managerEntry, args[0], '--home', home, ...args.slice(1)], { env }); }
     catch (error) { result = error; }
     assert.equal(result.stderr, '');
     const lines = result.stdout.trim().split('\n');

@@ -8,7 +8,7 @@ const REVISION = /^[a-f0-9]{40}$/u;
 function packagedRevision() {
   try {
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../standalone.json'), 'utf8'));
-    return manifest.name === 'imapy-service' && manifest.version === version ? manifest.revision : null;
+    return ['imapy-service', 'imapy'].includes(manifest.name) && manifest.version === version ? manifest.revision : null;
   } catch { return null; }
 }
 

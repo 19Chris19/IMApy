@@ -16,7 +16,7 @@ let finished = false; process.on('disconnect', () => { if (!finished) process.ex
 let sdk, protocol;
 if (sdkRoot) {
   const r = createRequire(path.join(path.dirname(path.dirname(path.dirname(sdkRoot))), 'package.json'));
-  sdk = await import(pathToFileURL(r.resolve('@ima-local/standalone/provider-adapter')).href); protocol = r('@ima-local/standalone/protocol');
+  sdk = await import(pathToFileURL(r.resolve('imapy-service/provider-adapter')).href); protocol = r('imapy-service/protocol');
 } else { sdk = await import('../../packages/ima-provider-adapter/src/index.mjs'); protocol = (await import('../../packages/ima-core/index.js')).default; }
 // Read-only observation of the real lifecycle; no behavior is replaced.
 let observedLifecycle;

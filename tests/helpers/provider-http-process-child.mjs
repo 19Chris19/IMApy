@@ -23,7 +23,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 let sdk, protocol;
 if (sdkRoot) {
   sdk = await import(pathToFileURL(path.join(sdkRoot, 'dist/provider-adapter.mjs')).href);
-  protocol = createRequire(path.join(path.dirname(path.dirname(path.dirname(sdkRoot))), 'package.json'))('@ima-local/standalone/protocol');
+  protocol = createRequire(path.join(path.dirname(path.dirname(path.dirname(sdkRoot))), 'package.json'))('imapy-service/protocol');
 } else {
   sdk = await import('../../packages/ima-provider-adapter/src/index.mjs');
   protocol = (await import('../../packages/ima-core/index.js')).default;

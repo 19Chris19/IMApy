@@ -1,10 +1,10 @@
 # 能力与验收范围
 
-当前已发布：个人版 `0.1.0-alpha.3`（扫码会失败，修好的 `0.1.0-beta.1` 待真实验收），服务版 `0.9.0-beta.1`。区分实现、合成、历史限定实测和当前候选验收。
+IMApy `0.10.0-beta.1` 是单一安装包候选。合并包的真实扫码、提问和追问均未测。历史实测只适用于当时的版本、账号和环境。
 以下历史记录不会验证当前用户的账号，也不授予新请求权限。
 每项能力是真实测过还是只模拟过，见[合一产品验收单](#合一产品验收单)。
 
-## 个人版支持范围
+## 直连能力与已有证据
 
 仅将以下 8 类已打通并有验收依据的能力作为首版提供范围。这里的成熟度限开发
 预览版和已测试路径；完整离线回归不替代当前候选的真实账号、跨平台或长期验收。
@@ -25,8 +25,7 @@
 
 ## 合一产品验收单
 
-IMApy 已合并原 `ima-qa-web-agent`，一个产品分个人版和服务版，版本号各自独立。
-合并后只有写明服务版 `0.9.0-alpha.7` 的行做过真实验收；其余是两个旧项目的历史记录，**不能算作合并版已通过**。
+IMApy 的直连命令、SDK、MCP、Skill 和网页服务从同一个包安装。旧个人版和服务版的实测逐项保留在对应历史版本下。单包的本地安装、默认启动、后台打开码和首次保存知识库后的重启以合成数据验证，见 `tests/integration/unified-package.test.mjs`。
 
 三档的意思：
 
@@ -60,7 +59,7 @@ IMApy 已合并原 `ima-qa-web-agent`，一个产品分个人版和服务版，�
 | 项目 | 模拟的范围 | 依据 |
 | --- | --- | --- |
 | 扫码 | 服务版接入新账号；没有找到明确的真实扫码记录 | [接入测试](https://github.com/19Chris19/ima-qa-web-agent/blob/v0.8.2/test/web-agent-enrollment.test.js) |
-| 扫码 | 服务版新登录（默认关闭）：扫码、取消、超时、身份冲突、重新登录，设备信息只存给本人账号；含本机 Chromium 打开合成页面 | `packages/ima-service/test/enrollment-device-login.test.mjs`、`enrollment-device-login-browser.test.js` |
+| 扫码 | 网页服务的设备登录：扫码、取消、超时、身份冲突、重新登录，设备信息只存给本人账号；含本机 Chromium 打开合成页面 | `packages/ima-service/test/enrollment-device-login.test.mjs`、`enrollment-device-login-browser.test.js` |
 | 选对库 | 两个库，确认不会串 | 原项目 `480d7d3` 的 `docs/IMAPY_BOT_TWO_LIBRARY_ACCEPTANCE.md` |
 | 问答 | 机器人走新内核 | 原项目 `480d7d3` 的 `test/bot-knowledge-imapy.test.js` |
 | 问答 | 服务版 `deep-ask` 转持久任务（默认关闭）：响应和事件与旧路逐项对照；断开、排队、停止、三处崩溃、开关前后切换和换回旧程序，同一请求键都只问一次 | `packages/ima-service/test/deep-ask-task.test.mjs`、`deep-ask-task-contract.test.js` |
@@ -82,7 +81,7 @@ IMApy 已合并原 `ima-qa-web-agent`，一个产品分个人版和服务版，�
 | 备份与恢复 | 服务版恢复成新实例：先写临时目录再改名启动；备份时没做完的问题一个都不重问，同一请求键也不重问；被杀或写满后换目录重来；恢复出的数据原项目 `480d7d3` 能读 | `packages/ima-service/test/restore-instance.test.mjs` |
 | 能不能答 | 服务版 `/readyz`：没核对过的账号写“未知”，不当成 0 | `packages/ima-service/test/service-readiness.test.mjs` |
 | 升级与退回的数据 | 原项目 `480d7d3` 与服务版轮流接手同一份合成数据，六种没做完的情形，两个方向；两个新开关都关、都开各一遍；不含真实切换 | `packages/ima-service/test/data-round-trip.test.mjs` |
-| 升级与退回的数据 | 服务版上一个测试版与当前版轮流接手同一份合成数据：更新、退回、再更新，同一 IMA Session 续问，被强杀的问题找回，切换不重复提问 | `packages/ima-service/test/previous-release-round-trip.test.mjs` |
+| 升级与退回的数据 | 旧服务版 `0.9.0-alpha.7`、`0.9.0-beta.1` 分别与 `0.10.0-beta.1` 轮流接手同一份合成数据：更新、退回、再更新，同一 IMA Session 续问，被强杀的问题找回，切换不重复提问 | `packages/ima-service/test/previous-release-round-trip.test.mjs` |
 | 自我介绍 | 服务版可设置名字和介绍：中英文身份问法、诱导问法、回答里的自称替换，任意切分的流式结果一致；固定介绍不发给 IMA。`0.9.0-beta.1` 改过的提示词和产品名删除还没有真实验证 | `packages/ima-service/test/assistant-identity.test.js`、`site-dispatch.test.mjs` |
 | 服务状态记录 | 服务版按时间记录网站提问、机器人和数据保存三项，单个账号休息不算故障，没有记录的时间单独标出 | `packages/ima-service/test/health-history.test.mjs` |
 | Linux Docker 部署 | 服务版核心、网站和网关三个容器，原生 amd64 和 arm64：流式首答、追问、换容器后历史还在、升级、退回 alpha.3、停机时在答问题不重发。真实扫码、问答、域名证书和长期运行未验证 | [演练记录](https://github.com/19Chris19/IMApy/actions/runs/52135868482) |

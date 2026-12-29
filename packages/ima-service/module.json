@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "name": "imapy-service",
-  "title": "IMApy 服务版",
-  "version": "0.9.0-beta.1",
+  "title": "IMApy",
+  "version": "0.10.0-beta.1",
   "license": "MIT",
   "runtime": { "node": ">=22", "platforms": ["darwin", "linux"], "process": "foreground", "instancesPerDataSet": 1 },
   "placeholders": {
@@ -18,7 +18,7 @@
   "manager": {
     "relativeTo": "service-package",
     "entry": ["node", "bin/imapy-manager.js"],
-    "archive": "pack:standalone -- --with-dependencies",
+    "archive": "pack:local",
     "foreground": ["run", "--home", "{home}"],
     "documentation": "docs/CORE_UPDATES.md"
   },
@@ -76,7 +76,8 @@
     "formatVersion": 1,
     "taskRecordFormat": "jsonl_v2",
     "compatibleVersions": [
-      { "version": "0.9.0-beta.1", "weReadTheirs": true, "readsOurs": true, "evidence": "same-version" },
+      { "version": "0.10.0-beta.1", "weReadTheirs": true, "readsOurs": true, "evidence": "same-version" },
+      { "version": "0.9.0-beta.1", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
       { "version": "0.9.0-alpha.7", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
       { "version": "0.9.0-alpha.6", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },
       { "version": "0.9.0-alpha.5", "weReadTheirs": true, "readsOurs": true, "evidence": "synthetic-round-trip" },

@@ -52,6 +52,27 @@ async function start(fixture, { env = {}, preloads = [page], token = TOKEN } = {
 const end = async service => assert.deepEqual(await service.kill('SIGTERM'), { code: 0, signal: null });
 const browserPath = fixture => fs.appendFileSync(fixture.config, `IMA_WEB_AGENT_BROWSER_PATH=${process.execPath}\nIMA_WEB_AGENT_ENROLLMENT_SCREENSHOT_INTERVAL_MS=250\n`);
 
+test('first-time automatic restart refuses an existing login, task or conversation content', async t => {
+  const fixture = await installed(t);
+  const make = ({ accounts = [], active = false, job = false, conversation = false } = {}) => new SetupKnowledge({
+    configFile: fixture.config, accounts: () => accounts, signingIn: () => active,
+    inUse: () => knowledgeInUse({
+      config: { conversations: { storePath: fixture.values.IMA_QA_CONVERSATION_STORE_PATH } },
+      lifecycle: { storageReady: () => true, remaining: () => ({ active: 0, queued: 0 }),
+        tasks: { store: { tasks: new Set(job ? ['task'] : []) } } },
+      accountDirectory: { storePath: fixture.store },
+      conversationStore: { conversations: new Map(conversation ? [['c', { expiresAt: Date.now() + 1000, turns: [{}] }]] : []) },
+    }),
+  });
+  const before = fs.readFileSync(fixture.config, 'utf8');
+  for (const state of [{ accounts: [{ knowledgeBaseId: ID }] }, { job: true }, { conversation: true }]) {
+    assert.throws(() => make(state).set(ID, true), { code: 'knowledge_in_use' });
+  }
+  assert.throws(() => make({ active: true }).set(ID, true), { code: 'login_busy' });
+  assert.equal(fs.readFileSync(fixture.config, 'utf8'), before);
+  assert.equal(make().set(ID, true), true);
+});
+
 test('from an empty installation to a signed-in account without asking IMA anything, and to answering after one click', async t => {
   const fixture = await installed(t); browserPath(fixture);
   fs.appendFileSync(fixture.config, '# my own note\nEXTRA_SETTING="kept as it is"\n');

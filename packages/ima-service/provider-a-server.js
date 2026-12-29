@@ -245,6 +245,9 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     webReadiness,
   });
   // For the program that runs this as a local module on the same machine; otherwise these routes do not exist.
+  const openLink = setup?.adminToken && config.listenAddress === '127.0.0.1'
+    ? require('./src/ops/open-link').registerOpenLink(app, { port: config.port, adminToken: setup.adminToken }) : null;
+  app.locals.localSetup = Boolean(openLink);
   const setupLogin = setup && ['127.0.0.1', '::1'].includes(config.listenAddress) ? registerSetupRoutes(app, { ...setup, config, lifecycle, webReadiness,
     accountDirectory, pool: imaWebAgentClient, manager: enrollmentManager, conversationStore, onAccountsSynced: () => synchronizeQueueCapacity() }) : null;
   airRuntime?.start();
@@ -314,7 +317,11 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
     return saved;
   })();
   // Repeated signals must not fall back to the default action, which would kill running questions.
-  const stop = () => shutdown().finally(() => control?.close());
+  const stop = () => shutdown().finally(async () => {
+    await control?.close();
+    process.off('SIGTERM', onSignal);
+    process.off('SIGINT', onSignal);
+  });
   const onSignal = () => { void stop(); };
   process.on('SIGTERM', onSignal); process.on('SIGINT', onSignal);
   const status = () => {
@@ -328,6 +335,7 @@ async function main({ config: suppliedConfig, envLoad: suppliedEnvLoad, log = co
       describe: { servicePort: config.port, version, revision, startedAt: new Date().toISOString() },
       actions: {
         'GET /status': status,
+        ...(openLink ? { 'POST /open': openLink } : {}),
         'POST /drain': () => {
           lifecycle.begin();
           app.locals.imapyKernel?.pauseCatalogWarmup();

@@ -1,10 +1,14 @@
 # 更新记录
 
-个人版和服务版的版本号各自独立。服务版的完整记录见[服务版更新日志](https://github.com/19Chris19/IMApy/blob/main/packages/ima-service/CHANGELOG.md)。
+IMApy 从 `0.10.0-beta.1` 使用一个版本和一个安装包。此前的网页与服务改动见[历史更新记录](packages/ima-service/CHANGELOG.md)。
 
-## 未发布
+## 0.10.0-beta.1 候选
 
-- 首页和验收表分开写明两个版本的版本号、标签和现状。个人版从下一版起使用 `personal-v…` 标签，旧标签不变。
+- 一个离线安装包同时提供直连 CLI、SDK、MCP、Skill，以及网页、后台和接口。用 `imapy start` 启动服务，可直接用 `imapy mcp` 或其他直连命令。
+- 新启动的本机服务支持一次性后台链接和知识库配置引导。旧账号资料、历史、任务及旧命令继续可用。
+- 该候选的真实扫码、提问和追问尚未测试。[验收范围](docs/ACCEPTANCE.md)。
+
+## 合并前的更新
 - 扫码登录：IMA 官网调整设备模块的导出方式后，个人版和服务版都读不到设备信息，已同时支持新旧两种方式。
 - 服务版测试版 `0.9.0-beta.1`：删除产品名后句子不再断开，要求回答直接从答案写起；上一版的身份回答和设备信息自动补已用真实账号测过，见[服务版更新日志](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-beta.1/packages/ima-service/CHANGELOG.md)。
 - 服务版测试版 `0.9.0-alpha.7`：账号缺设备信息时后台自动补，不用重新扫码；模型列表自动读取。只用合成数据测过，见[服务版更新日志](https://github.com/19Chris19/IMApy/blob/service-v0.9.0-alpha.7/packages/ima-service/CHANGELOG.md)。

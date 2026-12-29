@@ -27,3 +27,12 @@ test('release selection trusts asset versions, requires one artifact, and respec
   assert.throws(() => pickRelease([release('2.0.0', { assets: [{ name: 'imapy-service-2.0.0.tgz' }] })], '1.2.0'),
     { code: 'release_unverifiable' });
 });
+
+test('release discovery accepts either install package name and rejects a release with both', () => {
+  const asset = name => ({ name, digest: 'sha256:' + '1'.repeat(64) });
+  const old = asset('imapy-service-0.10.0-beta.1.tgz'), next = asset('imapy-0.10.0-beta.1.tgz');
+  const select = assets => pickRelease([{ draft: false, prerelease: true, assets }], '0.9.0-beta.1');
+  assert.equal(select([old]).latest.version, '0.10.0-beta.1');
+  assert.equal(select([next]).latest.version, '0.10.0-beta.1');
+  assert.equal(select([old, next]), null);
+});

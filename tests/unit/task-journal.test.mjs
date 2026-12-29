@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
 import { fixture } from '../helpers/auth-fixture.mjs';
 import { createTaskFiles, createInternCodec, hash } from '../../packages/ima-runtime/src/task-journal.mjs';
 
@@ -52,17 +52,51 @@ test('a descriptor is immutable, encrypted, bound to its profile, and cannot exp
 });
 test('unsettled deltas receive one bounded flush and create no recurring idle heartbeat', async t => {
   const f = await fixture(t); await f.auth.initialize(); const key = await f.store.privateKey(); t.after(() => key.fill(0));
-  const files = await createTaskFiles({ home: f.store.profileDirectory, key, profile: f.profile, writable: true }); let flushes = 0;
-  const journal = await files.openJournal(randomUUID(), { faultHook: async stage => { if (stage === 'after_background_sync') flushes++; } });
-  await journal.append({ delta: 'Synthetic buffered tail' }); await sleep(350); assert.equal(flushes, 1);
-  await sleep(300); assert.equal(flushes, 1);
-  await journal.append({ delta: 'Synthetic terminal frame' }, { durable: true }); await sleep(300); assert.equal(flushes, 1);
-  await journal.close();
+  const files = await createTaskFiles({ home: f.store.profileDirectory, key, profile: f.profile, writable: true });
+  const flushed = Promise.withResolvers();
+  let flushAttempts = 0;
+  const journal = await files.openJournal(randomUUID(), { faultHook: async stage => {
+    if (stage === 'before_background_sync') flushAttempts++;
+    if (stage === 'after_background_sync') flushed.resolve();
+  } });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await journal.append({ delta: 'Synthetic buffered tail' });
+    t.mock.timers.tick(350);
+    await flushed.promise;
+    // Let the completed flush resume its scheduler before checking for another timer.
+    await setImmediate();
+    assert.equal(flushAttempts, 1);
+
+    t.mock.timers.tick(300);
+    assert.equal(flushAttempts, 1);
+
+    await journal.append({ delta: 'Synthetic terminal frame' }, { durable: true });
+    t.mock.timers.tick(300);
+    assert.equal(flushAttempts, 1);
+  } finally {
+    await journal.close();
+  }
 });
 test('a background flush failure fences later appends instead of publishing completion', async t => {
   const f = await fixture(t); await f.auth.initialize(); const key = await f.store.privateKey(); t.after(() => key.fill(0));
   const files = await createTaskFiles({ home: f.store.profileDirectory, key, profile: f.profile, writable: true });
-  const journal = await files.openJournal(randomUUID(), { faultHook: async stage => { if (stage === 'before_background_sync') throw Error('SYNTHETIC_SYNC_ERROR'); } });
-  await journal.append({ delta: 'Synthetic partial' }); await sleep(350);
-  await assert.rejects(journal.append({ complete: true }, { durable: true }), { code: 'task_journal_unavailable' }); await journal.close();
+  const failingFlush = Promise.withResolvers();
+  const journal = await files.openJournal(randomUUID(), { faultHook: async stage => {
+    if (stage === 'before_background_sync') {
+      failingFlush.resolve();
+      throw Error('SYNTHETIC_SYNC_ERROR');
+    }
+  } });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    await journal.append({ delta: 'Synthetic partial' });
+    t.mock.timers.tick(350);
+    await failingFlush.promise;
+    // Let the rejected hook reach the journal's failure handler.
+    await setImmediate();
+    await assert.rejects(journal.append({ complete: true }, { durable: true }), { code: 'task_journal_unavailable' });
+  } finally {
+    await journal.close();
+  }
 });

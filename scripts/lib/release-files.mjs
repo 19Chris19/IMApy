@@ -5,6 +5,11 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { README_MEDIA } from './readme-media.mjs';
 
 export const hash = value => createHash('sha256').update(value).digest('hex');
+const samples = Object.freeze({
+  'packages/ima-service/.env.example': 'bf22b09ad901eeeb79aa4c03ead4b5111df19cb716965e8c7d14721bac879e1d',
+  'packages/ima-service/.env.provider-a.example': 'd2ad28debacdf901439465487691e35ee17eb92a35ec778346007ce1235578f3',
+  'packages/ima-service/test-support/core-replacement-baseline.json.gz': 'd8e9874a8fa387100af2965ad1eed785002521ed5402c31fe943bef21a4109bb',
+});
 export function safeMember(name) {
   if (typeof name !== 'string' || !name || name.includes('\\') || name.includes('\0') || path.posix.isAbsolute(name)
     || name.split('/').some(p => !p || p === '.' || p === '..') || Buffer.byteLength(name) > 255) throw Error('release_member_unsafe');
@@ -12,7 +17,11 @@ export function safeMember(name) {
 }
 export function auditBytes(name, bytes) {
   safeMember(name);
-  if (/(?:^|\/)(?:\.git|node_modules|profiles|credentials|private|\.local-state|\.env(?:\..*)?|receiver\.agekey)(?:\/|$)/iu.test(name)
+  const sample = Object.hasOwn(samples, name) && samples[name];
+  if (sample && hash(bytes) !== sample) throw Error('release_sample_digest_mismatch:' + name);
+  if (sample && name.endsWith('.json.gz')) return null;
+  if (/(?:^|\/)(?:\.git|node_modules|profiles|credentials|private|\.local-state|receiver\.agekey)(?:\/|$)/iu.test(name)
+    || !sample && /(?:^|\/)\.env(?:\.[^/]*)?(?:\/|$)/iu.test(name)
     || /\.(?:agekey|enc|age|log|tgz)$/iu.test(name)) throw Error('release_private_member:' + name);
   // Binary files remain forbidden except these reviewed, exact public images.
   // Never treat an arbitrary image extension as proof that its contents are public.
@@ -43,7 +52,10 @@ export async function collectSource(root) {
     const resolved = path.join(root, file), stat = await fs.lstat(resolved);
     if (stat.isSymbolicLink() || !stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1)) throw Error('release_link_or_special_member:' + file);
     if (stat.isDirectory()) {
-      for (const name of (await fs.readdir(resolved)).sort()) await add(path.posix.join(file, name), path.posix.join(target, name));
+      for (const name of (await fs.readdir(resolved)).sort()) {
+        if (name === 'node_modules' && /^packages\/ima-[^/]+$/u.test(file)) continue;
+        await add(path.posix.join(file, name), path.posix.join(target, name));
+      }
     } else {
       const bytes = await fs.readFile(resolved); auditBytes(target, bytes);
       if (entries.has(target)) throw Error('release_duplicate_member');
@@ -72,7 +84,7 @@ export function sourceTar(prefix, entries) {
   }
   chunks.push(Buffer.alloc(1024));return gzipSync(Buffer.concat(chunks),{level:9});
 }
-export function readTar(archive, prefix) {
+export function readTar(archive, prefix, audit = auditBytes) {
   safeMember(prefix);const bytes=gunzipSync(archive,{maxOutputLength:64*1024*1024});const entries=[];const seen=new Set();let offset=0;
   const value=(h,start,len)=>h.subarray(start,start+len).toString('utf8').split('\0')[0];
   while(offset+512<=bytes.length) {
@@ -86,7 +98,7 @@ export function readTar(archive, prefix) {
     if(!Number.isSafeInteger(size)||size<0||offset+size>bytes.length||!['','0','5'].includes(type))throw Error('release_tar_type_or_size_invalid');
     const data=bytes.subarray(offset,offset+size);offset+=Math.ceil(size/512)*512;
     if(type==='5'){if(size!==0)throw Error('release_tar_directory_data');continue;}
-    const file=name.slice(prefix.length+1);auditBytes(file,data);entries.push({file,bytes:data,sha256:hash(data)});
+    const file=name.slice(prefix.length+1);audit(file,data);entries.push({file,bytes:data,sha256:hash(data)});
   }
   if(!entries.length||offset>bytes.length||!bytes.subarray(offset).every(b=>b===0))throw Error('release_tar_trailer_invalid');
   return entries;

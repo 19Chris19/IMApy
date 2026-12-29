@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function validateReleaseVersion(tag, version) {
-  if (!/^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-rc\.[1-9]\d*)?$/.test(tag || '')) {
+  if (!/^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:beta|rc)\.[1-9]\d*)?$/.test(tag || '')) {
     throw new Error('invalid_release_tag');
   }
   if (tag !== `v${version}`) throw new Error('release_package_mismatch');

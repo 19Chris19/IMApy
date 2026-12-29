@@ -90,19 +90,19 @@ function dockerCopyLayout(t) {
 
 function standaloneLayout(t) {
   const directory = temporaryDirectory(t);
-  const result = JSON.parse(execFileSync(process.execPath, [path.join(root, 'scripts/pack-standalone.mjs'), '--out', directory],
-    { cwd: directory, encoding: 'utf8' }));
-  execFileSync('tar', ['-xzf', path.basename(result.archive)], { cwd: directory });
+  const { version } = require('../package.json');
+  const archive = path.resolve(root, '../../artifacts', `imapy-service-${version}.tgz`);
+  execFileSync('tar', ['-xzf', archive], { cwd: directory });
   const unpacked = path.join(directory, 'package'), manifest = JSON.parse(fs.readFileSync(path.join(unpacked, 'standalone.json'), 'utf8'));
   for (const [file, digest] of Object.entries(manifest.files)) assert.equal(hash(fs.readFileSync(path.join(unpacked, file))), digest, file);
   for (const file of ['packages/ima-core/index.js', 'packages/ima-login/src/index.mjs', 'packages/ima-dispatch/index.js',
     'packages/ima-dispatch/rules.js', 'packages/ima-dispatch/package.json', 'packages/ima-service/package-lock.json', 'packages/ima-service/provider-a-server.js']) {
     assert.ok(manifest.files[file], file);
   }
-  assert.doesNotMatch(Object.keys(manifest.files).join('\n'), /(?:^|\/)(?:node_modules|runtime|vendor\/imapy-core|\.env)(?:\/|$)/mu);
+  assert.doesNotMatch(Object.keys(manifest.files).join('\n'), /(?:^|\/)(?:runtime|vendor\/imapy-core|\.env)(?:\/|$)/mu);
+  assert.ok(manifest.files['packages/ima-service/node_modules/express/package.json']);
   assert.equal(require(path.join(unpacked, 'packages/ima-dispatch')).LIMITS.sends, 2);
   const service = path.join(unpacked, 'packages/ima-service');
-  fs.symlinkSync(path.join(root, 'node_modules'), path.join(service, 'node_modules'), 'dir');
   return service;
 }
 

@@ -1,8 +1,8 @@
-# IMApy 服务版
+# IMApy 网页、后台和 HTTP API
 
-> **本目录是 IMApy 的服务版**，由 `ima-qa-web-agent` 提交 `480d7d3` 搬入，接口、环境变量名和数据格式不变；问答内核改用同仓库的 `packages/ima-core`。逐文件来源见 [source-provenance.json](source-provenance.json)。
->
-> 当前是测试版 `0.9.0-beta.1`，对应发布标签 `service-v0.9.0-beta.1`。上一版的身份回答和设备信息自动补已用真实账号测过，这一版的新改动只用合成数据测过，正式使用前请先自己验收。
+IMApy `0.10.0-beta.1` 由同一个包提供网页、后台、HTTP API、CLI、SDK、MCP 和 Skill。本目录记录网页服务的运维和接口。逐文件来源见 [source-provenance.json](source-provenance.json)。
+
+合并包的真实扫码和提问尚未测试。旧版 `0.9.0-alpha.7` 的 macOS 身份回答和设备信息补齐实测适用于该版本。[完整验收表](../../docs/ACCEPTANCE.md)。
 
 **把你已获授权的 IMA 共享知识库，接成网站、机器人和自己程序可以调用的问答服务。** 多个账号一起答题，出错自动换路，一页看清每个账号和每个问题。
 
@@ -39,35 +39,17 @@
 
 ## 安装
 
-需要 **Node.js 22**，macOS 或 Linux。从[发布页](https://github.com/19Chris19/IMApy/releases)下载 `imapy-service-0.9.0-beta.1.tgz` 和 `SHA256SUMS`，已带好依赖：
+需要 **Node.js 22** 和 macOS 或 Linux。按[使用指南](../../docs/USAGE.md)离线安装同一个 `imapy-service-0.10.0-beta.1.tgz`，运行：
 
 ```sh
-shasum -a 256 -c SHA256SUMS
-tar -xzf imapy-service-0.9.0-beta.1.tgz
-cd package/packages/ima-service
-node bin/imapy-service.js init --state-dir /绝对路径/数据目录 --port 3117 --knowledge-base-id 知识库编号
+imapy start
 ```
 
-无桌面的 Linux 服务器用 Docker 部署核心、网站和网关，见 [Linux Docker 部署](../../docs/LINUX.md)。
+默认服务只在本机监听。打开终端显示的后台链接，填知识库编号或 IMA 知识库网址，再按页面提示扫码。服务第一次保存知识库时会在原端口重启。只有点试答才会发出试答问题。一个账号就能用，多账号会自动排队调度。站点名留空时维持原始回答措辞。
 
-知识库编号是知识库网址里 `knowledgeBaseId` 后面那串数字。新装默认不开新内核，调度、换模型和同 Session 追问都要它。在 `数据目录/service.env` 末尾加三行再启动：
-
-```sh
-IMA_IMAPY_ENABLED=1
-IMA_WEB_AGENT_WEB_MODE=knowledge_agent
-IMA_IMAPY_DEVICE_CONTEXT_PATH=/绝对路径/数据目录/ima-device-contexts.json
-```
-
-```sh
-node bin/imapy-service.js start --config /绝对路径/数据目录/service.env
-```
-
-打开 `http://127.0.0.1:3117/console.html`，用 `service.env` 里的 `IMA_QA_ADMIN_TOKEN` 登录，扫码加账号。扫码后会用一道题试答，答成才开始接题。
-
-- 新装默认只允许本机访问，对外开放前先看[监听地址](docs/MANAGEMENT.md#监听地址)。
-- 长期运行交给更新器托管，才能在管理页里一键更新，见[核心更新](docs/CORE_UPDATES.md)。
-- 已有 `ima-qa-web-agent` 的安装用 `adopt` 接管，不要重新初始化，见[接管旧安装](docs/MANAGEMENT.md#接管旧安装)。
-- 不要直接 `npm pack`，自己打包见[打包说明](docs/VERSIONED_IMAGES.md#从源码构建或单独打包)。
+长期托管、公网访问或指定数据目录见 [管理命令](docs/MANAGEMENT.md) 和 [核心更新](docs/CORE_UPDATES.md)。
+已有安装保留原 `service.env` 与数据目录，使用管理页更新，或在备份后执行 `imapy start --config <原配置>`。
+相对路径的旧安装先用 `imapy adopt --config <旧配置> --check` 检查。[Linux Docker 部署](../../docs/LINUX.md)。
 
 ## 管理页
 
@@ -98,7 +80,7 @@ node bin/imapy-service.js start --config /绝对路径/数据目录/service.env
 
 管理页会检查 GitHub 上的新版本，点一下即可更新：先停止接单，等在答的问题答完，备份，再切换；启动失败自动退回。用命令操作见[运维命令](docs/MANAGEMENT.md)。
 
-退回 `v0.8.2` 时继续使用当前数据，新增的对话和账号都在。**还打算退回时，先不要配置兜底账号。**
+受支持数据格式的回退沿用当前数据，`v0.8.2` 的历史兼容范围见验收表。**还打算退回时，先不要配置兜底账号。**
 
 ## 哪些测过
 
@@ -114,7 +96,11 @@ node bin/imapy-service.js start --config /绝对路径/数据目录/service.env
 
 ```sh
 npm ci --ignore-scripts
-npm test
+cd ../..
+npm ci --ignore-scripts
+npm run build
+npm run pack:local
+npm --prefix packages/ima-service test
 ```
 
 测试只用合成数据，不连真实 IMA。仓库不含账号、令牌、浏览器资料和真实问答。MIT 许可，见 [LICENSE](LICENSE)。
