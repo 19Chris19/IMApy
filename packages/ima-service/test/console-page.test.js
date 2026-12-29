@@ -92,3 +92,41 @@ test('the console shows model reads and tells a saved login that device backfill
   for (let i = 0; i < 20 && !deviceTitles().includes(`网站：${expected[0]}`); i++) await new Promise(resolve => setImmediate(resolve));
   for (const text of expected) assert.ok(deviceTitles().includes(`网站：${text}`), deviceTitles().join('\n'));
 });
+
+test('a scan that stops says why, keeps the login and offers only the step that fits', async t => {
+  const { startAdminBoardPreview } = await import('../test-support/admin-board-preview.mjs');
+  const server = await startAdminBoardPreview();
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const board = await (await fetch(base + '/api/admin/board')).json();
+  const until = new Date(Date.parse(board.observedAt) + 12 * 60_000).toISOString();
+  const cases = { name_taken: ['identify', 'rename', /换个名字就行，不用重扫/u, '改名字'], account_disabled: ['identify', 'enable', /停用着的“旧号”/u, '恢复这个账号'],
+    different_account: ['identify', 'add', /不是“旧号”/u, '添加成新账号'], other_library: ['identify', '', /另一个知识库/u, ''], identity_unclear: ['identify', '', /没有保存/u, ''],
+    not_joined: ['library', 'retry', /还没加入知识库/u, '我加好了，继续'], access_unknown: ['library', 'retry', /暂时没查到/u, '再查一次'], session_failed: ['library', 'retry', /暂时没有回应/u, '再试一次'] };
+  for (const [reason, [step, action, text, label]] of Object.entries(cases)) {
+    const dom = new JSDOM(read('console.html'), { url: base + '/admin', runScripts: 'outside-only', pretendToBeVisual: true }), { window } = dom, sent = [];
+    t.after(() => window.close());
+    const view = { taskId: 'scan', name: 'Synthetic', mode: 'enroll', state: 'identity_conflict', step, matchedAccount: null, result: { login: 'not_saved' },
+      pending: { reason, accountName: '旧号', actions: [action, 'cancel'].filter(Boolean), until } };
+    Object.assign(window, { CSS: { escape: value => value }, matchMedia: () => ({ matches: false }), fetch: (input, options = {}) => {
+      const { pathname } = new URL(input, base);
+      if (pathname.endsWith('/board')) return Promise.resolve(Response.json(board));
+      if (pathname.endsWith('/bootstrap')) return Promise.resolve(Response.json({ enrollment: { activeEnrollment: view } }));
+      if (pathname.endsWith('/resume')) { sent.push(JSON.parse(options.body)); return Promise.resolve(Response.json({ enrollment: view })); }
+      return Promise.resolve(Response.json({}, { status: 404 }));
+    } });
+    window.eval(read('console.js'));
+    const settle = async done => { for (let i = 0; i < 40 && !done(); i++) await new Promise(resolve => setImmediate(resolve)); };
+    const note = () => window.document.querySelector('.scan .why')?.textContent || '', main = () => window.document.querySelector('.scan .do.main');
+    await settle(() => text.test(note()));
+    assert.match(note(), text, reason); assert.doesNotMatch(note(), /扫码的不是原来/u);
+    assert.equal(main()?.textContent || '', label, reason);
+    assert.equal(/登录还能留 12 分钟/u.test(note()), Boolean(action), reason);
+    assert.match(window.document.querySelector('.steps .now').textContent, step === 'identify' ? /认一认/u : /知识库/u);
+    if (['enable', 'retry'].includes(action)) { main().click(); main().click(); await settle(() => sent.length); assert.deepEqual(sent, [{ action }], reason); }
+    if (['rename', 'add'].includes(action)) {
+      main().click(); window.document.querySelector('.pop input').value = '新名字'; window.document.querySelector('.pop .do.main').click();
+      await settle(() => sent.length); assert.deepEqual(sent, [{ action, name: '新名字' }], reason);
+    }
+  }
+});

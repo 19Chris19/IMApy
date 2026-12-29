@@ -5,6 +5,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import board from '../src/admin-board.js';
 
+// What a scan can stop at, and what the person may do about it.
+const PENDING = { name_taken: ['identity_conflict', 'identify', 'rename'], account_disabled: ['identity_conflict', 'identify', 'enable'], different_account: ['identity_conflict', 'identify', 'add'],
+  other_library: ['identity_conflict', 'identify'], identity_unclear: ['identity_conflict', 'identify'], not_joined: ['waiting_for_membership', 'library', 'retry'],
+  access_unknown: ['access_unverified', 'library', 'retry'], session_failed: ['verifying', 'library', 'retry'] };
+const enrollScenes = new Set(['expired', 'failed', 'partial', 'matched', 'blocked', ...Object.keys(PENDING)]);
 const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error', 'found', 'nobackup', 'backup', 'broken', 'held']);
 // The same shape as the rule table of the dispatch package.
 const { STEPS, TROUBLES, LIMITS } = dispatch;
@@ -22,16 +27,16 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
   const app = express();
   app.use(express.json());
   const fixtures = new Map();
-  const enrollments = new Map();
+  const enrollments = new Map(), lastEnrollment = {};
   app.use((req, res, next) => {
     const { scene, enroll } = req.query;
     if (scenes.has(scene)) res.cookie('admin_board_preview_scene', scene, { sameSite: 'strict' });
-    if (['expired', 'failed', 'partial'].includes(enroll)) res.cookie('admin_board_preview_enroll', enroll, { sameSite: 'strict' });
+    if (enrollScenes.has(enroll)) res.cookie('admin_board_preview_enroll', enroll, { sameSite: 'strict' });
     else if (enroll === 'ok') res.clearCookie('admin_board_preview_enroll');
     const cookie = req.headers.cookie || '';
     const saved = /(?:^|;\s*)admin_board_preview_scene=(\w+)/u.exec(cookie)?.[1];
     req.scene = scenes.has(scene) ? scene : scenes.has(saved) ? saved : 'ok';
-    req.enrollScenario = enroll || /(?:^|;\s*)admin_board_preview_enroll=(expired|failed|partial)/u.exec(cookie)?.[1];
+    req.enrollScenario = enroll || /(?:^|;\s*)admin_board_preview_enroll=(\w+)/u.exec(cookie)?.[1];
     res.set('X-IMApy-Preview', 'synthetic');
     if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store, private');
     next();
@@ -200,7 +205,13 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     const failed = job.scenario === 'failed' && age >= 7000;
     const step = job.cancelled ? 'cancelled' : expired || failed ? 'failed' :
       steps[Math.min(5, Math.floor(job.scenario === 'expired' ? Math.min(age, 1400) / 1400 : age / 1400))];
-    const data = fixture(job.scene);
+    const data = fixture(job.scene), waits = PENDING[job.scenario];
+    if (waits && !job.cancelled && !job.resumed && age >= 4200) {
+      return { taskId: job.taskId, name: job.name, step: waits[1], state: waits[0], mode: job.reauthAccountId ? 'reauth' : 'enroll', qrAvailable: false, qrUpdatedAt: null,
+        createdAt: timestamp(job.createdAt), expiresAt: timestamp(job.createdAt + 1_804_200), failure: null, result: { login: 'not_saved', knowledge: 'not_tested', website: 'account_unavailable', complete: false },
+        matchedAccount: null, pending: { reason: job.scenario, accountName: ['identity_unclear', 'not_joined', 'access_unknown', 'session_failed'].includes(job.scenario) ? null : data.accounts.at(-1)?.name || null,
+          actions: [waits[2], 'cancel'].filter(Boolean), until: timestamp(job.createdAt + 1_804_200) } };
+    }
     if (!job.applied && (step === 'done' || (step === 'failed' && failed))) {
       job.applied = true;
       if (step === 'done') {
@@ -216,7 +227,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
         record(data, account, row ? 'login_restored' : 'added');
       } else record(data, data.accounts.find(row => row.id === job.reauthAccountId), 'test_failed');
     }
-    return { taskId: job.taskId, name: job.name, step, mode: job.reauthAccountId ? 'reauth' : 'enroll',
+    return { taskId: job.taskId, name: job.name, step, pending: null, matchedAccount: job.scenario === 'matched' && age >= 4200 ? data.accounts[0]?.name || null : null, mode: job.reauthAccountId ? 'reauth' : 'enroll',
       state: ({ scan: 'waiting_for_scan', confirm: 'waiting_for_scan', library: 'verifying',
         test: 'verifying', done: 'completed' })[step] || step,
       qrAvailable: step === 'scan', qrUpdatedAt: age >= 1400 ? timestamp(job.createdAt + (age >= 2100 ? 2100 : 1400)) : null,
@@ -227,8 +238,8 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       result: step === 'done' || (step === 'failed' && failed) ? { login: 'saved', knowledge: failed ? 'failed' : 'passed', website: failed ? 'qualification_required' : job.scenario === 'partial' ? 'device_context_missing' : 'available', complete: step === 'done' && job.scenario !== 'partial' } : null, detail: '模拟扫码，无真实登录' };
   }
 
-  app.get('/api/admin/bootstrap', (_req, res) => res.json({
-    success: true, provider: 'synthetic-preview', preview: { scenarios: false },
+  app.get('/api/admin/bootstrap', (req, res) => res.json({
+    success: true, lastEnrollment: lastEnrollment[req.scene] || null, provider: 'synthetic-preview', preview: { scenarios: false },
     webVerification: { available: true, authorizedRequestCount: 1 },
     enrollment: { available: true, supportsAdminPageQr: true, mode: 'local_browser' },
   }));
@@ -244,7 +255,8 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     const reauthAccountId = req.body?.reauthAccountId;
     const existing = fixture(req.scene).accounts.find(row => row.id === reauthAccountId);
     if (reauthAccountId && !existing) return res.sendStatus(404);
-    const job = { taskId: randomUUID(), name: existing?.name || '模拟新账号', createdAt: now(),
+    if (req.enrollScenario === 'blocked') return res.status(409).json({ error: '旧记录无法证明身份', code: 'enrollment_identity_blocked', accountName: '模拟旧账号', action: 'delete_and_add' });
+    const job = { taskId: randomUUID(), name: existing?.name || req.body?.name || '模拟新账号', createdAt: now(),
       scene: req.scene, scenario: req.enrollScenario, reauthAccountId };
     enrollments.set(job.taskId, job);
     res.status(201).json({ success: true, enrollment: enrollmentView(job) });
@@ -261,7 +273,16 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     res.set('X-Content-Type-Options', 'nosniff').type('image/svg+xml')
       .send(qr(Date.parse(view.qrUpdatedAt) - req.enrollmentJob.createdAt === 2100 ? 2 : 1));
   });
+  app.post('/api/admin/enrollments/:id/resume', (req, res) => {
+    const job = req.enrollmentJob, waits = PENDING[job.scenario], { action, name } = req.body || {};
+    if (!waits || waits[2] !== action || job.cancelled) return res.status(409).json({ error: '当前待办不允许此动作', code: 'enrollment_action_unavailable' });
+    if (name && !fixture(job.scene).accounts.some(row => row.name === name)) job.name = name;
+    else if (action === 'rename') return res.json({ success: true, enrollment: enrollmentView(job) });
+    job.resumed = true; job.createdAt = now() - 5600;
+    res.json({ success: true, enrollment: enrollmentView(job) });
+  });
   app.delete('/api/admin/enrollments/:id', (req, res) => {
+    lastEnrollment[req.enrollmentJob.scene] = { name: req.enrollmentJob.name, endedAt: timestamp(now()), step: enrollmentView(req.enrollmentJob).step, reason: 'cancelled', loginSaved: false };
     req.enrollmentJob.cancelled = true;
     res.json({ success: true, enrollment: enrollmentView(req.enrollmentJob) });
   });

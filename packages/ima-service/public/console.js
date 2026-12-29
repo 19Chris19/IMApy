@@ -63,7 +63,10 @@
     execution_failed: '回答过程出错', upstream_terminal_missing: '回答中途断开', save_failed: '答案没有存好',
     client_disconnected: '提问的人离开了', knowledge_access_denied: '账号看不了这个知识库',
     invalid_request: '提问内容不符合要求', invalid_task_request: '提问内容不符合要求', conversation_busy: '同一对话还有问题没答完',
-    enrollment_expired: '二维码过期了', browser_closed: '登录窗口被关掉了', quick_login_blocked: '页面走了本机快捷登录，已停止',
+    enrollment_expired: '二维码过期了', service_stopping: '服务当时停下了', session_failed: 'IMA 暂时没有回应',
+    login_busy: '还有扫码没处理完，先处理或取消它', enrollment_identity_blocked: '有一条旧记录认不出是谁的号，先删掉它再重新添加',
+    enrollment_not_found: '这次扫码已经结束了', enrollment_action_unavailable: '状态刚变了，请再看一眼', enrollment_action_invalid: '名字不能用，换一个',
+    qualification_outcome_unknown: '试答发出去了，没等到结果', answered_not_saved: '试答答对了，但没存上', pool_sync_failed: '登录已保存，但还没排进接题', post_commit_update_failed: '登录已保存，但状态没更新完', browser_closed: '登录窗口被关掉了', quick_login_blocked: '页面走了本机快捷登录，已停止',
     ima_navigation_timeout: '打不开 IMA 页面', ima_navigation_network_error: '连不上 IMA',
     knowledge_base_verification_failed: '没能确认知识库权限', qualification_failed: '登录成功，但试答没有通过',
     account_name_conflict: '已经有同名账号', account_store_unavailable: '账号没有存好', enrollment_failed: '这次扫码没有完成',
@@ -111,7 +114,7 @@
   };
 
   class Refused extends Error {
-    constructor(status, body) { super(body?.error || ''); this.status = status; this.code = body?.code || (/^[a-z_]+$/u.test(body?.error || '') ? body.error : ''); }
+    constructor(status, body) { super(body?.error || ''); this.status = status; this.accountName = body?.accountName || ''; this.code = body?.code || (/^[a-z_]+$/u.test(body?.error || '') ? body.error : ''); }
   }
   // Relative addresses keep the page working behind a path of the main site.
   async function api(path, { method = 'GET', body, raw } = {}) {
@@ -125,7 +128,11 @@
     if (!response.ok) throw new Refused(response.status, value);
     return value;
   }
-  const say = error => reasonText(error.code).replace(/^原因代码.*/u, '') || (error.status && /[\u4e00-\u9fff]/u.test(error.message) ? error.message : '') || '没有成功，请稍后再试';
+  const NAMED = {
+    login_busy: name => `“${name}”的扫码还没处理完，先处理或取消它`,
+    enrollment_identity_blocked: name => `“${name}”是旧记录，认不出是谁的号。先删掉它再重新添加`,
+  };
+  const say = error => (error.accountName && NAMED[error.code]?.(error.accountName)) || reasonText(error.code).replace(/^原因代码.*/u, '') || (error.status && /[\u4e00-\u9fff]/u.test(error.message) ? error.message : '') || '没有成功，请稍后再试';
 
   // ---- sign-in ----
   function showLogin(message) {
@@ -197,6 +204,7 @@
     ui.axis = el('div', { class: 'axis' });
     ui.grid = el('div', { class: 'grid' });
     ui.uses = el('span', { class: 'uses' });
+    ui.last = el('p', { class: 'why last', hidden: true });
     ui.add = el('button', { class: 'do main', type: 'button', onclick: () => askName(ui.add) }, '＋ 添加');
     ui.find = el('input', { type: 'search', placeholder: '按编号查', 'aria-label': '按编号查一次提问', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search' });
     ui.filters = el('div', { class: 'find' });
@@ -217,7 +225,7 @@
     };
     ui.folds = new Map();
     page.replaceChildren(ui.top, ui.news, ui.health, ui.line,
-      el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '账号'), ui.uses, ui.add), ui.grid),
+      el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '账号'), ui.uses, ui.add), ui.last, ui.grid),
       el('div', { class: 'pair' }, ui.asksPart, el('section', {}, el('div', { class: 'bar' }, el('h2', {}, '答得怎么样')), el('div', { class: 'pulse' }, ui.weekPart, el('div', {}, ui.day, ui.axis)))),
       el('section', { class: 'folds' }, fold('models', '模型', ui.default, ui.settings), fold('backup', '兜底账号', ui.backup), fold('intro', '自我介绍', ui.intro), fold('core', '知识库和版本', ui.library, ui.core), fold('log', '最近发生', ui.log)),
       embedded ? '' : el('p', { class: 'old' }, el('a', { href: 'admin.html' }, '旧版后台')));
@@ -562,17 +570,37 @@
     }
     const { scopes } = board.capacity;
     ui.uses.textContent = scopes ? scopes.website.accounts === scopes.knowledge.accounts ? `${scopes.website.accounts} 个能答` : `网站能用 ${scopes.website.accounts} 个，机器人能用 ${scopes.knowledge.accounts} 个` : '';
+    // A scan that did not finish stays readable for a day, so nobody has to guess what happened to it.
+    const last = boot?.lastEnrollment, stale = !last || scan || last.reason === 'completed' || serverNow() - time(last.endedAt) > 86400000;
+    ui.last.hidden = Boolean(stale);
+    if (!stale) ui.last.textContent = `上次扫码 ${last.name}，${ago(last.endedAt)}：${last.reason === 'cancelled' ? '取消了' : last.reason === 'enrollment_expired' && last.step !== 'scan' && last.step !== 'preparing' ? '扫完没处理，过时了' : reasonText(last.reason)}。${last.loginSaved ? '登录已保存，不用重扫。' : '登录没有保存。'}`;
     ui.add.disabled = Boolean(scan) || !board.library.configured || boot?.enrollment?.supportsAdminPageQr === false;
     ui.add.title = boot?.enrollment?.supportsAdminPageQr === false ? '服务器上没有可用的浏览器，暂时不能在网页上扫码' : '';
   }
 
   // ---- scanning ----
-  const STEPS = [['scan', '用微信扫一扫'], ['confirm', '在手机上确认登录'], ['library', '核对能不能看知识库'], ['test', '试答一题，答对才上岗']];
+  const STEPS = [['scan', '用微信扫一扫'], ['confirm', '在手机上确认登录'], ['identify', '认一认是哪个账号'], ['library', '核对能不能看知识库'], ['test', '试答一题，答对才上岗']];
+  function freeName(name) {
+    const base = name?.replace(/\s*\d+$/u, '');
+    const taken = new Set([...board.accounts.map(row => row.name), scan?.name]);
+    let number = base ? 2 : board.accounts.length + 1; while (taken.has(`${base || '账号'} ${number}`)) number++;
+    return `${base || '账号'} ${number}`;
+  }
+  const nameBox = value => el('input', { type: 'text', maxlength: '40', value, 'aria-label': '账号叫什么' });
+  // What the scan found, in the words of the person who has to decide. The login is kept until then.
+  const PENDING = {
+    name_taken: () => ({ say: '扫码成功。这个名字已经有账号在用，换个名字就行，不用重扫。', go: 'rename', label: '改名字' }),
+    account_disabled: name => ({ say: `认出来了，是停用着的“${name}”。恢复时会先试答一题，答对才接题。`, go: 'enable', label: '恢复这个账号' }),
+    different_account: name => ({ say: `这是另一个微信号，不是“${name}”。“${name}”没有变。`, go: 'add', label: '添加成新账号' }),
+    other_library: name => ({ say: `这个微信号已经是“${name}”，但它用的是另一个知识库，不能在这里改。` }),
+    identity_unclear: () => ({ say: '没法确认这是哪个账号，所以没有保存。' }),
+    not_joined: () => ({ say: '扫码成功，但这个号还没加入知识库。先在手机上加入，再点继续。', go: 'retry', label: '我加好了，继续' }),
+    access_unknown: () => ({ say: '扫码成功，但暂时没查到它能不能看知识库。', go: 'retry', label: '再查一次' }),
+    session_failed: () => ({ say: '扫码成功，但 IMA 暂时没有回应。', go: 'retry', label: '再试一次' }),
+  };
   function askName(from) {
-    const taken = new Set(board.accounts.map(row => row.name));
-    let number = board.accounts.length + 1; while (taken.has(`账号 ${number}`)) number++;
-    const input = el('input', { type: 'text', maxlength: '40', value: `账号 ${number}`, 'aria-label': '账号叫什么' });
-    openPop(from, { title: '给这个账号起个名字', text: '方便你以后认出它是谁的。扫码通过后会自动试答一题。', extra: input, ok: '开始扫码', run: () => {
+    const input = nameBox(freeName());
+    openPop(from, { title: '给这个账号起个名字', text: '方便你以后认出它是谁的。扫到已有的账号会直接恢复它。通过后自动试答一题。', extra: input, ok: '开始扫码', run: () => {
       const name = input.value.trim(); if (!name) { input.focus(); return false; }
       void startScan({ name });
     } });
@@ -585,13 +613,13 @@
     opened = ''; drawAccounts();
     ui.grid.firstElementChild.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     try {
-      const ready = await api('enrollment-preflight', { method: 'POST' });
-      if (!ready.enrollment?.ready) throw new Error();
+      const ready = await api('enrollment-preflight', { method: 'POST', body: account ? { reauthAccountId: account.id } : { name } });
+      if (!ready.enrollment?.ready) throw new Refused(409, ready.enrollment);
       if (scan?.run !== run) return;
       const { enrollment } = await api('enrollments', { method: 'POST', body: { ...(account ? { reauthAccountId: account.id } : { name }), ...(budget ? { confirmQualification: true, authorizedRequestCount: budget } : {}) } });
       if (scan?.run !== run) { void api(`enrollments/${encodeURIComponent(enrollment.taskId)}`, { method: 'DELETE' }).catch(() => {}); return; }
       scan.view = enrollment; void followScan(run);
-    } catch (error) { if (scan?.run === run) { scan.error = say(error); drawScan(); } }
+    } catch (error) { if (scan?.run === run) { scan.error = say(error); scan.stuck = error.code === 'enrollment_identity_blocked'; drawScan(); } }
   }
   async function followScan(run) {
     while (scan?.run === run) {
@@ -620,21 +648,23 @@
       }
     }
   }
+  const readBoot = () => api('bootstrap').then(value => { boot = value; if (board) drawAccounts(); }).catch(() => {});
   function endScan() {
     if (scan?.url) URL.revokeObjectURL(scan.url);
     scan = null; drawAccounts(); void load();
+    void readBoot();
   }
   function cancelScan() {
     const id = scan?.view?.taskId, over = ['done', 'failed', 'cancelled'].includes(scan?.view?.step);
     endScan();
-    if (id && !over) void api(`enrollments/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+    if (id && !over) void api(`enrollments/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {}).then(readBoot);
   }
   const GOT = [['login', '登录', 'saved', { saved: '已保存', not_saved: '没有保存' }], ['knowledge', '知识库', 'passed', { passed: '试答通过', failed: '试答没通过', answered_not_saved: '答对了，但没存上', not_tested: '还没试答' }], ['website', '网站提问', 'available', { available: '能用' }]];
   function scanCard() {
-    scan.ui = { image: el('img', { alt: 'IMA 登录二维码', hidden: true }), wait: el('span', {}, '正在取二维码…'), steps: el('ol', { class: 'steps' }, ...STEPS.map(([, text]) => el('li', {}, text))),
+    scan.ui = { title: el('b', {}, scan.name), image: el('img', { alt: 'IMA 登录二维码', hidden: true }), wait: el('span', {}, '正在取二维码…'), steps: el('ol', { class: 'steps' }, ...STEPS.map(([, text]) => el('li', {}, text))),
       note: el('p', { class: 'why', role: 'status' }), result: el('ul', { class: 'marks got' }), acts: el('div', { class: 'acts' }), close: button('取消', cancelScan) };
     scan.ui.box = el('div', { class: 'qr' }, scan.ui.image, scan.ui.wait);
-    const node = el('article', { class: 'card wide' }, el('div', { class: 'head' }, el('b', {}, scan.name), scan.ui.close),
+    const node = el('article', { class: 'card wide' }, el('div', { class: 'head' }, scan.ui.title, scan.ui.close),
       el('div', { class: 'scan' }, scan.ui.box, el('div', { class: 'steps' }, scan.ui.steps, scan.ui.note, scan.ui.result, scan.ui.acts)));
     drawScan(); return node;
   }
@@ -649,7 +679,11 @@
     parts.box.classList.toggle('used', at > 0 || step === 'done');
     parts.box.classList.toggle('dead', Boolean(failed));
     if (failed) { parts.wait.textContent = '没有二维码'; parts.close.textContent = '关闭'; }
-    const blocked = view?.canContinue, conflict = view?.identityConflict;
+    const pending = !failed && step !== 'done' && view?.pending || null, ask = pending && (PENDING[pending.reason] || PENDING.identity_unclear)(pending.accountName || scan.name);
+    const left = pending?.until ? time(pending.until) - serverNow() : 0, saved = view?.result?.login === 'saved';
+    parts.box.classList.toggle('held', Boolean(pending));
+    if (view?.matchedAccount) parts.title.textContent = view.matchedAccount;
+    else if (view?.name) parts.title.textContent = scan.name = view.name;
     const result = (step === 'done' || failed) && view?.result;
     const liveWebsite = view?.account && board.accounts.find(row => row.id === view.account.id)?.checks?.website;
     const website = ['device_context_missing', 'catalog_unavailable'].includes(result?.website) && liveWebsite?.ok === true
@@ -659,10 +693,10 @@
     const missing = result?.login === 'saved' && website !== 'available' && website !== 'catalog_unavailable'
       && view?.deviceBackfillPending ? '登录已保存，正在自动补设备信息，不用重新扫码' : '';
     const complete = result?.complete || (website === 'available' && result?.login === 'saved' && result.knowledge === 'passed');
-    parts.note.textContent = missing || (failed ? `${reasonText(view?.failure?.code) || error}。${view?.commitApplied || view?.failure?.code === 'qualification_failed' ? '登录已保存，可以在账号上点“试答一题”再试。' : ''}`
+    parts.note.textContent = missing || (failed ? `${reasonText(view?.failure?.code) || error}。${saved ? '登录已保存，不用重扫，可以在账号上点“试答一题”。' : ''}`
       : step === 'done' ? result && !complete ? '登录已保存，但还没全好，看下面缺什么。' : '好了，已经开始接题。'
-        : blocked ? '这个账号还看不了知识库。先在手机上加入知识库，再点继续。'
-          : conflict ? '扫码的不是原来那个微信号。' : error || (step === 'scan' && matchMedia('(pointer: coarse)').matches ? '自己的手机扫不了自己的屏幕，请用另一台手机来扫。' : ''));
+        : ask ? `${scan.refused ? `${scan.refused}。` : ''}${ask.say}${ask.go && left > 0 ? `登录还能留 ${span(Math.ceil(left / 60000) * 60000)}。` : ''}`
+          : error || (view?.matchedAccount && ['library', 'test'].includes(step) ? `认出来了，是已有的“${view.matchedAccount}”，正在恢复它。` : '') || (step === 'scan' && matchMedia('(pointer: coarse)').matches ? '自己的手机扫不了自己的屏幕，请用另一台手机来扫。' : ''));
     const sign = JSON.stringify([result, website, catalog]);
     if (parts.result.dataset.sign !== sign) {
       parts.result.dataset.sign = sign;
@@ -670,19 +704,29 @@
         return el('li', { 'data-tone': ok ? 'ok' : value === 'not_tested' ? 'rest' : 'warn' }, icon(ok ? 'yes' : value === 'not_tested' ? 'dash' : 'no'), `${name}：${id === 'website' && !ok && catalog || words[value] || partWhy(value)}`); }) : []));
     }
     if (step === 'done') parts.close.textContent = '好';
-    const key = failed ? 'failed' : blocked ? 'blocked' : conflict ? 'conflict' : '';
+    const key = failed ? `failed:${saved}` : pending ? JSON.stringify([pending.reason, pending.actions]) : '';
     if (parts.acts.dataset.key === key) return;
     parts.acts.dataset.key = key;
     const again = { account: scan.accountId ? { id: scan.accountId, name: scan.name } : null, name: scan.name };
-    const send = (path, body) => async event => {
-      event.currentTarget.disabled = true;
-      try { scan.view = (await api(`enrollments/${encodeURIComponent(view.taskId)}/${path}`, { method: 'POST', body })).enrollment; } catch (failure) { if (scan) scan.error = say(failure); }
-      parts.acts.dataset.key = '?'; drawScan();
+    const resume = async body => {
+      const run = scan?.run;
+      for (const node of parts.acts.querySelectorAll('button')) node.disabled = true;
+      try { const next = (await api(`enrollments/${encodeURIComponent(view.taskId)}/resume`, { method: 'POST', body })).enrollment; if (scan?.run === run) { scan.view = next; scan.error = scan.refused = ''; } }
+      catch (failure) { if (scan?.run === run) scan.refused = say(failure); }
+      if (scan?.run === run) { parts.acts.dataset.key = '?'; drawScan(); }
+    };
+    const decide = event => {
+      if (!['rename', 'add'].includes(ask.go)) return void resume({ action: ask.go });
+      const input = nameBox(freeName(ask.go === 'rename' ? scan.name : ''));
+      openPop(event.currentTarget, { title: '给这个账号起个名字', extra: input, ok: ask.label, run: () => {
+        const name = input.value.trim(); if (!name) { input.focus(); return false; }
+        void resume({ action: ask.go, name });
+      } });
+      input.select();
     };
     parts.acts.replaceChildren(...[
-      failed && (!view || view.failure?.canRestart) && button('重新扫一次', () => { endScan(); void startScan(again.account ? { account: again.account } : { name: again.name }); }, 'main'),
-      blocked && button('我加好了，继续', send('continue', {}), 'main'),
-      conflict?.actions?.includes('add') && button('当作新账号添加', send('identity', { action: 'add', name: `${scan.name} 2` })),
+      failed && !saved && !scan.stuck && (!view || view.failure?.canRestart) && button('重新扫一次', () => { endScan(); void startScan(again.account ? { account: again.account } : { name: again.name }); }, 'main'),
+      ask?.go && pending.actions.includes(ask.go) && button(ask.label, decide, 'main'),
     ].filter(Boolean));
   }
 
