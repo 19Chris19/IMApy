@@ -55,7 +55,7 @@
    "path": "README.md",
    "sourceSha256": "f2523990a821d8054639d5d80682a956b554e2debdba907c41f89ae3f45137dd",
    "changed": true,
-   "sha256": "85f701f4fe59b5e6ffae0068bc3b76685f0601bba4f6c4177a41a2b476454450",
+   "sha256": "53fbd850ef9eec8921de4e754fa14ea7ca891ce4756a097c4a4060b18f18b1fc",
    "reason": "按服务版现状重写：安装、管理页、调度规则、更新退回和验收边界；统一 IMApy 版本、安装包和首次启动。"
   },
   {
@@ -336,7 +336,10 @@
   },
   {
    "path": "examples/bot-adapter/README.md",
-   "sourceSha256": "279aae55a48935e4335da1268235769c3ca2c875f17a3e716f534bfd00dc0415"
+   "sourceSha256": "279aae55a48935e4335da1268235769c3ca2c875f17a3e716f534bfd00dc0415",
+   "changed": true,
+   "sha256": "a3f1fa9191080e5a19ee0b51b7b3a5fedef7bcd0c9a06b2705483b42d9856037",
+   "reason": "改正示例的运行目录"
   },
   {
    "path": "examples/bot-adapter/adapter.mjs",
@@ -350,7 +353,7 @@
    "path": "examples/web-bff/README.md",
    "sourceSha256": "2a8e9556b4bfe4bd43163504e86b80d35189365948fcdc34ad8cf351a67af0fa",
    "changed": true,
-   "sha256": "4d935125eb61edf747332b7f68101d2a88d4e5f2d2acc459b1a1e328bb0b7bc5",
+   "sha256": "f5f3270c3be38976cf2c83e636dda538d018a3539a4418f09a698bc4086281b8",
    "reason": "只修正链接或去掉品牌、内部项目名"
   },
   {

@@ -30,7 +30,7 @@ IMApy `0.10.0-beta.1` 由同一个包提供网页、后台、HTTP API、CLI、SD
 
 | 遇到什么 | 怎么办 |
 | --- | --- |
-| 追问 | 一直留在原来的 IMA Session 里，不换账号；原账号只是忙，先等最多 20 秒 |
+| 追问 | 留在原来的 IMA Session；原账号只是忙，先等最多 20 秒，实在用不了才带着最近的对话换路 |
 | 断线，不知道答没答完 | 先回原 Session 找答案，找到就直接用；找不到才重问 |
 | 登录失效、限流、模型不可用 | 换别的账号；都不行再用兜底账号 |
 | 一条路都走不通 | 问题最多留两小时，恢复后自动回答，随时可取消 |
@@ -49,7 +49,7 @@ imapy start
 
 长期托管、公网访问或指定数据目录见 [管理命令](docs/MANAGEMENT.md) 和 [核心更新](docs/CORE_UPDATES.md)。
 已有安装保留原 `service.env` 与数据目录，使用管理页更新，或在备份后执行 `imapy start --config <原配置>`。
-相对路径的旧安装先用 `imapy adopt --config <旧配置> --check` 检查。[Linux Docker 部署](../../docs/LINUX.md)。
+相对路径的旧安装先用 `imapy adopt --config <旧配置> --check` 检查。[Linux Docker 部署](https://github.com/19Chris19/IMApy/blob/v0.10.0-beta.1/docs/LINUX.md)。
 
 ## 管理页
 
@@ -69,8 +69,8 @@ imapy start
 
 | 文档 | 内容 |
 | --- | --- |
-| [网页后端合同](docs/WEB_BFF_CONTRACT.md) | 鉴权、能力声明 `durable_qa_tasks_v1`、会话 |
-| [持久任务 API](docs/DURABLE_QA_TASKS.md) | 提交、续看、取消、重新回答 |
+| [网页后端合同](docs/WEB_BFF_CONTRACT.md) | 鉴权、带请求键的流式接口、会话 |
+| [持久任务 API](docs/DURABLE_QA_TASKS.md) | 能力声明 `durable_qa_tasks_v1`、提交、续看、取消、重新回答 |
 | [最小网站示例](examples/web-bff/README.md) | 默认合成模式，不需要账号 |
 | [机器人示例](examples/bot-adapter/README.md) | 用户到会话的映射 |
 
