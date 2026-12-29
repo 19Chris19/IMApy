@@ -159,6 +159,7 @@ class IMAWebAgentPool {
         existing.knowledgeReady = config.knowledgeReady ?? null;
         existing.client.applyConfig?.({ ...config, id, name: existing.name });
         if (elasticBindingChanged) this.elastic?.reset(existing);
+        if (elasticBindingChanged || config.disabled || generation !== existing.client.credentialGeneration) this.closeQuestionAccount(existing);
         existing.lastAnswerAt = Math.max(existing.lastAnswerAt || 0, config.lastAnswerAt || 0);
         existing.lastCheckAt = Math.max(existing.lastCheckAt || 0, Date.parse(config.lastCheckAt) || 0);
         if (!existing.loginFailurePending || generation !== existing.client.credentialGeneration) {
@@ -218,7 +219,10 @@ class IMAWebAgentPool {
     });
 
     for (const account of this.accounts) {
-      if (!seen.has(account.id)) account.client.stopAutoRefresh?.();
+      if (!seen.has(account.id)) {
+        account.client.stopAutoRefresh?.();
+        this.closeQuestionAccount(account);
+      }
       if (!seen.has(account.id) && account.activeRequests > 0) {
         account.disabled = true;
         account.disabledReason = 'removed_while_active';
@@ -243,6 +247,7 @@ class IMAWebAgentPool {
     this.elastic?.reset(previous);
     // Keep quarantine across asynchronous persistence and pool synchronization.
     previous.client.invalidateCredentials?.({ suspend: true });
+    this.imapyKernel?.stopLibraryRefresh?.(previous);
     previous.client.stopAutoRefresh?.();
     previous.maintenanceOperation = 'credential_replacement';
     const failed = error => {
@@ -1205,10 +1210,16 @@ class IMAWebAgentPool {
 
   closeScheduling() {
     this.schedulingClosed = true;
+    for (const account of this.accounts) this.closeQuestionAccount(account);
     void this.stopIdleChecks();
     for (const cancel of [...this.cancelSlotWaiters]) cancel();
     if (this.availabilityTimer) this.clearTimer(this.availabilityTimer);
     this.availabilityTimer = null;
+  }
+
+  closeQuestionAccount(account) {
+    account.client.closeQuestionTransport?.();
+    this.imapyKernel?.stopLibraryRefresh?.(account);
   }
 
   _notifyAvailability() {

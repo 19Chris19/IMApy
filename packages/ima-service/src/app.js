@@ -1145,6 +1145,7 @@ async function handleStreamingWebAgentAsk(context) {
     let sessionAnswerProfile = upstream.sessionAnswerProfile || '';
     const sourceKinds = [];
     let terminals = 0;
+    let refreshLibrary;
     let modelSelection; let kernelEvidence;
     const answerTextStream = createAnswerTextStream({ preserveCitations: !context.botContract, assistant: context.assistant });
     let rawAnswer = '';
@@ -1164,6 +1165,7 @@ async function handleStreamingWebAgentAsk(context) {
       ...(context.botContract ? { originalQuestion: question } : {}),
       question: upstreamQuestion,
       ...(context.modelSelection ? { modelSelection: context.modelSelection, sourceIntent, requestId, wireClientId: context.wireClientId, dispatchedTask: context.dispatchedTask, kernelScopeRef: context.kernelScopeRef,
+        onLibraryRefreshReady: start => { refreshLibrary = start; },
         onStructureDiagnostic: context.onStructureDiagnostic,
         onKernelCheckpoint: binding => context.onUpstreamBinding?.({ accountId, ...binding }) } : {}),
       signal,
@@ -1296,7 +1298,9 @@ async function handleStreamingWebAgentAsk(context) {
     writeSse(res, 'done', { searchSummary, conversationId, requestId, ...evidence, ...(!context.botContract ? { citationMap, suggestions, process, ...(modelSelection ? { modelSelection, ...kernelEvidence } : {}) } : {}) });
     observeExecution(context, 'complete', 'success');
 
-    return res.end();
+    const result = res.end();
+    refreshLibrary?.();
+    return result;
   } catch (error) {
     observeExecution(context, 'upstream_stream', 'failure', error);
     if (context.onAttemptError) return context.onAttemptError(error);
