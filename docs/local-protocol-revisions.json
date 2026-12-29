@@ -15,8 +15,8 @@
     {
       "file": "packages/ima-core/src/ima-web-protocol-client.js",
       "originalSha256": "420b09e44583ae4dd60b56eb1ec765a9baa88ec745e22361f5db25c27b1eac8a",
-      "currentSha256": "8b49f655b443237c84143dfc913a0bd6db2d41a6e235d0ea1f7386f79d0e56c8",
-      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration. Filter the official built-in model catalog per row while preserving model references and the catalog digest format; synthetic only. Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only. Reconcile a scoped pending attempt from exact read-only Session history. Synthetic only. Add scoped Session continuation and bounded redacted structure diagnostics. Synthetic only. Recognize proved scoped history fileContent and diagnose incompatible display card interiors without granting source evidence."
+      "currentSha256": "d83974292eb5d78483958271a92c38335bd748803e5dc49eb33b8c0ab98e447c",
+      "reason": "Apply the shared enum to unbound classifications and preserve unverified web evidence when unproved cards are omitted from source counts. Preserve scoped per-turn enhancement composition and restoration. Filter the official built-in model catalog per row while preserving model references and the catalog digest format; synthetic only. Accept the explicitly selected custom model type and preserve existing checkpoint and dispatch checks. Synthetic only. Reconcile a scoped pending attempt from exact read-only Session history. Synthetic only. Add scoped Session continuation and bounded redacted structure diagnostics. Synthetic only. Recognize proved scoped history fileContent and diagnose incompatible display card interiors without granting source evidence. Retain a minimal SDK-issued library receipt bound to the original lifetime, principal, and authentication headers. Validated with synthetic data."
     },
     {
       "file": "packages/ima-core/src/scoped-agent-checkpoint.js",

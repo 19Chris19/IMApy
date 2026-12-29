@@ -1049,8 +1049,8 @@
    "path": "src/imapy-kernel.js",
    "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
    "changed": true,
-   "sha256": "293f5e44707ded5afac73b32edea89632c303e0fb62a30adf07787dff32e454a",
-   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识；普通任务按官方默认模型选择及查询全部候选路线；保存和应用两个有顺序的兜底账号；实测账号在实际发出问答前保持启动间隔；支持网站任务调度和原 Session 续接的合成验收；网站默认模型状态和路由复用同一设备与模型条件；模型目录核对时间和状态变化通知；服务端回答清理、助手身份和问答发送证据；串行读取模型列表并记录失败原因、等待与恢复"
+   "sha256": "058d6cd6b0b14deacbfd87952854377946ebd231bbf8dceba369865c0ba51a3e",
+   "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识；普通任务按官方默认模型选择及查询全部候选路线；保存和应用两个有顺序的兜底账号；实测账号在实际发出问答前保持启动间隔；支持网站任务调度和原 Session 续接的合成验收；网站默认模型状态和路由复用同一设备与模型条件；模型目录核对时间和状态变化通知；服务端回答清理、助手身份和问答发送证据；串行读取模型列表并记录失败原因、等待与恢复；同账号同凭据世代短时复用 SDK 验证的知识库凭证，在使用后临期刷新"
   },
   {
    "path": "src/internal-ask-idempotency.js",
@@ -1426,8 +1426,8 @@
    "path": "test/bot-knowledge-imapy.test.js",
    "sourceSha256": "e99b46829b4ce636a96ffea0da0c3103f813610670f76faa71445ba53d12a8cc",
    "changed": true,
-   "sha256": "6a7dc217baae3730d643c59b2a02d7d7b2ef963b5795f6ff6631079a8098049d",
-   "reason": "兜底账号的网页问答、知识库资格或运维证据"
+   "sha256": "54077e69bafc1f2a7b1cf229b3bc2a6bdecce88410056443c7bcc4b3b9801fdc",
+   "reason": "兜底账号的网页问答、知识库资格或运维证据；合成验证撤权后库凭证命中只会带来一次被拒的提问"
   },
   {
    "path": "test/bot-mount.test.js",
@@ -1604,7 +1604,10 @@
   },
   {
    "path": "test/imapy-kernel.test.js",
-   "sourceSha256": "05b10a8d4db6686d55eeb3fabde2c9d08e0d886d4256c6f719b5758138e16d61"
+   "sourceSha256": "05b10a8d4db6686d55eeb3fabde2c9d08e0d886d4256c6f719b5758138e16d61",
+   "changed": true,
+   "sha256": "f6babf52b6afb5700746f270b28c028573957fd0fdf2a2ddf9b362147f9aad6f",
+   "reason": "合成验证知识库凭证复用、账号与凭据世代隔离、刷新和失效"
   },
   {
    "path": "test/internal-ask-idempotency.test.js",

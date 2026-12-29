@@ -26,6 +26,11 @@ const normalizedName = value => value.toLowerCase().replace(/[\s_-]/gu, '');
 const OFFICIAL_RETRY_MS = 10 * 60 * 1000;
 const CATALOG_QUESTION_GRACE_MS = 60_000;
 const CATALOG_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000];
+const LIBRARY_REFRESH_WINDOW_MS = 60_000;
+// A question may first reconcile its Session; the receipt must outlive that.
+const LIBRARY_USE_MARGIN_MS = 30_000;
+const LIBRARY_INVALIDATION = new Set(['ima_web_auth_denied', 'ima_web_library_not_in_catalog',
+  'model_knowledge_scope_mismatch', 'ima_web_session_invalid']);
 function catalogFailureReason(error) {
   switch (error.code) {
     case 'ima_web_auth_denied': return 'auth_rejected';
@@ -102,6 +107,7 @@ class ImapyKernel {
     this.deviceProvider = deviceProvider || (a => this.deviceContexts.get(a.principalFingerprint) || a.client.deviceInfo || null);
     this.protocolFactory = protocolFactory; this.catalogs = new Map(); this.inflight = new Map();
     this.catalogRequests = new WeakMap();
+    this.libraryReceipts = new WeakMap();
     this.policy = { defaultModelRef: '', allowedModelRefs: [], backups: [] };
     this.policyReady = true;
     this.refusedOfficial = new Map();
@@ -403,12 +409,14 @@ class ImapyKernel {
 
   startCatalogWarmup(hasQuestions) {
     if (!this.enabled || this.catalogWarmup) return;
+    this.libraryRefreshStopped = false;
     const read = this.catalogWarmup = { hasQuestions };
     read.unsubscribe = this.pool.onAvailability(() => this.scheduleCatalogWarmup());
     this.scheduleCatalogWarmup();
   }
 
   pauseCatalogWarmup(paused = true) {
+    if (paused) this.libraryRefresh?.abort();
     const read = this.catalogWarmup;
     if (!read) return;
     read.paused = paused;
@@ -419,6 +427,7 @@ class ImapyKernel {
   }
 
   stopCatalogWarmup() {
+    this.libraryRefreshStopped = true;
     this.pauseCatalogWarmup();
     this.catalogWarmup?.unsubscribe();
     this.catalogWarmup = null;
@@ -781,8 +790,55 @@ class ImapyKernel {
     return client.lookUpScopedAgentAnswer({ checkpoint, library, signal, reconcileTerminal: true });
   }
 
+  async refreshLibrary(a, entry) {
+    const { key, receipt } = entry;
+    const { knowledgeBaseId } = receipt;
+    const remaining = receipt.expiresAt - this.now();
+    const isCurrent = () => this.libraryReceipts.get(a) === entry && this.pool.accounts.includes(a) &&
+      this.key(a) === key && (a.knowledgeBaseId || a.client.knowledgeBaseId) === knowledgeBaseId;
+    if (this.libraryRefresh || this.libraryRefreshStopped || this.catalogWarmup?.paused || entry.refreshStarted ||
+        remaining <= 0 || remaining >= LIBRARY_REFRESH_WINDOW_MS || !isCurrent()) return;
+    const controller = this.libraryRefresh = new AbortController();
+    entry.refreshStarted = true;
+    let catalog;
+    try {
+      const client = this.protocolFactory({ headers: this.protocolHeaders(a),
+        principalFingerprint: protocolPrincipal(a.principalFingerprint), now: this.now,
+        fetchImpl: (url, request) => a.client._fetch(url, request) });
+      catalog = await client.listKnowledgeBases({ signal: controller.signal });
+      const selected = client.selectKnowledgeBase({ catalog, knowledgeBaseId });
+      if (!controller.signal.aborted && isCurrent()) {
+        entry.receipt = client.retainKnowledgeBaseSelection({ library: selected });
+        entry.refreshStarted = false;
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && error.code === 'ima_web_library_not_in_catalog' && catalog?.complete && isCurrent()) {
+        this.libraryReceipts.delete(a);
+      }
+    } finally {
+      this.libraryRefresh = null;
+    }
+  }
+
   async *stream(a, options) {
-    const requested = selection(options.modelSelection), key = this.key(a), signal = options.signal;
+    const key = this.key(a);
+    const old = this.libraryReceipts.get(a);
+    const libraryState = { entry: old?.key === key ? old : null, reused: false };
+    try {
+      yield* this.streamQuestion(a, options, key, libraryState);
+    } catch (error) {
+      const cancelled = options.signal?.aborted && options.signal.reason?.name !== 'TimeoutError';
+      if (!options.backupProbe && !cancelled && this.libraryReceipts.get(a) === libraryState.entry &&
+          (libraryState.reused || LIBRARY_INVALIDATION.has(error.cause?.code ?? error.code))) {
+        this.libraryReceipts.delete(a);
+      }
+      throw error;
+    }
+    if (libraryState.reused && !options.signal?.aborted) void this.refreshLibrary(a, libraryState.entry);
+  }
+
+  async *streamQuestion(a, options, key, libraryState) {
+    const requested = selection(options.modelSelection), signal = options.signal;
     const route = options.modelRoute || this.routes([a], requested, options.sourceIntent === 'web_requested', true)[0];
     if (!route || route.account !== a || route.key !== key) throw fault('model_selection_unavailable');
     const selected = { modelRef: route.modelRef, mode: requested.mode };
@@ -847,8 +903,25 @@ class ImapyKernel {
     await client.getModels({ signal });
     let library, libraryCatalog;
     try {
-      libraryCatalog = await client.listKnowledgeBases({ signal });
-      library = client.selectKnowledgeBase({ catalog: libraryCatalog, knowledgeBaseId });
+      const cachedLibrary = libraryState.entry;
+      if (!options.backupProbe && cachedLibrary && cachedLibrary.receipt.knowledgeBaseId === knowledgeBaseId &&
+          cachedLibrary.receipt.expiresAt > this.now() + LIBRARY_USE_MARGIN_MS) {
+        try { library = client.reuseKnowledgeBaseSelection({ receipt: cachedLibrary.receipt, knowledgeBaseId }); }
+        catch (error) {
+          if (!['ima_web_library_selection_unproved', 'ima_web_libraries_stale'].includes(error.code)) throw error;
+          this.libraryReceipts.delete(a);
+        }
+        libraryState.reused = Boolean(library);
+      }
+      if (!library) {
+        libraryCatalog = await client.listKnowledgeBases({ signal });
+        library = client.selectKnowledgeBase({ catalog: libraryCatalog, knowledgeBaseId });
+        if (!options.backupProbe && this.pool.accounts.includes(a) && this.key(a) === key &&
+            (a.knowledgeBaseId || a.client.knowledgeBaseId) === knowledgeBaseId) {
+          libraryState.entry = { key, receipt: client.retainKnowledgeBaseSelection({ library }) };
+          this.libraryReceipts.set(a, libraryState.entry);
+        }
+      }
       if (!options.backupProbe && a.knowledgeReady !== true) await this.pool.observeKnowledge?.(a, true, key);
 
     } catch (error) {
