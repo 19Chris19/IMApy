@@ -762,7 +762,7 @@
    "path": "src/admin-routes.js",
    "sourceSha256": "05bb1ab1d36a30957e12106c3a5e0bec3a013a0d662e2e79a96f865988a840f2",
    "changed": true,
-   "sha256": "80d691002a6dcfc4262b9cd325d17ccab53cfaafeff1eab7c55aa4d5dda58ba3",
+   "sha256": "ec0ca5cfb32e1641578de0f2b29e0ff0877d69d17a56d0b9795483c8eb5628c2",
    "reason": "开关打开时，删除账号一并删除它的设备信息；续期未确认只看标记，不写进账号库；接入只读管理看板及二维码禁缓存；接入时区参数；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；替换为有序兜底管理接口和指定账号试答；管理员容量实测 HTTP 接口；管理员服务历史接口；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -779,7 +779,7 @@
   {
    "path": "src/air/admin.js",
    "sourceSha256": "69c5e810c5538100f3d84374cac465b3f51da09b9bf54a3ee811b9a70910a8b5",
-   "sha256": "253804d49194204b2057538e6ebcda7e20089ea0015ad42730f7bf74f59a64a1",
+   "sha256": "cb985e8f1f8d05461b344a81b3486f4f096f2af9617626dc735ed5a88313faf8",
    "changed": true,
    "reason": "移除旧批量演练或七题验证，保留单题和回退兼容"
   },
@@ -1042,14 +1042,14 @@
    "path": "src/ima-web-agent-pool.js",
    "sourceSha256": "67a981ff88f20cb98993e347caf19e394d481e4b0e725c41d04348cc509e3703",
    "changed": true,
-   "sha256": "d7f89fc673ac626ef9d5f38f97a320bb82c7799e9c919641567d77542432605a",
+   "sha256": "24680fce23f6cd1b5919739e0ca818caef8135608e20142fc6581d898e01b987",
    "reason": "续期未确认的账号不再调度；模型范围调度、登录拒绝停派及账号健康证据；账号和任务双向查询及收据清理；兜底账号的网页问答、知识库资格或运维证据；提供按现有优先顺序排列的调度路线及指定路线名额；普通任务切换账号、明确区分休息和忙碌；按兜底顺序派题并保留一个实测名额；实测结果立即生效并保留全局容量限制；支持网站任务调度和原 Session 续接的合成验收；集中判断知识库和网站用途的账号状态；服务端回答清理、助手身份和问答发送证据；复用现有登录检查状态来处理模型列表鉴权失败"
   },
   {
    "path": "src/imapy-kernel.js",
    "sourceSha256": "06e9312f2111af1715749356d77f4ea47e4e8368935a717772174fbae4982784",
    "changed": true,
-   "sha256": "058d6cd6b0b14deacbfd87952854377946ebd231bbf8dceba369865c0ba51a3e",
+   "sha256": "a30396163c11e7430c240429b34d996f579766f7ffbb154b010998b7496fd2bb",
    "reason": "改用 packages/ima-core；设备文件读取移到 device-context-store.js，可在登录后重新读取；按当前官方模型解析开放范围与默认模型，兼容原策略；模型范围调度、登录拒绝停派及账号健康证据；兜底账号的网页问答、知识库资格或运维证据；原账号原 Session 查答及独立的提问标识；普通任务按官方默认模型选择及查询全部候选路线；保存和应用两个有顺序的兜底账号；实测账号在实际发出问答前保持启动间隔；支持网站任务调度和原 Session 续接的合成验收；网站默认模型状态和路由复用同一设备与模型条件；模型目录核对时间和状态变化通知；服务端回答清理、助手身份和问答发送证据；串行读取模型列表并记录失败原因、等待与恢复；同账号同凭据世代短时复用 SDK 验证的知识库凭证，在使用后临期刷新"
   },
   {
@@ -1307,7 +1307,7 @@
    "path": "test/air-admin-consent.test.js",
    "sourceSha256": "4797e448931261bd0ff7c8f71f5f280b61a42f4adfad5606d694c76733e25991",
    "changed": true,
-   "sha256": "eb82f5b0a4c4a89187592d4eb0963c9420e52552689b93c2af354f003611fa73",
+   "sha256": "fde3c74ac59f2194f04b54693ebce20ead2e77183220c68c7937c8d918132ad0",
    "reason": "Isolate account persistence failures and bind qualification to account identity and knowledge scope.；移除旧批量演练或七题验证，保留单题和回退兼容"
   },
   {
@@ -1606,7 +1606,7 @@
    "path": "test/imapy-kernel.test.js",
    "sourceSha256": "05b10a8d4db6686d55eeb3fabde2c9d08e0d886d4256c6f719b5758138e16d61",
    "changed": true,
-   "sha256": "f6babf52b6afb5700746f270b28c028573957fd0fdf2a2ddf9b362147f9aad6f",
+   "sha256": "b66a9d53409cee0ca4eaff2acbf124482cbbd64e56efad6ae1ad9389fe868ad7",
    "reason": "合成验证知识库凭证复用、账号与凭据世代隔离、刷新和失效"
   },
   {
@@ -1976,7 +1976,7 @@
   {
    "path": "test/data-round-trip.test.mjs",
    "reason": "与原服务的数据往返演练及当前版调度恢复；先确认崩溃前已发送的任务，再构造排队与取消；保留旧存档和不重发断言；使用原版验证新账号事件的回退兼容",
-   "sha256": "ada3656cfa2bd45a10005541359f9979843c5dc3c23c8fca2bf11e29fdaef454"
+   "sha256": "1900687322ee42dfd3065c9ab8a094aee2ec4088503a25f757eff3806fef6cdb"
   },
   {
    "path": "test-support/crash-point.cjs",
@@ -2089,7 +2089,7 @@
    "path": "src/admin-board.js",
    "reason": "只读管理看板与持久任务索引；加入双兜底状态、实测限额及调度结局统计；使用持久任务和实测证据计算容量看板；账号能力和近 24 小时区间；管理页网站检查加入模型列表结果和重试时间",
    "changed": true,
-   "sha256": "a03bf1e7741133c0eb8431334f9a00c3ba0670c8c8c2acf1d39396b2dbbb045d"
+   "sha256": "73decef19dbf9ef739cc7ce1715fe3e555d7d27d06869c68016f9ee2df947c98"
   },
   {
    "path": "test/admin-board.test.js",
@@ -2203,7 +2203,7 @@
    "path": "src/trail.js",
    "reason": "账号和任务双向查询及收据清理；按所有尝试账号查询并显示补救路径；按时间合并账号和全局变更",
    "changed": true,
-   "sha256": "ed375f8d1fbdfe2fc598af271fb025533fefb49e2fdc43c76ba104f1f62d35b0"
+   "sha256": "245fc6d34efaec77b9fcae90a1a3ff6e8b69dc8d9e8299da1f063909167b6047"
   },
   {
    "path": "test/durable-qa-capacity.test.js",
@@ -2212,7 +2212,7 @@
   {
    "path": "test/trail.test.js",
    "reason": "账号和任务双向查询、收据清理及保留时的登录拒绝归因；验证新事件、原因和账号隔离",
-   "sha256": "101754b8535893055a7317423093f450bd7cb0a291b0f796de78df548809c873"
+   "sha256": "ee5e4766d8eead52aa4e99d8773ba174d0cff0363f90827d5783424a13e93a6b"
   },
   {
    "path": "docs/TRAIL.md",
@@ -2274,12 +2274,12 @@
   {
    "path": "src/service-health-history.js",
    "reason": "核心记录的服务状态和运行区间",
-   "sha256": "64c467a0138a30a7c7a76655cf8912891bf0d6543532a89474dab1219f187bc6"
+   "sha256": "7af09c289a45f1886a0249e9dcc38b9816b476258b1eaa410452722832ba102b"
   },
   {
    "path": "test/health-history.test.mjs",
    "reason": "合成服务历史、回执及容量验收；验证模型列表事件归档与网站实际恢复",
-   "sha256": "83f889a6751f760dbd27dfc605572a91f586e92fb7150a25fda94277c90e7e32"
+   "sha256": "ef6b6515d73b5603ead579ed233eacad46a66eb8e5ee9a34b6b182fce7d77dea"
   },
   {
    "path": "test/website-catalog-warmup.test.mjs",

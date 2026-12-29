@@ -80,7 +80,7 @@
     conversation_not_found: '找不到这段对话', idempotency_conflict: '同一个请求编号发了不同的问题', maintenance_exercise: '正在做检修测试',
     queue_wait_timeout: '排队太久，没有等到账号', ima_web_auth_denied: '登录被 IMA 拒绝', upstream_auth: '登录被 IMA 拒绝',
     ima_web_dispatch_uncertain: '发给 IMA 时断开，不知道有没有收到', ima_web_restore_history_unproved: '接不上之前的对话',
-    ima_web_model_unavailable: 'IMA 暂时不能用这个模型', upstream_quota: 'IMA 提示额度用完', openapi_quota_exceeded: 'IMA 提示额度用完',
+    ima_web_model_unavailable: 'IMA 暂时不能用这个模型', upstream_quota: '这个模型暂时用不了，稍后自动再试', openapi_quota_exceeded: 'IMA 提示额度用完',
     upstream_temporary: 'IMA 暂时出错', upstream_upstream_service: 'IMA 暂时出错', upstream_failed: 'IMA 没有答成', upstream_rejected: 'IMA 拒绝了这个问题',
     upstream_bad_request: 'IMA 不接受这个提问', upstream_headers_timeout: '等 IMA 回应超时', upstream_idle_timeout: 'IMA 答到一半没有动静了',
     upstream_connection_interrupted: '回答中途断开', upstream_empty_answer: 'IMA 返回了空回答',
