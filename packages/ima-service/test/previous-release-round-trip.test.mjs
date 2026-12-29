@@ -14,7 +14,61 @@ import { CORE, fakeGitHub, installArchive, managed } from '../test-support/manag
 const require = createRequire(import.meta.url);
 const previous = process.env.IMA_PREVIOUS_SERVICE_ROOT && fs.realpathSync(process.env.IMA_PREVIOUS_SERVICE_ROOT);
 const { version, data } = require('../module.json');
+const { DurableQATaskStore, readTaskRecord } = require('../src/durable-qa-store');
 const internal = '/internal/provider-a/tasks';
+
+test('the previous release resumes a held task with a diagnostic reason in its journal', {
+  skip: !previous && '没有提供 IMA_PREVIOUS_SERVICE_ROOT', timeout: 90_000,
+}, async t => {
+  const fixture = await createState(t, { settings: { IMA_QA_LISTEN_ADDRESS: '127.0.0.1',
+    IMA_WEB_AGENT_WEB_MODE: 'knowledge_agent' } });
+  const preload = path.join(fixture.control, 'rate-limit.cjs');
+  fs.writeFileSync(preload, `
+    const { IMAWebAgentClient } = require(require('node:path').join(process.env.SYNTHETIC_SERVICE_ROOT, 'src/ima-web-agent-client.js'));
+    const fetch = IMAWebAgentClient.prototype._fetch;
+    IMAWebAgentClient.prototype._fetch = function (url, options) {
+      if (new URL(url).pathname.endsWith('/assistant/qa')) return Promise.resolve(new Response(null, { status: 429 }));
+      return fetch.call(this, url, options);
+    };
+  `);
+  const current = await startService(fixture, { preloads: [preload] });
+  assert.ok(current.line, current.output());
+  const catalog = await current.api('/api/admin/model-policy/refresh', { token: TOKENS.admin, body: {} });
+  const [modelRef] = JSON.stringify(catalog.value).match(/(?<="modelRef":")[a-f0-9]{64}/u);
+  assert.equal((await current.api('/api/admin/model-policy', { token: TOKENS.admin, method: 'PUT',
+    body: { defaultModelRef: modelRef, allowedModelRefs: [modelRef] } })).status, 200);
+  const cid = await current.conversation();
+  const question = 'Synthetic held question to resume after rollback';
+  const fields = { modelSelection: { modelRef, mode: 'quick' }, answerRestart: true };
+  const submitted = await current.submit(cid, question, fields);
+  assert.equal(submitted.status, 202, JSON.stringify(submitted.value));
+  const id = submitted.value.task.id;
+  await until(async () => (await current.task(id)).value.task?.heldAt, 'task held after first send');
+  const directory = path.join(fixture.state, 'conversations.json.tasks');
+  const file = path.join(directory, id + '.json');
+  const written = readTaskRecord(file);
+  assert.equal(written.attempts.length, 1);
+  assert.equal(written.attempts[0].reasonCode, 'rate_limited');
+  assert.ok(written.attempts[0].sentAt);
+  assert.deepEqual(await current.kill('SIGTERM'), { code: 0, signal: null });
+
+  // Advance the existing hold deadline on this private fixture without waiting 30 seconds.
+  const store = new DurableQATaskStore({ directory });
+  try { store.update(id, task => { task.held.nextAt = Date.now() - 1; }); }
+  finally { store.close(); }
+
+  const rollback = await startService(fixture, { serviceRoot: previous });
+  assert.ok(rollback.line, rollback.output());
+  const completed = await rollback.finished(id);
+  assert.equal(completed.task.status, 'succeeded', JSON.stringify(completed.task));
+  assert.equal(readTaskRecord(file).attempts[0].reasonCode, 'rate_limited');
+  const replay = await rollback.submit(cid, question, { ...fields, key: submitted.key });
+  assert.equal(replay.status, 200, JSON.stringify(replay.value));
+  assert.equal(replay.value.task.id, id);
+  assert.equal(fixture.questions().filter(row => row.question.includes(question)).length, 1);
+  assert.equal(readTaskRecord(file).attempts.filter(row => row.sentAt != null).length, 2);
+  assert.deepEqual(await rollback.kill('SIGTERM'), { code: 0, signal: null });
+});
 
 function previousArchive(t, source) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'imapy-previous-package-'));

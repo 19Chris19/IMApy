@@ -3,7 +3,7 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { iso, identifier } = require('./account-history');
 const { STEPS, TROUBLES } = require('../../ima-dispatch');
-const { safeTaskFailureReason } = require('./durable-qa-failure');
+const { safeTaskFailureReason, safeDispatchReason } = require('./durable-qa-failure');
 
 const taskContext = new AsyncLocalStorage();
 const accountOf = task => task.accountId || task.upstreamBinding?.accountId || task.pairReceipt?.accountId || null;
@@ -29,6 +29,20 @@ const webOf = task => task.eventsExpired ? task.trailWeb ?? null : task.input.so
 function invalid() { return Object.assign(new Error('invalid_trail_query'), { statusCode: 400 }); }
 const statusGroup = status => ACTIVE.has(status) ? 'active' : status === 'succeeded' ? 'succeeded' : 'failed';
 const ORDER = (a, b) => b.receivedAt.localeCompare(a.receivedAt) || b.taskId.localeCompare(a.taskId);
+
+function dispatchAttempts(task) {
+  return (task.attempts || []).filter(row => Object.hasOwn(STEPS, row.step) &&
+    ['official', 'backup'].includes(row.kind) && identifier(row.accountId)).map(row => ({
+    step: row.step, kind: row.kind, accountId: row.accountId, at: iso(row.at),
+    sentAt: iso(row.sentAt), endedAt: iso(row.endedAt), trouble: Object.hasOwn(TROUBLES, row.trouble) ? row.trouble : null,
+    reasonCode: row.trouble === 'limited' ? 'rate_limited' : safeDispatchReason(row.reasonCode) || safeDispatchReason(row.reason),
+    ...(row.structureDiagnostic ? { structureDiagnostic: row.structureDiagnostic } : {}),
+    lookup: ['answered', 'generating', 'failed', 'missing', 'unreachable'].includes(row.lookup?.result)
+      ? { at: iso(row.lookup.at), result: row.lookup.result,
+        ...(row.lookup.structureDiagnostic ? { structureDiagnostic: row.lookup.structureDiagnostic } : {}) } : null,
+  }));
+}
+
 function position(rows, compare, value) {
   let low = 0, high = rows.length;
   while (low < high) {
@@ -82,15 +96,7 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
     const trace = task.trace;
     const ref = modelRefOf(task);
     const outcome = answerOutcome(task);
-    const attempts = (task.attempts || []).filter(row => Object.hasOwn(STEPS, row.step) &&
-      ['official', 'backup'].includes(row.kind) && identifier(row.accountId)).map(row => ({
-      step: row.step, kind: row.kind, accountId: row.accountId, at: iso(row.at),
-      sentAt: iso(row.sentAt), endedAt: iso(row.endedAt), trouble: Object.hasOwn(TROUBLES, row.trouble) ? row.trouble : null,
-      ...(row.structureDiagnostic ? { structureDiagnostic: row.structureDiagnostic } : {}),
-      lookup: ['answered', 'generating', 'failed', 'missing', 'unreachable'].includes(row.lookup?.result)
-        ? { at: iso(row.lookup.at), result: row.lookup.result,
-          ...(row.lookup.structureDiagnostic ? { structureDiagnostic: row.lookup.structureDiagnostic } : {}) } : null,
-    }));
+    const attempts = dispatchAttempts(task);
     const row = { taskId: id, conversationId: conversationOf(task), application: task.applicationKey || task.scope,
       internal: task.scope === 'internal', model: /^[a-f0-9]{64}$/u.test(ref || '') ? { ref, name: null } : null,
       web: webOf(task), backup: backupOf(task), status: task.status, reason: reasonOf(trace.terminalReason),
@@ -191,5 +197,5 @@ function createTrail({ store, history, models = () => [], now = Date.now }) {
   };
 }
 
-module.exports = { createTrail, taskContext, accountOf, reasonOf, backupOf, answerOutcome };
+module.exports = { createTrail, taskContext, accountOf, reasonOf, backupOf, answerOutcome, dispatchAttempts };
 

@@ -7,9 +7,10 @@ function registerAirAdminRoutes(app, { config, accountDirectory, manager, polici
   const auth = createAdminAuthMiddleware(config.security?.adminToken);
   app.use('/api/admin/bootstrap', auth, (_req, res, next) => {
     const json = res.json.bind(res);
+    const requestsPerTarget = 1;
     res.json = body => json({ ...body, qualification: manager.getBootstrap(),
       enrollment: { ...body.enrollment,
-        qualification: { required: true, automatic: true, requestsPerTarget: 1 } } });
+        qualification: { required: true, automatic: true, requestsPerTarget, authorizedRequestCount: requestsPerTarget } } });
     next();
   });
   const route = (method, path, fn) => app[method](path, auth, async (req, res) => {

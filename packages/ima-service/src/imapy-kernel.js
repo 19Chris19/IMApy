@@ -538,24 +538,27 @@ class ImapyKernel {
   officialRef(a, ref) {
     return JSON.stringify([a.id, this.key(a), ref]);
   }
-  refused(a, ref) {
+  refusal(a, ref) {
     const key = this.officialRef(a, ref);
-    const until = this.refusedOfficial.get(key);
-    if (until > this.now()) return true;
-    if (until !== undefined) this.refusedOfficial.delete(key);
-    return false;
+    const refusal = this.refusedOfficial.get(key);
+    if (refusal?.until > this.now()) return refusal;
+    if (refusal) this.refusedOfficial.delete(key);
+    return null;
+  }
+  refused(a, ref) {
+    return this.refusal(a, ref) !== null;
   }
   nextOfficialRetry() {
     let next = Infinity;
-    for (const until of this.refusedOfficial.values()) if (until > this.now()) next = Math.min(next, until);
+    for (const { until } of this.refusedOfficial.values()) if (until > this.now()) next = Math.min(next, until);
     return next;
   }
-  noteOfficial(route, a, rejected) {
+  noteOfficial(route, a, rejected, reasonCode = null) {
     if (route.key !== this.key(a)) return;
     const key = this.officialRef(a, route.modelRef);
     const wasRefused = this.refused(a, route.modelRef);
-    for (const [key, until] of this.refusedOfficial) if (until <= this.now()) this.refusedOfficial.delete(key);
-    if (rejected) this.refusedOfficial.set(key, this.now() + OFFICIAL_RETRY_MS);
+    for (const [key, refusal] of this.refusedOfficial) if (refusal.until <= this.now()) this.refusedOfficial.delete(key);
+    if (rejected) this.refusedOfficial.set(key, { until: this.now() + OFFICIAL_RETRY_MS, reasonCode });
     else this.refusedOfficial.delete(key);
     if (wasRefused !== rejected) this.onHealthChange?.();
   }
@@ -584,8 +587,8 @@ class ImapyKernel {
     const official = catalog.models.find(model => model.modelRef === officialRef);
     const custom = standby && catalog.customModels?.find(model => model.modelRef === standby.modelRef);
     const candidates = [];
-    const refused = matches(official) && this.refused(account, officialRef);
-    if (matches(official) && !refused && (!route || !route.backup && route.modelRef === officialRef)) {
+    const refusal = matches(official) && this.refusal(account, officialRef);
+    if (matches(official) && !refusal && (!route || !route.backup && route.modelRef === officialRef)) {
       candidates.push({ account, modelRef: officialRef, publicRef, covered: isCovered,
         name: isCovered ? backup.coversName : official.name, backup: false, web, key: this.key(account) });
     }
@@ -593,7 +596,8 @@ class ImapyKernel {
       candidates.push({ account, modelRef: custom.modelRef, publicRef, name: backup.coversName,
         backup: true, web, key: this.key(account) });
     }
-    if (!candidates.length) return denied(refused ? 'model_refused' : 'model_unavailable');
+    if (!candidates.length) return refusal ? { ...denied('model_refused'),
+      reasonCode: refusal.reasonCode, retryAt: new Date(refusal.until).toISOString() } : denied('model_unavailable');
     collectRoutes?.(candidates);
     return { ok: true, reason: null };
   }

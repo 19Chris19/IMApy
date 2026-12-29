@@ -27,8 +27,8 @@
 | `unknown_outcome` | 断线 | 不知道答没答完，先回原 Session 查。查到就直接给用户，查不到再换一个 Session 重问。 | `look_up` → `new_session` → `other_account` → `backup` → `hold` |
 | `session_lost` | Session 失效 | 账号没有问题，在同一个账号里开个新 Session，带上最近几轮接着答。 | `new_session` → `other_account` → `backup` → `hold` |
 | `limited` | 限流 | 是账号被限了，换 Session 没用。让它歇一会儿，直接换别的账号。 | `other_account` → `backup` → `hold` |
-| `account_unfit` | 登录失效 | 这个账号先停下，换别的账号答，并提醒你扫码。 | `other_account` → `backup` → `hold` |
-| `model_gone` | 额度用完 | 官方模型在这个账号上用不了，先找别的官方账号，都不行再用兜底。 | `other_account` → `backup` → `hold` |
+| `account_unfit` | 账号用不了 | 这次先换别的账号答。账号需要怎么处理，要看具体原因。 | `other_account` → `backup` → `hold` |
+| `model_gone` | 模型用不了 | 当前线路的模型用不了，先找别的官方账号，都不行再用兜底。 | `other_account` → `backup` → `hold` |
 | `ima_error` | IMA 临时出错 | 先换一个 Session 再试一次，还不行就换账号。 | `new_session` → `other_account` → `backup` → `hold` |
 | `refused` | IMA 拒答 | 换谁答都一样，所以不重试，直接把原因告诉用户。 | 直接结束 |
 
@@ -45,7 +45,7 @@
 
 `classify` 先识别 HTTP 401、403、429 和 5xx，再识别结束码 1402 和 429，接着匹配错误码。其他非零整数结束码归为 `ima_error`。其余错误按是否已经发到提问接口，归为 `unknown_outcome` 或 `ima_error`。断线或空答案也按这条规则处理。
 
-同一个问题跨轮最多发送两次，查答案和发送前失败不计入。发送前失败的同一账号、类型和 Session 方式，本轮只试一次。限流或登录失效会排除该账号的两条路线，模型额度用完只排除出错路线。起点优先官方路线，官方还有名额在忙时也先等它。换新 Session 时，最近 3 轮、最多 6000 字符的上下文由调用方提供。
+同一个问题跨轮最多发送两次，查答案和发送前失败不计入。发送前失败的同一账号、类型和 Session 方式，本轮只试一次。限流或账号用不了会排除该账号的两条路线，模型用不了只排除出错路线。起点优先官方路线，官方还有名额在忙时也先等它。换新 Session 时，最近 3 轮、最多 6000 字符的上下文由调用方提供。
 
 ## 五种动作
 

@@ -30,6 +30,25 @@ async function drain(f,opts={}){let binding=opts.binding||{},events=[];for await
 const libraryReads = f => f.u.calls.filter(call => call.pathname.endsWith('/get_knowledge_base_list')).length;
 const questionsSent = f => f.u.calls.filter(call => call.pathname.endsWith('/qa')).length;
 
+test('a current official model refusal has its own reason and expires without expiring login', async t => {
+  let now = Date.UTC(2026, 0, 1);
+  const f = await fixture(t, {}, () => now);
+  const [route] = f.kernel.routes([f.a], f.modelSelection, false);
+  const status = () => f.kernel.websiteEligibility(f.a, { modelSelection: f.modelSelection });
+  assert.equal(status().ok, true);
+  f.kernel.noteOfficial(route, f.a, true, 'ima_web_model_unavailable');
+  assert.deepEqual(status(), { ok: false, reason: 'model_refused', reasonCode: 'ima_web_model_unavailable',
+    retryAt: new Date(now + 10 * 60_000).toISOString() });
+  assert.equal(f.kernel.routes([f.a], f.modelSelection, false).length, 0);
+  assert.equal(f.a.loginFailed, undefined);
+  now += 10 * 60_000 - 1;
+  assert.equal(status().ok, false);
+  now++;
+  assert.equal(status().reasonCode, undefined);
+  assert.equal(f.kernel.routes([f.a], f.modelSelection, false, true).length, 1);
+  assert.equal(questionsSent(f), 0);
+});
+
 test('a second new conversation reuses the same account library proof and opens its own session', async t => {
  const f = await fixture(t);
  const first = await drain(f);
@@ -248,7 +267,20 @@ test('idle catalog expiry keeps known account capacity while dispatch revalidate
 });
 test('directory caches for five minutes and merges same-account reads',async t=>{const f=await fixture(t);await Promise.all(Array.from({length:8},()=>f.kernel.catalog(f.a)));assert.equal(f.u.calls.filter(x=>x.pathname.endsWith('get_models')).length,1);const cap=await f.kernel.capabilities();assert.equal(cap.defaultSelection.mode,'quick');assert.ok(cap.models.length);assert.equal(JSON.stringify(cap).includes('SYNTHETIC_COOKIE'),false);});
 test('admin policy is private and reloads without upstream requests',async t=>{const f=await fixture(t);assert.equal(fs.statSync(path.join(f.dir,'policy.json')).mode&0o777,0o600);const fresh=new ImapyKernel({pool:f.pool,enabled:true,policyPath:path.join(f.dir,'policy.json')});assert.equal(fresh.policy.defaultModelRef,f.model.modelRef);assert.equal(fresh.catalogs.size,0);});
-test('missing device context and unsupported modes fail closed',async t=>{const f=await fixture(t);delete f.a.client.deviceInfo;assert.equal(f.kernel.supports(f.a,f.modelSelection,false),false);assert.ok((await f.kernel.capabilities()).unavailableReasons.includes('device_context_missing'));await assert.rejects(()=>drain(f),{code:'model_selection_unavailable'});assert.equal(f.u.sessions.size,0);});
+test('missing device context fails closed until the matching device is back', async t => {
+  const f = await fixture(t);
+  const device = f.a.client.deviceInfo;
+  delete f.a.client.deviceInfo;
+  assert.equal(f.kernel.supports(f.a, f.modelSelection, false), false);
+  assert.ok((await f.kernel.capabilities()).unavailableReasons.includes('device_context_missing'));
+  await assert.rejects(() => drain(f), { code: 'model_selection_unavailable' });
+  assert.equal(f.u.sessions.size, 0);
+  assert.equal(questionsSent(f), 0);
+  f.a.client.deviceInfo = device;
+  assert.equal(f.kernel.supports(f.a, f.modelSelection, false), true);
+  assert.equal((await drain(f)).events.filter(event => event.type === 'done').length, 1);
+  assert.equal(questionsSent(f), 1);
+});
 test('legacy session selection is refused without modifying it',async t=>{const f=await fixture(t);assert.throws(()=>f.kernel.validateRequest(f.modelSelection,{accountId:f.a.id,sessionId:'legacy'},false),{code:'legacy_session_model_selection_unavailable'});assert.equal((await f.kernel.capabilities({upstream:{sessionId:'legacy'}})).legacy,true);});
 test('real protocol first turn, restart, mode and model switch preserve session',async t=>{const f=await fixture(t);const one=await drain(f);assert.equal(one.events.filter(e=>e.type==='done').length,1);assert.equal(one.binding.kernelCheckpoint.attempts[0].status,'succeeded');
  const replacement=new ImapyKernel({pool:f.pool,enabled:true,policyPath:path.join(f.dir,'policy.json')});f.kernel=replacement;await f.kernel.capabilities();

@@ -2,6 +2,7 @@ const { createHash } = require('node:crypto');
 const { normalizeElasticScheduling, ElasticAccountScheduler } = require('./elastic-account-scheduler');
 const { KERNEL_MODE, accountDescriptor } = require('./elastic-validation');
 const { IMAWebAgentClient } = require('./ima-web-agent-client');
+const { dispatchReason } = require('./durable-qa-failure');
 const {
   classifyAccountHealthError,
   createAccountHealthError,
@@ -452,7 +453,7 @@ class IMAWebAgentPool {
           const rateLimited = error.httpStatus === 429 || error.completionCode === 429;
           const refused = (route?.covered || (options.dispatchedTask && !route?.backup)) && sent && !hasAnswer && !rateLimited &&
             ['upstream_quota', 'ima_web_model_unavailable'].includes(error.code);
-          if (refused) this.imapyKernel.noteOfficial(route, account, true);
+          if (refused) this.imapyKernel.noteOfficial(route, account, true, dispatchReason(error));
           const protectBackup = refused && this.backupOrder().includes(account.id);
           const reason = rateLimited ? 'rate_limited' : kernelCongestionReason(error);
           if (!protectBackup && reason && (rateLimited || !route?.backup)) {

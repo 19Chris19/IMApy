@@ -34,6 +34,7 @@ function checkShape(value, range, count, step) {
     }
     const measured = project(row, 'up') + project(row, 'partial') + project(row, 'down');
     assert.equal(row.uptime, measured ? (project(row, 'up') + project(row, 'partial')) / measured : null);
+    assert.equal(row.partialShare, measured ? project(row, 'partial') / measured : null);
   }
 }
 
@@ -289,6 +290,8 @@ test('minute history covers changes, cutoffs, corrupt records and clocks moving 
   await history.record(status('up'));
   const cell = () => history.summary('24h').rows[0].cells.at(-1);
   assert.deepEqual(states.map(name => cell()[name]), [1, 1, 1, 1, 11]);
+  assert.equal(history.summary('24h').rows[0].uptime, 2 / 3);
+  assert.equal(history.summary('24h').rows[0].partialShare, 1 / 3);
   at -= minute;
   await history.record(status('up'));
   assert.equal(cell().maintenance, 0, 'the clock rollback masks the repeated time');

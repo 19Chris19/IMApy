@@ -369,3 +369,86 @@ test('dispatch board bins only completed outcomes across seven board-local dates
     steps: require('../../ima-dispatch').STEPS, troubles: require('../../ima-dispatch').TROUBLES, limits: require('../../ima-dispatch').LIMITS,
   });
 });
+
+test('admission distinguishes the two channels and a failure to save blocks both', () => {
+  const f = fixture({ states: ['unconfirmed', 'unconfirmed'] });
+  f.askQueue.stats = () => ({ maxConcurrent: 3, activeRequests: 1, queuedRequests: 2 });
+  f.webReadiness.snapshot = () => ({ scopes: { website: { accounts: 1, capacity: 2 } } });
+  f.airPolicyCapacity = {
+    accounts: () => f.pool.accounts,
+    eligible: (_account, policy) => policy === 'knowledge_agent',
+  };
+  f.pool.accountCapacity = () => 1;
+  const view = createAdminBoard(f);
+  assert.deepEqual(view().admission, {
+    state: 'attention', canAccept: true, reasons: ['accounts_need_attention'], shared: true, slots: 3,
+    website: { accounts: 1, slots: 2 }, bot: { accounts: 2, slots: 2 },
+    busy: 1, free: 2, queued: 2, held: 0,
+  });
+  f.durableTasks.store.available = false;
+  assert.equal(view().admission.canAccept, false);
+  assert.equal(view().service.state, 'down');
+  assert.deepEqual(view().admission.reasons, ['persistence_unavailable']);
+  assert.deepEqual(view().admission.website, { accounts: 0, slots: 0 });
+  assert.deepEqual(view().admission.bot, { accounts: 0, slots: 0 });
+  assert.equal(view().admission.queued, null);
+  f.durableTasks.store.available = true;
+  f.accountDirectory.persistenceReady = false;
+  assert.equal(view().admission.canAccept, false);
+  assert.equal(view().service.state, 'down');
+});
+
+test('account reasons describe current restrictions separately from timed dispatch history', () => {
+  const f = fixture({ states: ['available', 'disabled', 'needs_login', 'needs_login', 'available', 'disabled'] });
+  const [first, disabled, rejected, uncertain, missingDevice, legacy] = f.pool.accounts;
+  f.enrollmentManager = {};
+  disabled.disabled = true;
+  rejected.health = { last_check_code: 'auth_rejected' };
+  uncertain.health = { last_check_code: 'refresh_unconfirmed' };
+  legacy.disabled = true;
+  legacy.disabledReason = 'knowledge_base_unavailable';
+  f.kernel = { enabled: true, device: a => a !== missingDevice, accountStatus: () => ({ ready: true }),
+    websiteEligibility: a => a === missingDevice ? { ok: false, reason: 'device_context_missing' } : { ok: true, reason: null } };
+  f.deviceBackfill = { status: () => ({ failureReason: 'save_failed' }) };
+  const at = new Date(midnight).toISOString();
+  f.durableTasks.store.save({ id: 'synthetic-rescued', status: 'succeeded', trace: { terminalAt: midnight },
+    input: { question: secret }, attempts: [
+      { step: 'first_ask', kind: 'official', accountId: first.id, at: midnight - 1000, endedAt: midnight,
+        trouble: 'account_unfit', reason: 'execution_failed', reasonCode: 'ima_web_library_not_in_catalog' },
+      { step: 'other_account', kind: 'official', accountId: missingDevice.id, at: midnight, sentAt: midnight, endedAt: midnight },
+    ] });
+  const board = createAdminBoard(f)();
+  const [recovered, off, denied, unknown, device, oldOff] = board.accounts;
+  assert.equal(recovered.reasonCode, null);
+  assert.deepEqual(recovered.lastDispatchFailure, { at, reasonCode: 'ima_web_library_not_in_catalog' });
+  assert.equal(board.dispatch.recent[0].attempts[0].reasonCode, recovered.lastDispatchFailure.reasonCode);
+  assert.equal(board.dispatch.recent[0].attempts[0].sentAt, null);
+  assert.equal(board.dispatch.recent[0].sendsRemaining, 1);
+  assert.equal(off.reasonCode, 'account_disabled_no_reason');
+  assert.equal(off.checks.knowledge.reason, 'account_disabled');
+  assert.deepEqual(off.actions.slice(0, 2), ['check', 'enable']);
+  assert.equal(off.actions.at(-1), 'scan');
+  assert.equal(denied.reasonCode, 'auth_rejected');
+  assert.equal(denied.actions[0], 'scan');
+  assert.equal(unknown.reasonCode, 'refresh_unconfirmed');
+  assert.equal(unknown.actions.at(-1), 'scan');
+  assert.equal(device.reasonCode, 'device_context_missing');
+  assert.equal(device.actions[0], 'scan');
+  assert.equal(oldOff.reasonCode, 'knowledge_base_unavailable');
+  assert.equal(oldOff.actions[0], 'enable');
+  assert.doesNotMatch(JSON.stringify(board), new RegExp(secret));
+});
+
+test('storage and maintenance are shared admission gates even with ready accounts', () => {
+  const f = fixture();
+  const lifecycle = { storageReady: () => false, draining: false };
+  f.lifecycle = lifecycle;
+  const view = createAdminBoard(f);
+  assert.equal(view().admission.canAccept, false);
+  assert.deepEqual(view().admission.reasons, ['persistence_unavailable']);
+  f.lifecycle.storageReady = () => true;
+  assert.equal(view().admission.canAccept, true);
+  lifecycle.draining = true;
+  assert.equal(view().admission.canAccept, false);
+  assert.deepEqual(view().admission.reasons, ['maintenance_active']);
+});

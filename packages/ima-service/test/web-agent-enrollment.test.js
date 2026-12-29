@@ -677,6 +677,80 @@ test('QR re-login replaces the original slot only after the same IMA identity ve
   assert.equal(poolCalls.length, 1);
 });
 
+test('Air bootstrap budget reaches both enrollment routes and allows one basic probe per new proof', async t => {
+  const express = require('express');
+  const { AsyncAccountDirectory } = require('../src/async-account-directory');
+  const { registerAdminRoutes } = require('../src/admin-routes');
+  const { registerAirAdminRoutes } = require('../src/air/admin');
+  const { createAirEnrollmentHooks } = require('../src/air/enrollment-hooks');
+  const { KnowledgeAgentQualificationManager, KnowledgeAgentQualificationReportStore } =
+    require('../src/air/knowledge-agent-qualification-job');
+  const requests = [];
+  const dir = makeTempDirectory();
+  const accountDirectory = await new AsyncAccountDirectory({ air: true, storePath: path.join(dir, 'accounts.json'),
+    keyPath: path.join(dir, 'accounts.key') }).initialize();
+  const { manager, state, tempDir } = makeManager({ accountDirectory });
+  t.after(async () => {
+    await manager.shutdown();
+    await accountDirectory.close();
+    for (const folder of [dir, tempDir]) fs.rmSync(folder, { recursive: true, force: true });
+  });
+  await accountDirectory.upsertCapturedAccount({ id: 'old-slot', name: 'Old synthetic slot', knowledgeBaseId: 'web-kb-id',
+    headers: syntheticAuth('synthetic-old').headers });
+  const qualification = new KnowledgeAgentQualificationManager({ accountDirectory, pool: manager.pool,
+    basicRunner: async ({ account, onRequest, beforeRequest }) => {
+      beforeRequest();
+      onRequest();
+      requests.push(account.id);
+      return { passed: true, requests: 1, terminals: 1, passedModes: 1,
+        knowledgeSources: 1, webSources: 0, unknownSources: 0, totalMs: 1 };
+    },
+    questionBank: { knowledge: 'Synthetic probe' },
+    reportStore: new KnowledgeAgentQualificationReportStore({ persist: false }),
+  });
+  Object.assign(manager, createAirEnrollmentHooks(qualification));
+  const app = express();
+  app.use(express.json());
+  const config = { webAgent: { sharedKnowledgeBaseId: 'web-kb-id' }, security: { adminToken: 'synthetic-enrollment' } };
+  registerAirAdminRoutes(app, { config, accountDirectory, manager: qualification });
+  registerAdminRoutes(app, { config, accountDirectory, enrollmentManager: manager });
+  const server = await new Promise(resolve => {
+    const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+  const api = async (route, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/${route}`, {
+      method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(2000),
+      headers: { authorization: 'Bearer synthetic-enrollment', 'content-type': 'application/json' },
+      ...(body && { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, value: await response.json() };
+  };
+  const { value: boot } = await api('bootstrap');
+  const budget = boot.enrollment.qualification.authorizedRequestCount;
+  assert.equal(budget, 1);
+  const invalid = await api('enrollments', { matchExistingAccount: true, reactivateMatchedAccount: true,
+    confirmQualification: true, authorizedRequestCount: budget + 1 });
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(requests, []);
+  async function enroll(fields, identity) {
+    state.auth = state.wake = null;
+    const response = await api('enrollments', { ...fields, confirmQualification: true, authorizedRequestCount: budget });
+    assert.equal(response.status, 201, JSON.stringify(response.value));
+    const id = response.value.enrollment.taskId;
+    await waitFor(() => Boolean(state.wake));
+    state.auth = syntheticAuth(identity);
+    state.wake();
+    await waitFor(() => ['completed', 'failed'].includes(manager.get(id).state));
+    assert.equal(manager.get(id).state, 'completed', JSON.stringify(manager.get(id)));
+    return manager.get(id).account.id;
+  }
+  const added = await enroll({ name: 'New synthetic slot' }, 'synthetic-new');
+  assert.deepEqual(requests, [added]);
+  assert.equal(await enroll({ reauthAccountId: 'old-slot' }, 'synthetic-old'), 'old-slot');
+  assert.deepEqual(requests, [added, 'old-slot']);
+});
+
 test('captureAuthFromContext recognizes a compatible IMA account record outside the legacy storage key', async () => {
   const context = {
     async cookies() {

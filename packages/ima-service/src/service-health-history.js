@@ -208,8 +208,9 @@ class ServiceHealthHistory extends HistoryFiles {
         }
       }
       const totals = name => cells.reduce((sum, cell) => sum + cell[name], 0);
-      const available = totals('up') + totals('partial'), measured = available + totals('down');
+      const partial = totals('partial'), available = totals('up') + partial, measured = available + totals('down');
       return { id, now: current[id]?.state || 'unknown', uptime: measured ? available / measured : null,
+        partialShare: measured ? partial / measured : null,
         cells: cells.map(cell => ({ ...cell, unknown: Math.max(0, cell.unknown), reasons: [...cell.reasons].sort() })) };
     });
     const value = { schema: 'imapy_health_history_v1', range, from: stamp(from), to: stamp(to), stepMinutes, rows };

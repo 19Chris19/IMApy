@@ -62,7 +62,8 @@ test('Air bootstrap advertises basic enrollment consent and keeps generic metada
   const air = await fixture(t);
   const { body, status } = await air.request('/api/admin/bootstrap');
   assert.equal(status, 200);
-  assert.deepEqual(body.enrollment.qualification, { required: true, automatic: true, requestsPerTarget: 1 });
+  assert.deepEqual(body.enrollment.qualification, { required: true, automatic: true,
+    requestsPerTarget: 1, authorizedRequestCount: 1 });
   assert.equal(body.enrollment.authorizationProtocol, 'shared_library_membership_v1');
   const generic = await fixture(t, { air: false });
   const ordinary = (await generic.request('/api/admin/bootstrap')).body;
