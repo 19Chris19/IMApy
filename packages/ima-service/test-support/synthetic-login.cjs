@@ -75,10 +75,16 @@ if (kind === 'real') {
   } else {
     const launch = chromium.launchPersistentContext.bind(chromium);
     chromium.launchPersistentContext = async (profile, options) => {
-      require('node:assert/strict').equal(options.chromiumSandbox, true, 'Chromium sandbox must be enabled');
-      const context = await launch(profile, options);
-      await routeLogin(context);
-      return context;
+      try {
+        require('node:assert/strict').equal(options.chromiumSandbox, true, 'Chromium sandbox must be enabled');
+        const context = await launch(profile, options);
+        await routeLogin(context);
+        return context;
+      } catch (error) {
+        // The setup API reports only a public reason. Keep Chrome diagnostics in the synthetic child.
+        process.stderr.write(`Synthetic Chromium startup (headless=${options.headless}, sandbox=${options.chromiumSandbox}): ${String(error?.message || error).slice(0, 12000)}\n`);
+        throw error;
+      }
     };
   }
 }
