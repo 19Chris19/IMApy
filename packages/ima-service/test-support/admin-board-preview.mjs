@@ -10,7 +10,7 @@ const PENDING = { name_taken: ['identity_conflict', 'identify', 'rename'], accou
   other_library: ['identity_conflict', 'identify'], identity_unclear: ['identity_conflict', 'identify'], not_joined: ['waiting_for_membership', 'library', 'retry'],
   access_unknown: ['access_unverified', 'library', 'retry'], session_failed: ['verifying', 'library', 'retry'] };
 const enrollScenes = new Set(['expired', 'failed', 'partial', 'matched', 'blocked', ...Object.keys(PENDING)]);
-const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error', 'found', 'nobackup', 'backup', 'broken', 'held']);
+const scenes = new Set(['ok', 'one', 'all', 'setup', 'slow', 'error', 'found', 'nobackup', 'backup', 'broken', 'held', 'shut']);
 // The same shape as the rule table of the dispatch package.
 const { STEPS, TROUBLES, LIMITS } = dispatch;
 const rules = { steps: STEPS, troubles: TROUBLES, limits: LIMITS };
@@ -147,22 +147,23 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
     const available = accounts.filter(row => ['answering', 'available'].includes(row.state));
     const attention = accounts.some(row => ['needs_login', 'unconfirmed'].includes(row.state)
       || (row.state === 'disabled' && !row.manuallyDisabled));
-    const service = !accounts.length ? { state: 'setup', reasons: ['library_unconfigured'] } :
+    const service = scene === 'shut' ? { state: 'down', reasons: ['persistence_unavailable'] } : !accounts.length ? { state: 'setup', reasons: ['library_unconfigured'] } :
       !available.length ? { state: 'down', reasons: ['no_account_can_answer'] } :
         scene === 'backup' ? { state: 'attention', reasons: ['running_on_backup'] } : attention ? { state: 'attention', reasons: ['accounts_need_attention'] } : { state: 'ok', reasons: [] };
     const currentHour = new Date(now() + utcOffset * 60_000).getUTCHours();
     const hours = hourlyCounts.map((count, hour) => ({ hour, succeeded: accounts.length && hour <= currentHour ? count : 0,
       failed: accounts.length && hour <= currentHour && [6, 11, 14, 20].includes(hour) ? 1 : 0 }));
     const today = { succeeded: hours.reduce((sum, row) => sum + row.succeeded, 0), failed: hours.reduce((sum, row) => sum + row.failed, 0) };
+    const able = id => accounts.filter((row, i) => checksOf(row, i)[id].ok), closed = ['setup', 'down'].includes(service.state), channel = id => ({ accounts: closed ? 0 : able(id).length, slots: closed ? 0 : able(id).reduce((sum, row) => sum + row.limit, 0) });
     return {
-      schema: 'imapy_admin_board_v1', observedAt: timestamp(now()), service,
+      schema: 'imapy_admin_board_v1', observedAt: timestamp(now()), service, admission: { ...service, canAccept: !closed, shared: true, slots: channel('knowledge').slots, website: channel('website'), bot: channel('knowledge') },
       capacity: { accountsTotal: accounts.length, accountsAvailable: available.length, canAnswerAtOnce: available.reduce((sum, row) => sum + row.limit, 0),
         answering: accounts.reduce((sum, row) => sum + (row.answering?.count || 0), 0), queued: 0,
         scopes: Object.fromEntries(['knowledge', 'website'].map(id => { const able = accounts.filter((row, i) => checksOf(row, i)[id].ok); return [id, { accounts: able.length, capacity: able.reduce((sum, row) => sum + row.limit, 0) }]; })) },
       load: loadView(scene, available),
       today: { timezone: `UTC${utcOffset < 0 ? '-' : '+'}${String(Math.abs(utcOffset) / 60).padStart(2, '0')}:00`, hours, ...today },
       dispatch: { rules, held: scene === 'held' ? 3 : 0, rescue: accounts.length ? rescueView(scene, today) : { days: [] } },
-      accounts: accounts.map(({ manuallyDisabled, ...row }, i) => ({ ...row, checks: checksOf(row, i), day: dayOf(row, i), official: { ok: scene !== 'backup' && ['available', 'answering'].includes(row.state), reason: null }, actions: ['answering', 'checking'].includes(row.state)
+      accounts: accounts.map(({ manuallyDisabled, ...row }, i) => ({ ...row, reasonCode: row.state === 'disabled' && !row.manuallyDisabled ? 'account_disabled_no_reason' : null, lastDispatchFailure: row.state === 'resting' ? { at: timestamp(now() - 300_000), reasonCode: 'rate_limited' } : null, checks: checksOf(row, i), day: dayOf(row, i), official: { ok: scene !== 'backup' && ['available', 'answering'].includes(row.state), reason: null }, actions: ['answering', 'checking'].includes(row.state)
         ? [] : ['scan', 'check', 'test', row.state === 'disabled' ? 'enable' : 'disable', 'delete'] })),
       models: { followOfficial: policy.followOfficial, defaultModelRef: policy.defaultModelRef,
         items: modelItems.map(({ modes, ...row }) => ({ ...row, enabled: policy.allowedModelRefs.includes(row.modelRef), route: scene !== 'backup' ? 'official' : row.modelRef === modelItems[2].modelRef ? 'backup' : 'none' })),
@@ -190,7 +191,7 @@ export async function startAdminBoardPreview(port = 0, now = Date.now, wait = de
       const cells = Array.from({ length: count }, (_, i) => { const from = end - (count - i) * step * 60_000, mark = marks[i] || {}, used = Object.entries(mark).reduce((sum, [name, value]) => name === 'reasons' ? sum : sum + value * step, 0);
         return { from: timestamp(from), to: timestamp(from + step * 60_000), up: step - used, partial: 0, down: 0, maintenance: 0, unknown: 0, ...Object.fromEntries(Object.entries(mark).filter(([name]) => name !== 'reasons').map(([name, value]) => [name, value * step])), reasons: mark.reasons || [] }; });
       const all = name => cells.reduce((sum, cell) => sum + cell[name], 0), known = all('up') + all('partial') + all('down');
-      return { id, now: bad ? 'down' : id === 'website' && req.scene !== 'ok' ? 'partial' : 'up', uptime: known ? (all('up') + all('partial')) / known : null, cells };
+      return { id, now: bad ? 'down' : id === 'website' && req.scene !== 'ok' ? 'partial' : 'up', uptime: known ? (all('up') + all('partial')) / known : null, partialShare: known ? all('partial') / known : null, cells };
     };
     const slow = { partial: .6, reasons: ['account_resting'] }, out = { down: .7, reasons: ['login_expired'] }, update = { maintenance: .6, reasons: ['core_update'] }, blank = { unknown: 1 };
     const early = Object.fromEntries(Array.from({ length: req.query.range === '24h' ? 0 : 14 }, (_, i) => [i, blank])), tail = bad ? { [count - 1]: { ...out, down: 1 } } : {};

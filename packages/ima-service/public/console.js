@@ -88,6 +88,7 @@
     model_selection_required: '没有选模型', model_default_quick_unavailable: '这个模型没有快速模式，不能设为默认', model_selection_invalid: '选的模型不存在', model_catalog_unavailable: '没拿到官方模型列表',
     model_library_catalog_unavailable: '没拿到知识库列表', model_knowledge_scope_mismatch: '账号看不了这个知识库',
     recent_context_unavailable: '接不上之前的对话', kernel_session_conflict: '接不上之前的对话',
+    model_temporarily_unavailable: '这个模型暂时用不了，稍后自动再试', refresh_rejected: 'IMA 拒绝了续期', ima_web_library_not_in_catalog: '账号看不到这个知识库', ima_web_device_context_missing: '缺设备信息',
     credential_generation_stale: '答题时账号换了新登录',
     manager_not_running: '更新程序没有在运行', release_check_failed: '连不上 GitHub，没查到新版本',
     download_failed: '下载中断', download_idle: '下载太慢，已停止', download_timeout: '下载太慢，已停止',
@@ -236,8 +237,10 @@
 
   // ---- status sentence ----
   function operationRunning() { return core?.operation && !core.operation.result; }
+  // One answer to "can it take a question now", for the sentence on top and for the line below.
+  const gate = () => board.admission || board.service;
   function headline() {
-    const { service, accounts } = board, broken = accounts.filter(row => row.state === 'needs_login').length;
+    const { accounts } = board, service = gate(), broken = accounts.filter(row => row.state === 'needs_login').length;
     if (switching) return ['blue', '正在换核心，马上回来', '服务会断开一小会儿，这个页面会自己接上。'];
     if (offlineSince) return ['bad', '连不上问答服务', `下面是 ${clock(board.receivedAt)} 的数据，正在重新连接。`];
     const held = board.dispatch?.held ? `${board.dispatch.held} 个问题先留着，恢复后自动回答。` : '';
@@ -258,7 +261,7 @@
     if (ui.title.textContent !== title) ui.title.textContent = title;
     ui.sub.textContent = text;
     const { capacity, today, load: power } = board;
-    ui.nums.replaceChildren(...[power && ['每分钟能接', power.perMinute, power], ['正在答', capacity.answering], capacity.queued && ['排队', capacity.queued], ['今天答成', today.succeeded], ['没答成', today.failed]].filter(Boolean)
+    ui.nums.replaceChildren(...[power && ['每分钟能接', power.perMinute === null ? null : power.perMinute < 1 ? Math.round(power.perMinute * 10) / 10 : Math.round(power.perMinute), power], ['正在答', capacity.answering], capacity.queued !== 0 && ['排队', capacity.queued], ['今天答成', today.succeeded], ['没答成', today.failed]].filter(Boolean)
       .map(([name, value, more]) => el('div', {}, el('dt', {}, name), el('dd', {}, more
         ? el('button', { class: `power ${more.advice || ''}`, type: 'button', 'aria-haspopup': 'dialog', 'aria-label': `每分钟能接 ${known(value)} 题，看怎么算的`,
           onclick: event => openPop(event.currentTarget, { title: ADVICE[more.advice]?.(more) || '数据还不够', pick: true, extra: powerTable(more) }) }, known(value)) : known(value)))));
@@ -305,6 +308,7 @@
     try { const value = await api(`health-history?range=${range}`); if (turn === healthTurn) health = value; } catch (error) { if (turn === healthTurn && error.status === 404) health = null; }
     if (ui.ready && turn === healthTurn) drawHealth();
   }
+  const share = value => `${value === 1 ? '100' : (Math.floor(value * 10000) / 100).toFixed(2)}%`;
   function drawHealth() {
     if (Date.now() - healthAt > 60000) void readHealth();
     ui.health.hidden = !health; if (!health) return;
@@ -313,7 +317,7 @@
     ui.health.classList.toggle('fresh', fresh);
     ui.health.replaceChildren(el('div', { class: 'bar' }, el('h2', {}, '服务状态'), el('div', { class: 'ranges', role: 'group', 'aria-label': '看多久' }, ...RANGES.map(([id, label]) => el('button', { class: `chip ${id === healthRange ? 'on' : ''}`, type: 'button', 'aria-pressed': String(id === healthRange), onclick: () => void readHealth(id) }, label)))),
       ...health.rows.map(row => el('div', { class: 'health-row' }, el('div', { class: 'health-name' }, el('b', {}, HEALTH_ROWS[row.id] || row.id), el('span', { 'data-health': row.now }, row.now === 'unknown' ? '还没核对' : HEALTH[row.now]),
-        el('em', {}, row.uptime === null ? '还没有记录' : `${row.uptime === 1 ? '100' : (Math.floor(row.uptime * 10000) / 100).toFixed(2)}% 可用`)), el('div', { class: 'ticks' }, ...ticks(row.cells, (from, cell) => openTick(from, cell, HEALTH_ROWS[row.id]))))),
+        el('em', {}, row.uptime === null ? '还没有记录' : `${share(row.uptime)} ${row.id === 'storage' ? '正常' : '能提问'}${row.partialShare >= .0001 ? `，其中 ${share(row.partialShare)} 只有部分账号` : ''}`)), el('div', { class: 'ticks' }, ...ticks(row.cells, (from, cell) => openTick(from, cell, HEALTH_ROWS[row.id]))))),
       el('div', { class: 'health-foot' }, el('span', {}, RANGES.find(([id]) => id === health.range)[1] + '前'), el('span', { class: 'keys' }, ...Object.entries(HEALTH).map(([id, label]) => el('i', { 'data-health': id }, label))), el('span', {}, '现在')));
   }
   function drawDay() {
@@ -361,6 +365,8 @@
     needs_login: ['要重新扫码', 'warn'], disabled: ['已停用', 'rest'], checking: ['检查中', 'blue'] };
   const PHASES = { streaming: '正在写回答', waiting: '正在找资料', preparing: '正在准备' };
   const FOUND = { question: '提问时', check: '检查时', refresh: '自动续期时', idle: '检查时' };
+  const DISABLED = { account_disabled_no_reason: '已停用，没有记录原因。可以点“检查”看看，或直接启用', disabled_by_admin: '有人在这里停用了它，不会派题', duplicate_ima_identity: '和另一个账号是同一个微信号，不会派题',
+    knowledge_base_unavailable: '之前看不到知识库被停用，加回后点“启用”', pending_enrollment_qualification: '登录已保存，试答通过后才会派题', migration_verification_required: '从旧版搬来的，试答通过后才会派题' };
   function why(row) {
     const at = row.evidence?.at;
     if (outside(row)) return '还看不到知识库，先不派题。让这个微信号加入知识库，再点“检查”';
@@ -368,8 +374,8 @@
       case 'answering': return row.answering?.startedAt ? `${PHASES[row.answering.phase] || '正在回答'}，已经 ${span(serverNow() - time(row.answering.startedAt))}`
         : row.answering?.count > 1 ? `正在回答 ${row.answering.count} 个问题` : '正在回答';
       case 'resting': return row.restingUntil ? `IMA 要求缓一缓，约 ${span(time(row.restingUntil) - serverNow())}后自动恢复` : '先缓一缓，稍后自动恢复';
-      case 'needs_login': return `${row.loginFailedAt ? day(row.loginFailedAt) + ' ' : ''}${FOUND[row.loginFailedBy] || ''}发现登录失效，已停止派题`;
-      case 'disabled': return row.checks?.knowledge?.reason === 'qualification_required' ? '试答通过后才会派题' : '停用中，不会派题';
+      case 'needs_login': return `${row.loginFailedAt ? day(row.loginFailedAt) + ' ' : ''}${FOUND[row.loginFailedBy] || ''}${['auth_rejected', 'refresh_rejected'].includes(row.reasonCode) ? '发现 IMA 拒绝了登录' : '发现登录失效'}，已停止派题`;
+      case 'disabled': return DISABLED[row.reasonCode] || (row.checks?.knowledge?.reason === 'qualification_required' ? '试答通过后才会派题' : '停用中，不会派题');
       case 'checking': return '正在向 IMA 核对登录';
       case 'unconfirmed': return at ? `上次确认是${ago(at)}，检查一下就知道能不能用` : '还没有成功回答或检查过';
       case 'available': return at ? row.evidence.kind === 'answer' ? `${ago(at)}答成一题` : `${ago(at)}检查过，登录有效` : '登录有效';
@@ -527,6 +533,7 @@
       open && el('div', { class: 'more' },
         el('dl', { class: 'facts' }, ...[['今天答成', row.today.succeeded === null ? '—' : `${row.today.succeeded} 题`], ['没答成', row.today.failed === null ? '—' : `${row.today.failed} 题`],
           ['一般用时', row.today.medianMs === null ? '—' : span(row.today.medianMs)], ['最多同时答', row.limit === null ? '—' : `${row.limit} 题${row.limitTested === false ? '（没实测）' : ''}`],
+          ...(row.lastDispatchFailure ? [['上次没派成', `${partWhy(row.lastDispatchFailure.reasonCode)}，${ago(row.lastDispatchFailure.at)}`]] : []),
           ...(row.renewal ? [...(row.checks ? [] : [['知识库', row.knowledge === null || row.knowledge === undefined ? '还没核对' : row.knowledge ? '看得到' : '看不到']]), ['自动续期', left(row).replace(/^自动续期，/u, '') || '—'], ['上次续期', row.renewal.lastRenewedAt ? ago(row.renewal.lastRenewedAt) : '还没有过'],
             ['下次检查续期', time(row.renewal.nextCheckAt) > serverNow() ? `${span(time(row.renewal.nextCheckAt) - serverNow())}后` : '—']] : [])]
           .map(([name, value]) => el('div', {}, el('dt', {}, name), el('dd', {}, value)))),
@@ -555,7 +562,7 @@
     const order = { disabled: 5 }, rank = row => asksFor(row) ? row.state === 'needs_login' ? 0 : 1 : order[row.state] ?? 3;
     const rows = [...board.accounts].sort((a, b) => rank(a) - rank(b) || backupAt(a) - backupAt(b) || a.name.localeCompare(b.name, 'zh'));
     const items = rows.filter(row => row.id !== scan?.accountId).map(row => ({ key: `a:${row.id}`, make: () => card(row),
-      sign: JSON.stringify([row.name, row.state, row.actions, row.knowledge, backupAt(row), board.models.backups?.list.length, row.answering?.count, row.limit, row.limitTested, asksFor(row), renews(row), row.checks, opened === row.id && [row.day, stories.get(row.id), row.today, row.limit, Boolean(trail), row.renewal?.lastRenewedAt && ago(row.renewal.lastRenewedAt), row.renewal?.untilAt], busy.get(row.id), problems.get(row.id), Boolean(scan)]) }));
+      sign: JSON.stringify([row.name, row.state, row.actions, row.knowledge, backupAt(row), row.reasonCode, row.lastDispatchFailure?.at, board.models.backups?.list.length, row.answering?.count, row.limit, row.limitTested, asksFor(row), renews(row), row.checks, opened === row.id && [row.day, stories.get(row.id), row.today, row.limit, Boolean(trail), row.renewal?.lastRenewedAt && ago(row.renewal.lastRenewedAt), row.renewal?.untilAt], busy.get(row.id), problems.get(row.id), Boolean(scan)]) }));
     if (scan) items.unshift({ key: 'scan', sign: '', make: scanCard });
     if (!items.length) items.push({ key: 'empty', sign: board.service.state, make: () => el('div', { class: 'empty' }, board.library.configured ? '还没有账号。点“扫码添加”，用微信扫一下就行。' : '还没有填知识库编号。在服务器的配置里填好并重启，就能添加账号。') });
     patch(ui.grid, items);
@@ -568,8 +575,10 @@
         const target = node.querySelector(part); if (target.textContent !== text) target.textContent = text;
       }
     }
-    const { scopes } = board.capacity;
-    ui.uses.textContent = scopes ? scopes.website.accounts === scopes.knowledge.accounts ? `${scopes.website.accounts} 个能答` : `网站能用 ${scopes.website.accounts} 个，机器人能用 ${scopes.knowledge.accounts} 个` : '';
+    const { scopes } = board.capacity, { website, bot, slots: most } = board.admission || { website: scopes?.website, bot: scopes?.knowledge };
+    ui.uses.textContent = !website || !bot || website.accounts === null || bot.accounts === null ? '' : website.accounts === bot.accounts ? `${website.accounts} 个能答` : `网站能用 ${website.accounts} 个，机器人能用 ${bot.accounts} 个`;
+    // Both draw on the same accounts, so the two numbers never add up to more.
+    ui.uses.title = most ? `网站和机器人共用这些账号，合计最多同时答 ${most} 题` : '';
     // A scan that did not finish stays readable for a day, so nobody has to guess what happened to it.
     const last = boot?.lastEnrollment, stale = !last || scan || last.reason === 'completed' || serverNow() - time(last.endedAt) > 86400000;
     ui.last.hidden = Boolean(stale);
@@ -789,7 +798,7 @@
     if (row.attempts?.length) for (const [i, item] of row.attempts.entries()) {
       const name = item.accountName || '已删除的账号';
       add(item.at, !i ? item.kind === 'backup' ? `官方答不了，交给兜底账号 ${name}` : `交给 ${name}` : `${stepName(item.step)}：${name}`);
-      if (item.trouble) add(item.endedAt, `${troubleName(item.trouble)}${item.sentAt ? '' : '，还没发出去'}`, 'warn');
+      if (item.trouble) add(item.endedAt, `${troubleName(item.trouble)}${item.reasonCode ? `（${partWhy(item.reasonCode)}）` : ''}${item.sentAt ? '' : '，还没发出去'}`, 'warn');
       if (item.lookup) add(item.lookup.at, item.lookup.result === 'answered' ? '回原 Session 查到了完整答案' : '回原 Session 查过，没有答案', item.lookup.result === 'answered' ? 'good' : '');
     } else if (row.answer_origin === 'fixed_introduction') add(row.startedAt || row.finishedAt, '按“自我介绍”直接回答，没发给 IMA');
     else { add(row.startedAt, who ? `交给 ${who}` : '开始处理'); add(row.sentAt, row.backup ? '官方答不了，用兜底账号里你自己的模型' : '发给 IMA'); }
@@ -925,10 +934,14 @@
   const LADDER = ['same_session', 'look_up', 'new_session', 'other_account', 'backup', 'hold'];
   let shown = '', stage = 3, playing = 0;
   function lineNow() {
-    const { accounts, models, dispatch, service, capacity } = board, backups = models.backups?.list || [];
+    const { accounts, models, dispatch, capacity } = board, service = gate(), backups = models.backups?.list || [];
     const works = row => row.official ? row.official.ok === true : ['available', 'answering'].includes(row.state), able = accounts.filter(works).length;
     if (service.reasons.includes('running_on_backup')) { const now = backups.find(row => row.state === 'active'); return { at: 'backup', text: `兜底 ${now?.accountName || ''}`.trim(), tone: 'warn', moving: capacity.answering > 0 }; }
-    return able ? { at: 'same_session', text: `${able} 个账号能答`, moving: capacity.answering > 0 } : { at: 'hold', text: dispatch.held ? `${dispatch.held} 题先留着` : '先留着问题', tone: 'warn', moving: false, waits: true };
+    if (service.reasons.includes('persistence_unavailable')) return { at: 'same_session', text: '不接题', tone: 'warn', moving: false, shut: true };
+    if (service.state === 'maintenance') return { at: 'same_session', text: '正在维护', tone: '', moving: false, shut: true };
+    if (service.state === 'unknown') return { at: 'same_session', text: '还没核对', tone: '', moving: false, shut: true };
+    const { website, bot } = board.admission || {}, most = website ? Math.max(website.accounts || 0, bot?.accounts || 0) : able;
+    return most ? { at: 'same_session', text: `${most} 个账号能答`, moving: capacity.answering > 0 } : { at: 'hold', text: dispatch.held ? `${dispatch.held} 题先留着` : '先留着问题', tone: 'warn', moving: false, waits: true };
   }
   function play(id) {
     clearTimeout(playing); shown = shown === id ? '' : id; stage = shown && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 3;
@@ -952,7 +965,7 @@
     }
     for (const node of ui.ifs.querySelectorAll('.chip')) node.setAttribute('aria-pressed', String(node.dataset.show === shown));
     const usable = id => id !== 'backup' || board.models.backups?.list.length, next = trouble?.steps.find(id => LADDER.includes(id) && usable(id));
-    const head = !trouble ? now.waits ? now.at : 'answer' : stage < 2 ? 'same_session' : stage < 3 ? next || 'same_session' : next === 'hold' ? next : 'answer';
+    const head = !trouble ? now.waits || now.shut ? now.at : 'answer' : stage < 2 ? 'same_session' : stage < 3 ? next || 'same_session' : next === 'hold' ? next : 'answer';
     const order = [...ui.stops.keys()], reach = order.indexOf(head), moving = trouble ? stage < 3 || next !== 'hold' : now.moving;
     [...ui.track.querySelectorAll('.rail')].forEach((rail, i) => { rail.className = `rail ${i < reach ? 'lit' : ''} ${i < reach && moving ? 'go' : ''}`; });
     for (const [id, stop] of ui.stops) {

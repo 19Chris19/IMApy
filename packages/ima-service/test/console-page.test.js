@@ -130,3 +130,27 @@ test('a scan that stops says why, keeps the login and offers only the step that 
     }
   }
 });
+
+test('the sentence on top and the line below agree, and numbers stay readable', async t => {
+  const { startAdminBoardPreview } = await import('../test-support/admin-board-preview.mjs');
+  const server = await startAdminBoardPreview();
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const board = await (await fetch(base + '/api/admin/board?scene=one')).json();
+  const show = async change => {
+    const value = structuredClone(board); change(value);
+    const dom = new JSDOM(read('console.html'), { url: base + '/admin', runScripts: 'outside-only', pretendToBeVisual: true }), { window } = dom;
+    t.after(() => window.close());
+    Object.assign(window, { CSS: { escape: text => text }, matchMedia: () => ({ matches: false }),
+      fetch: input => Promise.resolve(new URL(input, base).pathname.endsWith('/board') ? Response.json(value) : Response.json({}, { status: 404 })) });
+    window.eval(read('console.js'));
+    for (let i = 0; i < 40 && !window.document.querySelector('.track'); i++) await new Promise(resolve => setImmediate(resolve));
+    const text = selector => window.document.querySelector(selector).textContent;
+    return { title: text('h1'), line: window.document.querySelector('.track').getAttribute('aria-label'), numbers: text('.nums'), uses: text('.uses') };
+  };
+  const shut = await show(value => { value.admission = { ...value.admission, state: 'down', reasons: ['persistence_unavailable'], canAccept: false }; });
+  assert.deepEqual([shut.title, shut.line], ['现在不能提问', '现在：不接题']);
+  const open = await show(value => { value.load.perMinute = 7.740437334709411; value.capacity.queued = null;
+    value.admission = { ...value.admission, slots: 3, website: { accounts: 3, slots: 3 }, bot: { accounts: 3, slots: 3 } }; });
+  assert.match(open.numbers, /每分钟能接8/u); assert.match(open.numbers, /排队—/u); assert.equal(open.uses, '3 个能答'); assert.equal(open.line, '现在：3 个账号能答');
+});
