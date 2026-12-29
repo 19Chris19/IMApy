@@ -245,6 +245,8 @@ test('enrollment step projection follows the workflow and changes QR time only o
   assert.equal(view().qrUpdatedAt, new Date(now).toISOString());
   job.diagnostics.scanDetected = true;
   assert.equal(view().step, 'confirm');
+  manager._setState(job, 'identifying', '');
+  assert.equal(view().step, 'identify');
   manager._setState(job, 'verifying', '');
   assert.equal(view().step, 'library');
   job.testing = true;
@@ -258,7 +260,7 @@ test('enrollment step projection follows the workflow and changes QR time only o
   assert.equal(view().step, 'failed');
   assert.deepEqual(view().failure, { code: 'enrollment_expired', canRetryInPlace: false, canRestart: true });
   assert.equal(view().qrAvailable, false);
-  const cancelled = { ...job, id: 'cancelled', state: 'waiting_for_scan', cleanupPromise: null, loginController: new AbortController() };
+  const cancelled = { ...job, id: 'cancelled', state: 'waiting_for_scan', stopping: false, ending: null, loginController: new AbortController() };
   manager.jobs.set(cancelled.id, cancelled);
   assert.equal((await manager.cancel(cancelled.id)).step, 'cancelled');
   await manager.shutdown();

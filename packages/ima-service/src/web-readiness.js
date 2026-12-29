@@ -176,6 +176,7 @@ class WebReadiness {
     }
     const controller = new AbortController();
     const job = { running: true, code: 'probe_in_progress', commitApplied: false, controller };
+    let sent = false, terminal = false;
     this.jobs.set(id, job);
     account.maintenanceOperation = 'qualification';
     try {
@@ -190,9 +191,10 @@ class WebReadiness {
       const client = this.clientFactory(config);
       let answerLength = 0, knowledge = false;
       const { requests, terminals } = await runOneQuestionProbe({
-        controller, timeoutMs: this.timeoutMs, onSent: () => observer.sent?.(),
+        controller, timeoutMs: this.timeoutMs, onSent: () => { sent = true; observer.sent?.(); },
         stream: options => client.streamAsk({ ...options, question, mode: 'knowledge_agent', allowAuthRefresh: false }),
         onEvent(event) {
+          if (event.type === 'done') terminal = true;
           if (event.type === 'delta') answerLength += String(event.text || '').trim().length;
           if (event.type === 'sources') knowledge ||= event.sources?.length > 0 && (event.sourceKinds || [event.sourceKind]).includes('knowledge');
         },
@@ -236,7 +238,7 @@ class WebReadiness {
     }
     const result = { success: job.code === 'ok', code: job.code,
       commitApplied: job.commitApplied,
-      warning: warningFor(job) };
+      warning: warningFor(job), ...(sent && !terminal ? { outcomeUnknown: true } : {}) };
     try { this.onQualification?.(id, result, observer.historyTaskId); }
     catch { /* The qualification receipt has already been committed. */ }
     try {

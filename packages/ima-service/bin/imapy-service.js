@@ -215,9 +215,11 @@ async function status(options) {
 
 const unconfirmed = value => value.accounts?.unconfirmedRefresh ? { unconfirmedRefresh: value.accounts.unconfirmedRefresh } : {};
 const left = value => ({ active: value.active, queued: value.queued, ...(value.maintenance ? { maintenance: value.maintenance } : {}), ...unconfirmed(value) });
-async function drainService(control, timeout) {
+async function drainService(control, timeout, route = '/drain') {
   const deadline = Date.now() + timeout * 1000;
-  let current = await callControl(control, 'POST', '/drain');
+  let current = await callControl(control, 'POST', route);
+  if (current?.error === 'login_busy') throw fail('login_busy', '有进行中的账号接入，请完成或取消后重试',
+    { details: { accountName: current.accountName } });
   for (;;) {
     if (!current) throw fail('service_unreachable', '服务在停止接单期间失去回应');
     if (!current.active && !current.queued && !current.maintenance) return { active: 0, queued: 0, ...unconfirmed(current) };
@@ -267,7 +269,8 @@ async function stop(options) {
     return { state: 'stopped', cancelledStarts: count, ...(stat(lock) ? { unclean: true } : {}) };
   }
   if (!control) { const lock = assertReachable(store); return { state: 'stopped', alreadyStopped: true, ...lock }; }
-  const drained = await drainService(control, timeout);
+  // Previous managers call the same CLI stop. Only standalone stops can cancel a sign-in.
+  const drained = await drainService(control, timeout, control.managed === false ? '/drain-for-stop' : '/drain');
   const result = await callControl(control, 'POST', '/stop', { timeoutMs: 0 });
   if (!result?.ok) throw fail(result?.error || 'service_unreachable', '停止时有数据没有存好，请先检查磁盘');
   const { fenceFile } = require('../src/ops/fence');

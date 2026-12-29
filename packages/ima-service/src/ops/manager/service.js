@@ -71,7 +71,7 @@ async function command(paths, version, args, options) {
   const child = launch(paths, version, args, options);
   const [value, code] = await Promise.all([child.line, child.ended]);
   if (code !== 0 || value?.ok !== true) {
-    const known = ['drain_timeout', 'service_unreachable', 'storage_unavailable', 'version_unverified', 'refresh_unconfirmed',
+    const known = ['login_busy', 'drain_timeout', 'service_unreachable', 'storage_unavailable', 'version_unverified', 'refresh_unconfirmed',
       'disk_full', 'permission_denied', 'backup_write_failed', 'account_store_missing', 'config_missing'];
     throw fault(known.includes(value?.error) ? value.error : 'service_command_failed');
   }
