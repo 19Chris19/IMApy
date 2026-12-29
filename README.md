@@ -87,7 +87,8 @@ imapy ask --profile personal --input /absolute/private/request.json --stream
 | 断线恢复和导出 | 先找回原任务，回答可以导出 |
 
 **合并后的安装包已在 macOS 上用一个真实账号测过：** 扫码一次，网页、CLI、SDK 追问、MCP 和 Codex Skill 各问一题，都答完了。
-不启动服务的直连方式、Agent 核对原文、多账号并发上限、Linux 真实账号和长期运行还没测。
+真实 Agent／Skill 取材闭环仍待验收（只问过一题，没有核对原文）。
+不启动服务的直连方式、多账号并发上限、Linux 真实账号和长期运行还没测。
 逐项依据见[能力与验收范围](docs/ACCEPTANCE.md)，**正式使用前先自己验收**。
 
 ## 断线了，先把答案找回来
