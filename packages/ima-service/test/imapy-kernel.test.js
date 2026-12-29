@@ -139,7 +139,7 @@ test('caller cancellation after dispatch preserves the cached library proof', as
  assert.equal(libraryReads(f), 1);
 });
 
-test('near-expiry library refresh starts after use, coalesces and isolates a failed refresh', async t => {
+test('library refresh starts with four minutes left, coalesces and isolates a failed refresh', async t => {
  let now = 1000;
  const f = await fixture(t, {}, () => now);
  await drain(f);
@@ -154,9 +154,9 @@ test('near-expiry library refresh starts after use, coalesces and isolates a fai
    await release;
    return new Response(null, { status: 503 });
  };
- now += 240000;
+ now += 59999;
  await drain(f);
- assert.equal(reads, 0, 'one minute remaining is outside the refresh window');
+ assert.equal(reads, 0, 'more than four minutes remaining is outside the refresh window');
  now++;
  await new Promise(setImmediate);
  assert.equal(reads, 0, 'idle time does not trigger a refresh');
@@ -169,7 +169,7 @@ test('near-expiry library refresh starts after use, coalesces and isolates a fai
  await new Promise(setImmediate);
  await drain(f);
  assert.equal(reads, 1, 'a failed refresh does not retry the same proof');
- now += 59999;
+ now += 240000;
  await assert.rejects(drain(f), { code: 'ima_web_http_failed' });
  assert.equal(reads, 2);
  assert.equal(questionsSent(f), 5);
@@ -337,3 +337,295 @@ test('an unrecognized event protects only that Session and permits a fresh quest
   const requests = f.u.calls.filter(call => call.pathname.endsWith('/qa'));
   assert.deepEqual(requests.map(call => call.body.session_id), [binding.sessionId, second.binding.sessionId]);
 });
+
+test('a completed first answer can refresh an old proof after done without holding up the stream', async t => {
+  let now = 1000;
+  const f = await fixture(t, { reply: () => { now = Math.max(now, 61000); } }, () => now);
+  const gate = Promise.withResolvers();
+  const request = f.a.client._fetch;
+  let refreshes = 0, done = false, blocked = false;
+  f.a.client._fetch = async (url, options) => {
+    if (url.endsWith('/get_knowledge_base_list') && done) {
+      refreshes++;
+      blocked = true;
+      await gate.promise;
+      blocked = false;
+    }
+    return request(url, options);
+  };
+  let binding;
+  try {
+    for await (const event of f.kernel.stream(f.a, { question: 'Synthetic first answer', modelSelection: f.modelSelection,
+      signal: new AbortController().signal, onKernelCheckpoint: value => { binding = value; } })) {
+      if (event.type === 'done') {
+        assert.equal(refreshes, 0);
+        done = true;
+      }
+    }
+    assert.equal(done, true);
+    assert.equal(refreshes, 1);
+    assert.equal(blocked, true);
+    assert.equal((await drain(f, { binding, requestId: 'synthetic-while-refreshing', dispatchedTask: true })).events.at(-1).type, 'done');
+    assert.equal(refreshes, 1);
+  } finally { gate.resolve(); }
+  await new Promise(setImmediate);
+  now = 301000;
+  let beforeQa;
+  const followup = await drain(f, { binding, requestId: 'synthetic-after-old-expiry', dispatchedTask: true,
+    onDispatch: () => { beforeQa = refreshes; } });
+  assert.equal(beforeQa, 1);
+  assert.equal(followup.binding.sessionId, binding.sessionId);
+});
+
+test('background refreshes are independent across accounts, capped at three and do not change health', async t => {
+  let now = 1000;
+  const f = await fixture(t, {}, () => now);
+  const accounts = [f.a];
+  for (const i of [2, 3, 4]) {
+    accounts.push({ ...f.a, id: 'synthetic-account-' + i, principalFingerprint: String(i).repeat(64), client: { ...f.a.client } });
+  }
+  f.pool.accounts = accounts;
+  await f.kernel.capabilities();
+  await Promise.all(accounts.map(a => drain({ ...f, a })));
+  now = 61000;
+  const gate = Promise.withResolvers(), started = [], aborted = [];
+  let healthReports = 0;
+  f.pool.observeKnowledge = () => { healthReports++; };
+  for (const a of accounts) {
+    a.knowledgeReady = true;
+    const request = a.client._fetch;
+    a.client._fetch = async (url, options) => {
+      if (!url.endsWith('/get_knowledge_base_list')) return request(url, options);
+      started.push(a.id);
+      const cancel = () => { aborted.push(a.id); };
+      options.signal.addEventListener('abort', cancel, { once: true });
+      await gate.promise;
+      options.signal.removeEventListener('abort', cancel);
+      return new Response(null, { status: 403 });
+    };
+  }
+  try {
+    for (const a of accounts) assert.equal((await drain({ ...f, a })).events.at(-1).type, 'done');
+    assert.deepEqual(started, accounts.slice(0, 3).map(a => a.id));
+    assert.equal((await drain(f)).events.at(-1).type, 'done');
+    assert.equal(started.length, 3);
+    f.kernel.stopCatalogWarmup();
+    assert.deepEqual(aborted, started);
+    assert.equal(healthReports, 0);
+    assert.equal(accounts.every(a => a.knowledgeReady && !a.loginFailed), true);
+    assert.equal((await drain({ ...f, a: accounts[3] })).events.at(-1).type, 'done');
+    assert.equal(started.length, 3);
+  } finally { gate.resolve(); }
+});
+
+for (const reason of ['list unavailable', 'library absent', 'session outcome unknown', 'cancelled', 'replaced credentials']) {
+  test('parallel new-session preparation never dispatches on ' + reason, async t => {
+    const f = await fixture(t, { editLibraries: reason === 'library absent' ? data => {
+      for (const group of data.results) group.knowledge_base_list = [];
+    } : undefined });
+    const controller = new AbortController(), checkpoints = [], health = [];
+    const request = f.a.client._fetch;
+    const listEntered = Promise.withResolvers(), initEntered = Promise.withResolvers();
+    const listRelease = Promise.withResolvers(), initRelease = Promise.withResolvers(), initReturned = Promise.withResolvers();
+    let initStarts = 0;
+    f.a.knowledgeReady = true;
+    f.pool.observeKnowledge = (_a, ready) => { health.push(ready); };
+    f.a.client._fetch = async (url, options) => {
+      if (url.endsWith('/get_knowledge_base_list')) {
+        listEntered.resolve();
+        await listRelease.promise;
+        options.signal.throwIfAborted();
+        if (reason === 'list unavailable') return new Response(null, { status: 503 });
+      }
+      if (url.endsWith('/init_session')) {
+        initStarts++;
+        initEntered.resolve();
+        await initRelease.promise;
+        options.signal.throwIfAborted();
+        if (reason === 'list unavailable' || reason === 'replaced credentials') return new Response(null, { status: 403 });
+        if (reason === 'session outcome unknown') return new Response(null, { status: 503 });
+        const response = await request(url, options);
+        initReturned.resolve();
+        return response;
+      }
+      return request(url, options);
+    };
+    const run = drain(f, { signal: controller.signal, onKernelCheckpoint: value => checkpoints.push(value),
+      onDispatch: () => assert.fail('QA must not dispatch') });
+    const failure = assert.rejects(run, {
+      'list unavailable': { code: 'ima_web_http_failed', httpStatus: 503 },
+      'library absent': { code: 'ima_web_library_not_in_catalog' },
+      'session outcome unknown': { code: 'ima_web_session_creation_uncertain', outcomeUnknown: true, retryAllowed: false },
+      cancelled: { code: 'ima_web_request_interrupted' },
+      'replaced credentials': { code: 'credential_generation_stale' },
+    }[reason]);
+    try {
+      await listEntered.promise;
+      // Observe both requests before releasing either, including when the list
+      // later wins over a completed authentication rejection from init.
+      await new Promise(setImmediate);
+      assert.equal(initStarts, 1);
+      await initEntered.promise;
+      if (reason === 'cancelled') controller.abort();
+      if (reason === 'replaced credentials') f.a.client.credentialGeneration++;
+      initRelease.resolve();
+      if (reason === 'library absent') await initReturned.promise;
+      await new Promise(setImmediate);
+      assert.equal(questionsSent(f), 0);
+      assert.deepEqual(checkpoints, []);
+      listRelease.resolve();
+      await failure;
+      assert.deepEqual(health, reason === 'library absent' ? [false] : []);
+      assert.equal(questionsSent(f), 0);
+      if (reason === 'library absent') assert.equal(f.u.sessions.size, 1);
+      assert.equal(initStarts, 1);
+      assert.deepEqual(checkpoints, []);
+    } finally {
+      listRelease.resolve();
+      initRelease.resolve();
+      await failure;
+    }
+  });
+}
+
+test('backup probes keep serial preparation and do not schedule a library refresh', async t => {
+  let now = 1000;
+  const f = await fixture(t, { reply: () => { now = 241001; } }, () => now);
+  const gate = Promise.withResolvers();
+  const request = f.a.client._fetch;
+  f.a.client._fetch = async (url, options) => {
+    if (url.endsWith('/get_knowledge_base_list')) await gate.promise;
+    return request(url, options);
+  };
+  const run = drain(f, { backupProbe: true, onLibraryRefreshReady: () => assert.fail('backup refresh') });
+  await new Promise(setImmediate);
+  assert.equal(f.u.sessions.size, 0);
+  gate.resolve();
+  assert.equal((await run).events.at(-1).type, 'done');
+  assert.equal(libraryReads(f), 1);
+});
+
+test('an opaque prepared Session requires current same-client library proof and binds only once', async () => {
+  const { IMAWebProtocolClient } = require('../../ima-core');
+  const { makeUpstream, wire, kb } = await import('../test-support/imapy-upstream.mjs');
+  const upstream = makeUpstream();
+  const options = {
+    headers: { 'x-ima-cookie': 'SYNTHETIC_COOKIE', 'x-ima-bkn': 'SYNTHETIC_BKN', extension_version: '' },
+    principalFingerprint: 'a'.repeat(64), deviceInfo: wire.qa.quick.request.device_info, fetchImpl: upstream.fetch,
+  };
+  const client = new IMAWebProtocolClient(options), other = new IMAWebProtocolClient(options);
+  const models = await client.getModels();
+  const selected = { modelRef: models.models[0].modelRef, mode: 'quick' };
+  const prepared = await client.prepareScopedAgentSession({ knowledgeBaseId: kb, ...selected });
+  assert.deepEqual(Object.keys(prepared), []);
+  assert.throws(() => client.buildQuestion({ session: prepared, question: 'Synthetic question' }), { code: 'ima_web_session_unproved' });
+  assert.throws(() => client.getScopedAgentCheckpoint({ session: prepared }), { code: 'ima_web_session_unproved' });
+  const catalog = await other.listKnowledgeBases();
+  const library = other.selectKnowledgeBase({ catalog, knowledgeBaseId: kb });
+  assert.throws(() => client.bindPreparedScopedAgentSession({ prepared, library }), { code: 'ima_web_library_selection_unproved' });
+  assert.throws(() => other.bindPreparedScopedAgentSession({ prepared, library }), { code: 'ima_web_session_unproved' });
+  const receipt = other.retainKnowledgeBaseSelection({ library });
+  const boundLibrary = client.reuseKnowledgeBaseSelection({ receipt, knowledgeBaseId: kb });
+  const session = client.bindPreparedScopedAgentSession({ prepared, library: boundLibrary });
+  assert.throws(() => client.bindPreparedScopedAgentSession({ prepared, library: boundLibrary }), { code: 'ima_web_session_unproved' });
+  const body = client.buildQuestion({ session, question: 'Synthetic question', clientId: 'synthetic-request' });
+  assert.deepEqual(body.command_info.knowledge_qa_info.knowledge_ids, [kb]);
+  assert.equal(body.session_id, session.sessionId);
+  assert.deepEqual(upstream.calls.find(call => call.pathname.endsWith('/init_session')).body,
+    { name: '', sessionType: 0, envInfo: { robotType: 10000, interactType: 2 }, msgsLimit: 10 });
+  assert.equal(upstream.calls.filter(call => call.pathname.endsWith('/qa')).length, 0);
+});
+
+test('the durable website publishes done before starting a blocked library refresh', async t => {
+  let now = 1000;
+  const f = await fixture(t, { reply: () => { now = 61000; } }, () => now);
+  const { IMAWebAgentPool } = require('../src/ima-web-agent-pool');
+  const { createApp } = require('../src/app');
+  const refresh = Promise.withResolvers(), release = Promise.withResolvers();
+  let readCount = 0, released = false;
+  const pool = new IMAWebAgentPool({ accounts: [{ id: f.a.id, headers: f.a.client.headers,
+    principalFingerprint: f.a.principalFingerprint, knowledgeBaseId: f.a.knowledgeBaseId }] }, { clientFactory: () => ({
+    ...f.a.client, async _fetch(url, options) {
+      if (url.endsWith('/get_knowledge_base_list') && ++readCount === 2) {
+        const task = [...app.locals.durableQATasks.store.tasks.values()][0];
+        refresh.resolve({ status: task.status, done: task.events.some(event => event.event === 'done'),
+          active: pool.accounts[0].activeRequests });
+        await release.promise;
+        released = true;
+      }
+      return f.a.client._fetch(url, options);
+    },
+  }) });
+  const store = new ConversationStore({ persist: true, storePath: path.join(f.dir, 'refresh-conversations.json') });
+  const { conversationId } = store.create('synthetic-http', { mode: 'knowledge_agent' });
+  const app = createApp({ config: { qaProvider: 'ima-web-agent', mimo: {}, webAgent: { sharedKnowledgeBaseId: f.a.knowledgeBaseId },
+    imapy: { enabled: true, policyPath: path.join(f.dir, 'policy.json') }, conversations: { storePath: store.storePath },
+    security: { apiToken: 'synthetic-api' }, concurrency: { maxConcurrentAsk: 2, queueLimit: 5 }, limits: { maxQuestionLength: 2000 },
+    rateLimit: { windowMs: 0, max: 0 } }, imaWebAgentClient: pool, conversationStore: store });
+  app.locals.imapyKernel.now = () => now;
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(async () => {
+    release.resolve();
+    app.locals.imapyKernel.stopCatalogWarmup();
+    await app.locals.durableQATasks.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+  const request = (route, body) => fetch('http://127.0.0.1:' + server.address().port + route, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer synthetic-api', 'x-ima-client-id': 'synthetic-http',
+      'idempotency-key': 'synthetic-refresh-test' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  assert.equal((await request('/api/chat-capabilities')).status, 200);
+  const posted = await request('/api/tasks', { conversationId, question: 'Synthetic HTTP refresh', modelSelection: f.modelSelection });
+  assert.equal(posted.status, 202, await posted.clone().text());
+  const receipt = await posted.json();
+  let snapshot;
+  for (let i = 0; i < 100; i++) {
+    snapshot = await (await request('/api/tasks/' + receipt.task.id + '?presentation=chat_v1')).json();
+    if (['succeeded', 'failed', 'indeterminate'].includes(snapshot.task.status)) break;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(snapshot.task.status, 'succeeded');
+  assert.equal(snapshot.snapshot.events.filter(event => event.event === 'done').length, 1);
+  assert.equal(readCount, 2);
+  assert.deepEqual(await refresh.promise, { status: 'succeeded', done: true, active: 0 });
+  assert.equal(released, false);
+  assert.equal(questionsSent(f), 1);
+});
+
+for (const reason of ['auth rejection', 'changed credentials']) {
+  test('a background refresh preserves account health and cannot publish proof after ' + reason, async t => {
+    let now = 1000;
+    const f = await fixture(t, {}, () => now);
+    await drain(f);
+    const before = f.kernel.libraryReceipts.get(f.a);
+    const receipt = before.receipt;
+    f.a.knowledgeReady = true;
+    f.pool.observeKnowledge = () => assert.fail('background refresh touched account health');
+    const source = f.a.client._fetch;
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    f.a.client._fetch = async (url, options) => {
+      if (!url.endsWith('/get_knowledge_base_list')) return source(url, options);
+      entered.resolve();
+      await release.promise;
+      if (reason === 'auth rejection') return new Response(null, { status: 403 });
+      return source(url, options);
+    };
+    now = 61000;
+    try {
+      const result = await drain(f);
+      assert.equal(result.events.at(-1).type, 'done');
+      await entered.promise;
+      if (reason === 'changed credentials') f.a.client.credentialGeneration++;
+    } finally { release.resolve(); }
+    await new Promise(setImmediate);
+    assert.equal(f.kernel.libraryReceipts.get(f.a).receipt, receipt);
+    assert.equal(f.kernel.libraryRefreshes.size, 0);
+    assert.equal(f.a.knowledgeReady, true);
+    assert.equal(f.a.loginFailed, undefined);
+    assert.equal(questionsSent(f), 2);
+  });
+}

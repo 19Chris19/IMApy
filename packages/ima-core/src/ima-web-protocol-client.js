@@ -487,6 +487,7 @@ async function boundedJSON(response, signal) {
 class IMAWebProtocolClient {
   #headers; #customModels; #fetch; #now; #busy = false; #catalog = null; #catalogAt = 0; #sessions = new WeakMap(); #attempts = new WeakMap(); #invalidSessions = new WeakSet(); #sessionIds = new Set(); #uncertainCreations = new Set(); #creationRequests = 0; #creating = false; #device;
   #libraryCatalogs = new WeakMap(); #librarySelections = new WeakMap();
+  #preparedScopedSessions = new WeakMap();
   #materialPages = new WeakMap();
   #checkpointStates = new WeakMap(); #knowledgeHistories = new WeakMap(); #generalHistories = new WeakMap(); #scopedAgentHistories = new WeakMap(); #principal;
   constructor({ headers, deviceInfo, principalFingerprint, fetchImpl = fetch, now = Date.now, customModels = false } = {}) {
@@ -1046,6 +1047,38 @@ class IMAWebProtocolClient {
     const sessionId = await this.#createSession({ body: buildGeneralSessionRequest(), signal, scope: 'general', validate: generalSessionId });
     const lease = freeze({ sessionId, kind: 'scoped_agent', knowledgeBaseId, modelRef, mode, webSearch, catalogDigest: selection.catalogDigest });
     this.#sessions.set(lease, selection); this.#attempts.set(lease, new Set()); this.#checkpointStates.set(lease, { attempts: [] }); return lease;
+  }
+
+  // The bootstrap request has no knowledge-base scope. Its receipt cannot be
+  // used to ask, checkpoint or restore a session until the library is proved.
+  async prepareScopedAgentSession({ knowledgeBaseId, modelRef, mode, webSearch = false, signal } = {}) {
+    if (this.#busy || this.#creating) fail('ima_web_client_busy');
+    checkedSignal(signal);
+    if (signal?.aborted) fail('ima_web_request_interrupted');
+    if (!this.#device) fail('ima_web_device_context_missing');
+    exactId(knowledgeBaseId);
+    const selection = this.selectModel({ modelRef, mode, webSearch });
+    const sessionId = await this.#createSession({ body: buildGeneralSessionRequest(), signal, scope: 'general', validate: generalSessionId });
+    const prepared = freeze({});
+    this.#preparedScopedSessions.set(prepared, { sessionId, knowledgeBaseId, selection });
+    return prepared;
+  }
+
+  bindPreparedScopedAgentSession({ prepared, library, signal } = {}) {
+    if (this.#busy || this.#creating) fail('ima_web_client_busy');
+    checkedSignal(signal);
+    if (signal?.aborted) fail('ima_web_request_interrupted');
+    const proof = this.#preparedScopedSessions.get(prepared);
+    if (!proof) fail('ima_web_session_unproved');
+    this.validateKnowledgeBaseSelection({ library, knowledgeBaseId: proof.knowledgeBaseId });
+    this.#preparedScopedSessions.delete(prepared);
+    const { sessionId, knowledgeBaseId, selection } = proof;
+    const { modelRef, mode, catalogDigest } = selection;
+    const lease = freeze({ sessionId, kind: 'scoped_agent', knowledgeBaseId, modelRef, mode, webSearch: selection.modelInfo.enable_enhancement, catalogDigest });
+    this.#sessions.set(lease, selection);
+    this.#attempts.set(lease, new Set());
+    this.#checkpointStates.set(lease, { attempts: [] });
+    return lease;
   }
   configureGeneralSession({ session, modelRef, mode, webSearch } = {}) {
     return this.#configureSelection({ session, modelRef, mode, webSearch }, 'general');
