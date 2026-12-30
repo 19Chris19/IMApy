@@ -61,7 +61,7 @@ imapy start
 
 ## 交给代码和 Agent
 
-命令行、SDK 和 MCP 可以直接用，不需要先启动网页：
+命令行、SDK 和 MCP 可以不启动服务直接连接（直连方式尚未用真实 IMA 验证）：
 
 ```sh
 imapy init --profile personal --json
@@ -111,7 +111,7 @@ imapy ask --profile personal --input /absolute/private/request.json --stream
 ## 参与开发
 
 **欢迎提交 Issue 和 Pull Request。** 安装反馈、可复现的问题、更清楚的说明都很有用，
-先看[贡献指南](CONTRIBUTING.md)。用 Node 22 跑检查：
+先看[贡献指南](CONTRIBUTING.md)。使用 Node 22，先在仓库根目录执行：
 
 ```sh
 npm ci --ignore-scripts --no-audit --no-fund
@@ -122,7 +122,13 @@ npm test
 npm run check:release
 ```
 
-测试只用合成数据，并阻断真实 IMA，不需要登录。
+再从仓库根目录执行服务目录的检查：
+
+```sh
+(cd packages/ima-service && npm ci --ignore-scripts --no-audit --no-fund && npm test)
+```
+
+依赖安装完成后，两组测试都只用合成数据，阻断真实 IMA，无需登录。
 
 ## 来源与许可
 
